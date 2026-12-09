@@ -21,9 +21,12 @@ export class InputController {
   };
 
   private dashDown = false;
+  /** Key codes pressed since the last frame — drives rising edges (jump). */
+  private readonly pressEdges = new Set<string>();
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
     this.keys.add(event.code);
+    this.pressEdges.add(event.code);
     if (event.code === 'Space' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
       this.dashDown = true;
     }
@@ -108,6 +111,21 @@ export class InputController {
 
   isDashHeld(): boolean {
     return this.dashDown;
+  }
+
+  /**
+   * Consumes a rising key edge: returns true exactly once per physical press,
+   * no matter how briefly it was held. Used for one-shot actions (jump).
+   */
+  consumePress(code: string): boolean {
+    if (!this.pressEdges.has(code)) return false;
+    this.pressEdges.delete(code);
+    return true;
+  }
+
+  /** Clears unconsumed press edges; call once per frame after reading input. */
+  endFrame(): void {
+    this.pressEdges.clear();
   }
 
   dispose(): void {

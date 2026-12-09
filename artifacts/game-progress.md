@@ -54,14 +54,25 @@ Constraints (from DESIGN.md / TECH.md):
 ## Completed work
 
 - [x] Design doc, tech plan, look-dev, OSM slice extraction + verification (`map/`).
+- [x] **M1-1** Map pipeline (worker A, commit `feat(map): convert OSM slice to
+      game-ready map data`): `map/build_game_map.py` → `game/public/data/map.json`
+      (0.48 MB, deterministic). 743 roads / 82.2 km, 2,604 buildings with resolved
+      heights, 6 water + 66 park polygons, spawn `[70.2, -27.6]`.
+      Accepted deviation: no bbox clipping (Overpass returns whole ways), so some
+      geometry extends past the slice edges — harmless for M1.
+- [x] **M1-3 (lead, uncommitted pending integration)** world layer:
+      `world/MapData.ts` (loader + schema), `world/WorldBuilder.ts` (sky dome, snow
+      ground, merged road ribbons, merged building extrusions, ice/park flats, jump
+      ramps, cozy-night lighting), `world/Snowfall.ts`, M1 HUD, night-themed page
+      shell, input edge detection, soft shadows, async boot, Game orchestrator.
 
 ## In flight
 
-- [ ] **M1-1** Map pipeline: raw Overpass JSON → compact `game/public/data/map.json`
-      (road graph + building footprints with heights). *(worker A)*
-- [ ] **M1-2** Vehicle controller + chase camera as isolated TS modules. *(worker B)*
-- [ ] **M1-3** Engine scaffold, world builder (roads/buildings/lighting/grade), input,
-      HUD, integration. *(lead)*
+- [ ] **M1-2** Vehicle controller + chase camera as isolated TS modules
+      (`entities/Sleigh.ts`, `systems/ChaseCamera.ts`). *(worker B — files on disk,
+      awaiting completion report)*
+- [ ] Integration: typecheck, delete unused template modules (Player/Pickup/
+      CollisionSystem/AudioSystem/CameraRig), build, dev-server canvas evidence.
 
 ## Remaining defects
 

@@ -1,11 +1,20 @@
 import GUI from 'lil-gui';
-import type { PlayerTuning } from '../entities/Player';
 
-export type DebugTuning = PlayerTuning & {
-  cameraLag: number;
+/**
+ * Live-tuned rendering knobs, editable in the browser via `?debug` in the URL.
+ *
+ * M1 exposes only renderer-level tuning; the sleigh's handling constants are
+ * exported from `entities/Sleigh.ts` (DEFAULT_SLEIGH_TUNING) and can be wired
+ * in here when feel-tuning begins in earnest.
+ */
+
+/** Render-quality tuning shared by the renderer and this debug panel. */
+export interface DebugTuning {
+  /** ACES tone-mapping exposure. */
   exposure: number;
+  /** Device-pixel-ratio cap (1–2); lowering it rescues weak GPUs. */
   maxDpr: number;
-};
+}
 
 export class DebugTools {
   private gui: GUI | null = null;
@@ -14,13 +23,9 @@ export class DebugTools {
     const enabled = new URLSearchParams(window.location.search).has('debug');
     if (!enabled) return;
 
-    this.gui = new GUI({ title: 'Game tuning' });
-    this.gui.add(tuning, 'speed', 2, 14, 0.1);
-    this.gui.add(tuning, 'dashMultiplier', 1, 3, 0.05);
-    this.gui.add(tuning, 'acceleration', 4, 22, 0.1);
-    this.gui.add(tuning, 'cameraLag', 0.02, 0.8, 0.01);
-    this.gui.add(tuning, 'maxDpr', 1, 2, 0.25).onChange(onChange);
+    this.gui = new GUI({ title: 'Render tuning' });
     this.gui.add(tuning, 'exposure', 0.6, 1.8, 0.01).onChange(onChange);
+    this.gui.add(tuning, 'maxDpr', 1, 2, 0.25).onChange(onChange);
   }
 
   setHidden(hidden: boolean): void {
