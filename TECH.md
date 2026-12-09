@@ -36,11 +36,19 @@ Runtime loads the manifest, streams chunks, renders buildings instanced.
 
 ## Look pass (M3)
 
-- **Façade kit:** ~10–20 archetypes from the Exchange District (brick warehouse,
-  storefront, house) with procedural variation.
-- **Christmas dressing:** snow cover, strung lights, decorated trees, rink on the river.
-- **Grade:** cozy stylized realism per DESIGN.md — bright fill, soft shadows, moderate bloom.
-- Stylized kept as a low-end fallback (quality toggle).
+Style rendering (1930s festive cartoon noir, see DESIGN.md) landed early, during M1:
+
+- `src/render/ToonMaterials.ts` — 3-band cel shading for every material; one-draw-call
+  procedural façades (inked windows, storefronts, lit windows, snowy roofs).
+- `src/render/CartoonNoirPipeline.ts` — ink edges from a normal+depth prepass, muted
+  Technicolor grade, tone mapping, vignette, film grain.
+
+Remaining for M3:
+
+- **Façade variety:** cornices, fire escapes, awnings, arched warehouse windows.
+- **Christmas dressing:** strung lights, wreaths, decorated trees, rink on the river.
+- **Stepped 12 fps character animation** (reindeer gallop, Santa) on a smooth camera.
+- Quality toggle: ink/grain off for low-end GPUs.
 
 ## Performance budget
 
