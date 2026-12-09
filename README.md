@@ -11,8 +11,8 @@ the shift ends.
 - **Platform:** web-native HTML5. Static hosting, no backend, no install.
 - **Setting:** a real slice of downtown Winnipeg — the Exchange District and The Forks —
   built from OpenStreetMap data and dressed for Christmas.
-- **Look:** cozy stylized realism — real PBR materials and lighting at a bright, warm,
-  friendly grade.
+- **Look:** 1930s festive cartoon noir — real streets rendered with cel shading, hand-inked
+  outlines, a muted vintage Technicolor palette, and film grain.
 
 ## Status
 

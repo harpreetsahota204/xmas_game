@@ -108,29 +108,35 @@ decorated trees, a skating rink in the square.
 - **Real city slice from OpenStreetMap:** roads as a navigable graph, building footprints
   extruded to **real heights** (38% of buildings carry height/levels tags; the rest get
   type-based heuristics or City of Winnipeg open data).
-- **Realism-leaning night scene:** PBR materials, a small façade kit modeled on the
-  Exchange District's brick style, warm windows, snowfall.
+- **Stylized from real data:** footprints, heights, and streets stay true to OSM; the look
+  is a rendering layer on top (procedural façades, cel shading, ink, film grade).
 - **Christmas dressing** (our art layer, on top of real geometry): snow cover, strung lights,
-  decorated trees, a **skating rink** in the town square/park.
+  wreaths, decorated trees, a **skating rink** in the town square/park.
 - Bounded **playable zone**, chunked for fast browser load — a few hundred buildings.
 
 ## Art direction
 
-- 3D chase-cam, cozy Christmas-night palette, silhouette-readable.
-- Aesthetic bar: **"looks really nice"** — warm, inviting, festive.
-- **Direction: cozy stylized realism** — look-dev verdict landed *between* the Stylized and
-  Stylized Realism presets. Real PBR structure (materials, soft shadows, tone mapping,
-  reflections) at a brighter, warmer, friendlier grade than the moody "Realistic" end:
-  generous fill light, moderate bloom, saturated palette.
-- Reference point: *Le Canal de Mémoire* — a real Paris street in plain Three.js, built
-  from OSM + LiDAR heights + photo-informed façades. Realism here is a **content effort**,
-  not a rendering trick.
-- Why we can afford it: **night + snow + speed.** Darkness hides texture detail, snow
-  covers surfaces, and the player passes buildings at speed instead of walking into them.
-  No interiors in v1. A façade kit of ~10–20 archetypes (Exchange District brick,
-  storefronts, houses) replaces hundreds of unique shops.
-- Stylized remains the fallback performance mode on weak hardware.
-- **Guardrail:** the mood must never hide the signals — beacons, kids, and roads stay
+**Direction: 1930s festive cartoon noir** ("festive rubber-hose noir") — decided 2026-12-09,
+replacing the earlier *cozy stylized realism* target. Reference image:
+`docs/art/cartoon-noir-reference.jpg`. We take its **rendering style only** — the game is
+Santa and gifts, not gangsters.
+
+- **Real streets, stylized.** The Exchange District is a district of brick warehouses,
+  which is exactly the reference's world. OSM supplies the layout and heights; the style
+  is applied by materials and post-processing, so it scales to every building for free.
+- **Cel shading:** `MeshToonMaterial` with a 3-band gradient — flat colour bands, no
+  smooth PBR falloff.
+- **Hand-inked outlines:** screen-space edge detection on depth + normals; black ink on
+  silhouettes and creases, fading with distance so the far city doesn't turn to noise.
+- **Muted vintage Technicolor palette:** warm desaturated brick reds, greens, browns,
+  cream stone, golden lamp glow — no modern neon.
+- **Procedural façades:** inked window frames per storey, storefront glass at street
+  level, warm lit windows, snow on every roof.
+- **Film finish:** animated grain + vignette, like vintage celluloid.
+- **Cozy contrast:** twilight blue sky, falling snow, string lights and wreaths (M3).
+- **Stepped animation (later):** character animation at a 12 fps "on twos" cadence while
+  the camera runs at full frame rate.
+- **Guardrail:** the style must never hide the signals — beacons, kids, and roads stay
   readable at speed.
 
 ## End state & meta
