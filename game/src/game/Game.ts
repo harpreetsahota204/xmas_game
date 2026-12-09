@@ -68,6 +68,8 @@ export class Game {
 
   /** Spawn point from the map meta, reused by resetRun. */
   private readonly spawn: readonly [number, number];
+  /** Spawn facing along the spawn street (radians, clockwise from north). */
+  private readonly spawnHeading: number;
 
   /** Reused input vector — no per-frame allocation in the hot path. */
   private readonly moveVector = new THREE.Vector2();
@@ -101,9 +103,10 @@ export class Game {
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
     this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
     this.spawn = map.meta.spawn;
+    this.spawnHeading = map.meta.spawnHeading;
 
     // Vehicle + camera.
-    this.sleigh.reset(this.spawn[0], this.spawn[1], 0);
+    this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.sleighGlow.position.set(0, 3.2, -1);
     this.sleigh.group.add(this.sleighGlow);
     this.scene.add(this.sleigh.group);
@@ -252,7 +255,7 @@ export class Game {
   private resetRun(): void {
     this.elapsed = 0;
     this.complete = false;
-    this.sleigh.reset(this.spawn[0], this.spawn[1], 0);
+    this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.chaseCamera.snapTo(this.sleigh.group.position, this.sleigh.heading);
     for (const pad of this.world.ramps) pad.readyAt = 0;
     this.hud.update(0, false, false);

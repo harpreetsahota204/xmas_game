@@ -91,12 +91,12 @@ export interface WorldBuild {
   ramps: RampPad[];
 }
 
-/** Ramp placements relative to the spawn point, in metres. */
-const RAMP_PLACEMENTS: ReadonlyArray<{ offsetX: number; offsetZ: number; heading: number }> = [
-  { offsetX: 8, offsetZ: -30, heading: 0 }, // ahead of spawn, launches north
-  { offsetX: -45, offsetZ: -10, heading: Math.PI / 2 }, // west of spawn, launches east
-  { offsetX: 30, offsetZ: 35, heading: Math.PI }, // behind spawn, launches south
-];
+/**
+ * Ramp placements as distances (metres) along the spawn street, measured from
+ * the spawn vertex in the spawn heading's direction. Sitting on the real
+ * street keeps ramps out of buildings wherever the spawn lands.
+ */
+const RAMP_DISTANCES_ALONG_STREET: readonly number[] = [45, 140];
 const RAMP_PLANK_TILT = 0.3;
 const RAMP_PLANK_LENGTH = 8;
 const RAMP_PLANK_WIDTH = 5;
@@ -116,7 +116,7 @@ export function buildWorld(map: GameMap): WorldBuild {
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
 
-  const { rampGroup, pads } = createRamps(map.meta.spawn);
+  const { rampGroup, pads } = createRamps(map);
   group.add(rampGroup);
 
   const lights = createLights();
@@ -340,17 +340,70 @@ function createParkMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color: 0x1f3a29, roughness: 1, metalness: 0 });
 }
 
+/** A position and facing on a street: `[x, z]` plus heading in radians. */
+interface StreetPose {
+  x: number;
+  z: number;
+  heading: number;
+}
+
 /**
- * Places the M1 jump ramps around the spawn point.
+ * Walks a distance along the spawn street and returns the pose there.
  *
- * Placement is deliberately relative to spawn so the pads always start on
- * familiar ground; authored placement along real streets arrives with the M3
- * look pass.
+ * The spawn street is the road whose polyline contains the spawn vertex; the
+ * walk proceeds towards the vertex the spawn heading points at. Past the end
+ * of the polyline the last segment is extrapolated, which keeps placement
+ * defined even on short streets.
  *
- * @param spawn - `[x, z]` spawn point from the map meta.
+ * @param map - The map document (roads + spawn meta).
+ * @param distance - Metres to travel from the spawn vertex.
+ * @returns The pose `distance` metres down the street.
+ */
+function poseAlongSpawnStreet(map: GameMap, distance: number): StreetPose {
+  const [spawnX, spawnZ] = map.meta.spawn;
+  const fallback: StreetPose = {
+    x: spawnX + Math.sin(map.meta.spawnHeading) * distance,
+    z: spawnZ - Math.cos(map.meta.spawnHeading) * distance,
+    heading: map.meta.spawnHeading,
+  };
+
+  for (const road of map.roads) {
+    const index = road.points.findIndex(([x, z]) => x === spawnX && z === spawnZ);
+    if (index < 0) continue;
+
+    // Walk forward if the next vertex lies in the heading direction,
+    // otherwise walk backwards along the polyline.
+    const forward = index + 1 < road.points.length;
+    const step = forward ? 1 : -1;
+    let remaining = distance;
+    let current = index;
+    while (current + step >= 0 && current + step < road.points.length) {
+      const [ax, az] = road.points[current];
+      const [bx, bz] = road.points[current + step];
+      const segmentLength = Math.hypot(bx - ax, bz - az);
+      const heading = Math.atan2(bx - ax, -(bz - az));
+      const isLast = current + 2 * step < 0 || current + 2 * step >= road.points.length;
+      if (remaining <= segmentLength || isLast) {
+        const t = segmentLength > 0 ? remaining / segmentLength : 0;
+        return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, heading };
+      }
+      remaining -= segmentLength;
+      current += step;
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Places the M1 jump ramps down the spawn street.
+ *
+ * Ramps sit on the real street the player starts on, aligned with it, so the
+ * first thing the player can do is build speed and launch.
+ *
+ * @param map - The map document (spawn meta + roads).
  * @returns The ramp meshes and their trigger pads.
  */
-function createRamps(spawn: readonly [number, number]): { rampGroup: THREE.Group; pads: RampPad[] } {
+function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } {
   const rampGroup = new THREE.Group();
   const pads: RampPad[] = [];
 
@@ -358,23 +411,27 @@ function createRamps(spawn: readonly [number, number]): { rampGroup: THREE.Group
   const plankGeometry = new THREE.BoxGeometry(RAMP_PLANK_WIDTH, 0.4, RAMP_PLANK_LENGTH);
   const supportGeometry = new THREE.BoxGeometry(0.8, 1.6, 0.8);
 
-  for (const placement of RAMP_PLACEMENTS) {
+  for (const distance of RAMP_DISTANCES_ALONG_STREET) {
+    const pose = poseAlongSpawnStreet(map, distance);
     const ramp = new THREE.Group();
-    ramp.position.set(spawn[0] + placement.offsetX, 0, spawn[1] + placement.offsetZ);
-    ramp.rotation.y = placement.heading;
+    ramp.position.set(pose.x, 0, pose.z);
+    // Three's rotation.y is counter-clockwise; our heading is clockwise.
+    ramp.rotation.y = -pose.heading;
 
-    // Tilted plank: the low lip sits near the ground, the far end rises.
+    // Tilted plank. Local -z is the travel direction, so the sleigh arrives
+    // from +z: the low lip sits at +z and the plank rises towards -z
+    // (a positive x-rotation lifts the -z end).
     const plank = new THREE.Mesh(plankGeometry, woodMaterial);
     plank.position.y = Math.sin(RAMP_PLANK_TILT) * (RAMP_PLANK_LENGTH / 2);
-    plank.rotation.x = -RAMP_PLANK_TILT;
+    plank.rotation.x = RAMP_PLANK_TILT;
     plank.castShadow = true;
     plank.receiveShadow = true;
     ramp.add(plank);
 
-    // Two supports under the raised end.
+    // Two supports under the raised (-z) end.
     for (const side of [-1, 1]) {
       const support = new THREE.Mesh(supportGeometry, woodMaterial);
-      support.position.set(side * 1.8, 0.8, RAMP_PLANK_LENGTH / 2 - 0.8);
+      support.position.set(side * 1.8, 0.8, -(RAMP_PLANK_LENGTH / 2 - 0.8));
       support.castShadow = true;
       ramp.add(support);
     }

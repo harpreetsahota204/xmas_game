@@ -80,6 +80,8 @@ class MetaRecord(TypedDict):
         originLat, originLon: projection origin in degrees (bbox centre).
         south, west, north, east: extract bbox in degrees.
         spawn: [x, z] spawn point in local metres.
+        spawnHeading: spawn facing in radians, aligned with the spawn road
+            (0 = north / -z, clockwise positive -- the game's convention).
         attribution: required OSM credit line.
     """
 
@@ -90,6 +92,7 @@ class MetaRecord(TypedDict):
     north: float
     east: float
     spawn: Point
+    spawnHeading: float
     attribution: str
 
 
@@ -191,6 +194,11 @@ PARK_LEISURE_VALUES = frozenset(
 ATTRIBUTION: str = (
     "Map data (c) OpenStreetMap contributors, available under the ODbL"
 )
+
+# Spawn anchor: Old Market Square in the Exchange District (degrees). The
+# spawn snaps to the nearest kept road vertex, so this only needs to be close.
+SPAWN_ANCHOR_LAT: float = 49.8994
+SPAWN_ANCHOR_LON: float = -97.1382
 
 # Matches a leading decimal number, tolerating units and whitespace
 # ("15", "19.9 m", "12m").
@@ -717,29 +725,48 @@ def extract_areas(
     return areas
 
 
-def choose_spawn(roads: List[RoadRecord]) -> Point:
-    """Picks a spawn point: the road vertex closest to the slice centre.
+def choose_spawn(roads: List[RoadRecord], anchor: Point) -> Tuple[Point, float]:
+    """Picks the spawn: the road vertex closest to an anchor, facing along its road.
 
-    Deterministic tie-break: the first such vertex in road order. Placing
-    the sled on drivable geometry at the map's heart keeps the opening
-    camera framing the downtown core; [0, 0] itself can sit inside a
-    building or the river.
+    The anchor is a named landmark (Old Market Square) rather than the bbox
+    centre: the bbox centre sits on The Forks' open riverbank, so the opening
+    camera saw the city only as a distant skyline. Spawning inside the
+    Exchange District puts brick blocks on both sides of the first street.
+    Deterministic tie-break: the first such vertex in road order.
 
     Args:
         roads: the extracted road records.
+        anchor: [x, z] target point in local metres.
 
     Returns:
-        [x, z] spawn in local metres, or the origin if there are no roads.
+        ([x, z] spawn in local metres, heading in radians). The heading
+        follows the road towards its next vertex (or from its previous one,
+        at a polyline end), in the game's convention: 0 = north (-z),
+        clockwise positive. Falls back to the anchor facing north if there
+        are no roads.
     """
-    best: Point = [0.0, 0.0]
+    best: Point = anchor
+    best_heading = 0.0
     best_dist_sq = float("inf")
     for road in roads:
-        for pt in road["points"]:
-            dist_sq = pt[0] * pt[0] + pt[1] * pt[1]
-            if dist_sq < best_dist_sq:
-                best_dist_sq = dist_sq
-                best = pt
-    return best
+        points = road["points"]
+        for index, pt in enumerate(points):
+            dist_sq = (pt[0] - anchor[0]) ** 2 + (pt[1] - anchor[1]) ** 2
+            if dist_sq >= best_dist_sq:
+                continue
+            best_dist_sq = dist_sq
+            best = pt
+            # Face along the road: towards the next vertex, or away from the
+            # previous one when the vertex ends the polyline.
+            if index + 1 < len(points):
+                dx = points[index + 1][0] - pt[0]
+                dz = points[index + 1][1] - pt[1]
+            else:
+                dx = pt[0] - points[index - 1][0]
+                dz = pt[1] - points[index - 1][1]
+            # heading 0 faces -z; rotating clockwise towards +x.
+            best_heading = round(math.atan2(dx, -dz), 4)
+    return best, best_heading
 
 
 # ---------------------------------------------------------------------------
@@ -774,6 +801,12 @@ def main() -> None:
         ways, nodes, proj, "leisure", lambda v: v in PARK_LEISURE_VALUES
     )
 
+    # Spawn inside the Exchange District at Old Market Square, facing down
+    # the nearest street.
+    spawn, spawn_heading = choose_spawn(
+        roads, proj.to_local(SPAWN_ANCHOR_LAT, SPAWN_ANCHOR_LON)
+    )
+
     # Stage 3: assemble the document. Keys go in loader-read order; dict
     # insertion order is what json.dump emits, keeping runs byte-identical.
     game_map: GameMap = {
@@ -784,7 +817,8 @@ def main() -> None:
             "west": round(bbox["west"], 6),
             "north": round(bbox["north"], 6),
             "east": round(bbox["east"], 6),
-            "spawn": choose_spawn(roads),
+            "spawn": spawn,
+            "spawnHeading": spawn_heading,
             "attribution": ATTRIBUTION,
         },
         "roads": roads,
@@ -807,7 +841,7 @@ def main() -> None:
     print(f"buildings: {len(buildings)} kept, {buildings_dropped} dropped (< {MIN_FOOTPRINT_AREA_M2} m^2)")
     print(f"water:     {len(water)} polygons")
     print(f"parks:     {len(parks)} polygons")
-    print(f"spawn:     {game_map['meta']['spawn']}")
+    print(f"spawn:     {spawn} heading {spawn_heading} rad")
     print(f"size:      {size_mb:.2f} MB")
 
 
