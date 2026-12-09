@@ -13,3 +13,6 @@ artifacts/captures/
 # Vite / TypeScript caches
 .vite/
 *.tsbuildinfo
+
+# Personal reference notes (kept locally, not project content)
+(1) Sophia Yang on X*.md
