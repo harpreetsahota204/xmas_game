@@ -1,0 +1,15 @@
+# Node
+node_modules/
+dist/
+*.local
+
+# Build output and logs
+*.log
+.DS_Store
+
+# Evidence captures (regenerable via the QA scripts)
+artifacts/captures/
+
+# Vite / TypeScript caches
+.vite/
+*.tsbuildinfo

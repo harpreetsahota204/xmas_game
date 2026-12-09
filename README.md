@@ -1,0 +1,49 @@
+# Santa Sleigh Delivery
+
+*Working title — a browser game, no install, one click to play.*
+
+You're Santa — one reindeer, one sleigh, one list, one clock. Drift through a snowy
+Winnipeg at night, delivering gifts to the nice kids and coal to the naughty before
+the shift ends.
+
+- **Genre:** open-world arcade delivery racer (score-attack). Crazy Taxi's routing +
+  Paperboy's throwing + Subway Surfers' forgiveness.
+- **Platform:** web-native HTML5. Static hosting, no backend, no install.
+- **Setting:** a real slice of downtown Winnipeg — the Exchange District and The Forks —
+  built from OpenStreetMap data and dressed for Christmas.
+- **Look:** cozy stylized realism — real PBR materials and lighting at a bright, warm,
+  friendly grade.
+
+## Status
+
+**M1 in progress — "it drives":** a playable drivable slice on real Winnipeg streets
+(accelerate / steer / drift / jump, chase cam). Delivery gameplay (beacons, gift/coal
+throws, scoring, Christmas Spirit) arrives in M2. See `TECH.md` for the milestone plan.
+
+## Repository layout
+
+```
+game/       The Three.js game (Vite + TypeScript)
+map/        OSM slice verification tooling and raw map data
+lookdev/    Art-direction comparison page (Three.js style presets)
+artifacts/  Build progress notes and QA evidence
+DESIGN.md   Game design document
+TECH.md     Technical plan
+```
+
+## Development
+
+```bash
+cd game
+npm install
+npm run dev        # local dev server
+npm run build      # production build
+```
+
+Requires Node.js 18+.
+
+## Data attribution
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+available under the [Open Data Commons Open Database License](https://opendatacommons.org/licenses/odbl/).
+The playable district is derived from OpenStreetMap and reproduced under the same terms.
