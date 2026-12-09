@@ -31,11 +31,6 @@ export class Hud {
         : 'Free drive — M1 slice';
   }
 
-  /** Replaces the status line text (used for boot and error states). */
-  setStatus(text: string): void {
-    this.statusLine.textContent = text;
-  }
-
   private getElement(selector: string): HTMLElement {
     const element = document.querySelector<HTMLElement>(selector);
     if (!element) throw new Error(`Missing HUD element: ${selector}`);
