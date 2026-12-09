@@ -17,8 +17,10 @@ export interface MapMeta {
   west: number;
   north: number;
   east: number;
-  /** Road-adjacent spawn point in local metres: `[x, z]`. */
+  /** Spawn point on a road vertex in local metres: `[x, z]`. */
   spawn: [number, number];
+  /** Spawn facing along the spawn road, radians (0 = north / -z, clockwise positive). */
+  spawnHeading: number;
   /** Required ODbL attribution string for the derived map data. */
   attribution: string;
 }
@@ -77,8 +79,8 @@ export async function loadGameMap(url: string): Promise<GameMap> {
 
   // Shape-check the document once at boot so downstream code can assume the
   // contract holds (no per-frame defensive checks in the world builder).
-  if (!map.meta || !map.meta.spawn) {
-    throw new Error('Map data is missing its meta block.');
+  if (!map.meta || !map.meta.spawn || typeof map.meta.spawnHeading !== 'number') {
+    throw new Error('Map data is missing its meta block or spawn fields.');
   }
   for (const key of ['roads', 'buildings', 'water', 'parks'] as const) {
     if (!Array.isArray(map[key])) {

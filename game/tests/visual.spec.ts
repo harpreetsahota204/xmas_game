@@ -59,7 +59,14 @@ test('renders a nonblank interactive game canvas', async ({ page }, testInfo) =>
   const sample = await sampleCanvas(page);
   expect(sample, JSON.stringify(sample)).toMatchObject({ ok: true });
 
-  const before = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.player.position.z ?? 0);
+  // Spawn faces along a real street, so assert distance travelled rather than
+  // movement along a fixed world axis.
+  const readPosition = () =>
+    page.evaluate(() => {
+      const position = window.__THREE_GAME_DIAGNOSTICS__?.player.position;
+      return { x: position?.x ?? 0, z: position?.z ?? 0 };
+    });
+  const before = await readPosition();
 
   if (testInfo.project.name.includes('mobile')) {
     const stick = page.locator('#touch-stick');
@@ -80,8 +87,11 @@ test('renders a nonblank interactive game canvas', async ({ page }, testInfo) =>
   }
 
   await expect
-    .poll(async () => page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__?.player.position.z ?? 0))
-    .toBeLessThan(before - 0.3);
+    .poll(async () => {
+      const after = await readPosition();
+      return Math.hypot(after.x - before.x, after.z - before.z);
+    })
+    .toBeGreaterThan(0.3);
 
   const screenshot = await page.screenshot({ fullPage: true });
   await testInfo.attach(`${testInfo.project.name}-game`, {
