@@ -1,0 +1,179 @@
+import * as THREE from 'three';
+
+/**
+ * Named, live-tunable constants for {@link ChaseCamera}.
+ *
+ * Smoothing values are exponential rates (1/s) used as `1 - exp(-rate * dt)`,
+ * so behaviour is identical at any frame rate. Higher = snappier.
+ */
+export interface ChaseCameraTuning {
+  /** Follow distance behind the target at rest (m). */
+  minDistance: number;
+  /** Follow distance at `speedForFullPull` (m). */
+  maxDistance: number;
+  /** Camera height above the target at rest (m). */
+  minHeight: number;
+  /** Camera height at `speedForFullPull` (m). */
+  maxHeight: number;
+  /** Speed (m/s) at which distance, height and FOV reach their max values. Match the sleigh's maxSpeed. */
+  speedForFullPull: number;
+  /** How far ahead of the target the camera aims (m). */
+  lookAhead: number;
+  /** Height of the aim point above the target origin (m). */
+  lookHeight: number;
+  /** Vertical field of view at rest (degrees). */
+  minFov: number;
+  /** Vertical field of view at `speedForFullPull` (degrees). */
+  maxFov: number;
+  /** Smoothing rate for the follow heading (1/s); lower = lazier swing around corners and drifts. */
+  headingSmoothing: number;
+  /** Smoothing rate for speed-driven distance/height/FOV (1/s). */
+  speedSmoothing: number;
+  /** Smoothing rate for camera position toward its ideal spot (1/s); creates slight lag at speed. */
+  positionSmoothing: number;
+  /** Smoothing rate for the aim point (1/s). */
+  lookSmoothing: number;
+  /** If the camera is ever farther than this from its ideal spot (m), it snaps instead of flying (teleports, respawns). */
+  snapDistance: number;
+}
+
+/** Default chase-camera tuning for the M1 sleigh (max speed ~21 m/s). */
+export const DEFAULT_CHASE_CAMERA_TUNING: ChaseCameraTuning = {
+  minDistance: 9,
+  maxDistance: 13,
+  minHeight: 4,
+  maxHeight: 5,
+  speedForFullPull: 21,
+  lookAhead: 4,
+  lookHeight: 1.2,
+  minFov: 50,
+  maxFov: 58,
+  headingSmoothing: 4,
+  speedSmoothing: 3,
+  positionSmoothing: 10,
+  lookSmoothing: 12,
+  snapDistance: 60,
+};
+
+/** Skip projection-matrix rebuilds for FOV changes smaller than this (degrees). */
+const FOV_EPSILON = 1e-3;
+
+// Module-scoped scratch vectors: update() runs every frame and must not allocate.
+const scratchIdealPosition = new THREE.Vector3();
+const scratchIdealLook = new THREE.Vector3();
+
+/** Frame-rate-independent blend factor for an exponential smoothing rate. */
+function smoothingAlpha(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}
+
+/** Shortest signed angular difference `to - from`, in (-PI, PI]. */
+function angleDelta(from: number, to: number): number {
+  return THREE.MathUtils.euclideanModulo(to - from + Math.PI, Math.PI * 2) - Math.PI;
+}
+
+/**
+ * Third-person chase camera that trails behind and above a target.
+ *
+ * Uses the sleigh's heading convention: 0 = -Z (north), clockwise positive,
+ * so "behind" is `(-sin h, 0, cos h)`. The camera follows a smoothed copy of
+ * the heading (so drifts and hard corners swing the view gently), pulls back
+ * and widens FOV with speed, and aims slightly ahead of the target. There
+ * are no bounds or arena assumptions; it works at any world position.
+ */
+export class ChaseCamera {
+  /** Live-tunable constants. Mutate fields directly to tune at runtime. */
+  readonly tuning: ChaseCameraTuning;
+
+  private readonly camera: THREE.PerspectiveCamera;
+  /** FOV the camera had before we took control, restored on dispose. */
+  private readonly initialFov: number;
+  private readonly lookPoint = new THREE.Vector3();
+  private followHeading = 0;
+  /** Smoothed 0..1 speed fraction driving distance, height and FOV. */
+  private speedFraction = 0;
+  private initialized = false;
+
+  /**
+   * @param camera Camera to drive. Its position, orientation and FOV are owned by this rig while in use.
+   * @param tuning Optional overrides merged over {@link DEFAULT_CHASE_CAMERA_TUNING}.
+   */
+  constructor(camera: THREE.PerspectiveCamera, tuning: Partial<ChaseCameraTuning> = {}) {
+    this.camera = camera;
+    this.initialFov = camera.fov;
+    this.tuning = { ...DEFAULT_CHASE_CAMERA_TUNING, ...tuning };
+  }
+
+  /** Teleport behind `position` facing `heading` with no smoothing (spawn, reset, respawn). */
+  snapTo(position: THREE.Vector3, heading: number): void {
+    this.followHeading = heading;
+    this.speedFraction = 0;
+    this.computeIdeal(position, heading, scratchIdealPosition, scratchIdealLook);
+    this.camera.position.copy(scratchIdealPosition);
+    this.lookPoint.copy(scratchIdealLook);
+    this.camera.lookAt(this.lookPoint);
+    this.setFov(this.tuning.minFov);
+    this.initialized = true;
+  }
+
+  /**
+   * Advance the camera toward its ideal chase pose.
+   *
+   * @param deltaSeconds Frame time (s).
+   * @param targetPosition Target origin (sleigh ground contact), world space.
+   * @param targetHeading Target heading (rad, 0 = -Z, clockwise positive).
+   * @param speed Target horizontal speed (m/s).
+   */
+  update(deltaSeconds: number, targetPosition: THREE.Vector3, targetHeading: number, speed: number): void {
+    if (!this.initialized) {
+      this.snapTo(targetPosition, targetHeading);
+      return;
+    }
+    const t = this.tuning;
+    const dt = Math.max(deltaSeconds, 0);
+
+    // Stage 1: smooth the inputs that shape the ideal pose (heading wraps, so blend the shortest way round).
+    this.followHeading += angleDelta(this.followHeading, targetHeading) * smoothingAlpha(t.headingSmoothing, dt);
+    const targetFraction = THREE.MathUtils.clamp(Math.abs(speed) / t.speedForFullPull, 0, 1);
+    this.speedFraction += (targetFraction - this.speedFraction) * smoothingAlpha(t.speedSmoothing, dt);
+
+    // Stage 2: ideal pose from the smoothed inputs.
+    this.computeIdeal(targetPosition, this.followHeading, scratchIdealPosition, scratchIdealLook);
+
+    // Stage 3: chase the ideal pose, or snap if it jumped far away (teleport).
+    if (this.camera.position.distanceToSquared(scratchIdealPosition) > t.snapDistance * t.snapDistance) {
+      this.camera.position.copy(scratchIdealPosition);
+      this.lookPoint.copy(scratchIdealLook);
+    } else {
+      this.camera.position.lerp(scratchIdealPosition, smoothingAlpha(t.positionSmoothing, dt));
+      this.lookPoint.lerp(scratchIdealLook, smoothingAlpha(t.lookSmoothing, dt));
+    }
+    this.camera.lookAt(this.lookPoint);
+
+    // Stage 4: FOV kick with speed.
+    this.setFov(THREE.MathUtils.lerp(t.minFov, t.maxFov, this.speedFraction));
+  }
+
+  /** Restore the camera's original FOV. The rig holds no GPU resources. */
+  dispose(): void {
+    this.setFov(this.initialFov);
+    this.initialized = false;
+  }
+
+  /** Write the ideal camera position and aim point for a target pose into the out vectors. */
+  private computeIdeal(target: THREE.Vector3, heading: number, outPosition: THREE.Vector3, outLook: THREE.Vector3): void {
+    const t = this.tuning;
+    const forwardX = Math.sin(heading);
+    const forwardZ = -Math.cos(heading);
+    const distance = THREE.MathUtils.lerp(t.minDistance, t.maxDistance, this.speedFraction);
+    const height = THREE.MathUtils.lerp(t.minHeight, t.maxHeight, this.speedFraction);
+    outPosition.set(target.x - forwardX * distance, target.y + height, target.z - forwardZ * distance);
+    outLook.set(target.x + forwardX * t.lookAhead, target.y + t.lookHeight, target.z + forwardZ * t.lookAhead);
+  }
+
+  private setFov(fov: number): void {
+    if (Math.abs(this.camera.fov - fov) < FOV_EPSILON) return;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+}
