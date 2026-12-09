@@ -2,74 +2,120 @@ import * as THREE from 'three';
 import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
-import { Pickup } from '../entities/Pickup';
-import { Player, type ArenaBounds } from '../entities/Player';
-import { AudioSystem } from '../systems/AudioSystem';
-import { CameraRig } from '../systems/CameraRig';
-import { CollisionSystem } from '../systems/CollisionSystem';
+import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
+import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
+import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
+import type { GameMap } from '../world/MapData';
+import { Snowfall } from '../world/Snowfall';
+import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 
-const ARENA: ArenaBounds = {
-  halfWidth: 11,
-  halfDepth: 7,
-};
+/** Night fog, colour-matched to the sky horizon (WorldBuilder's dome). */
+const FOG_COLOR = 0x16263f;
+const FOG_NEAR = 90;
+const FOG_FAR = 700;
 
+/** Warm lantern riding with the sleigh (colour, candela, reach in metres). */
+const SLEIGH_GLOW_COLOR = 0xffd9a0;
+const SLEIGH_GLOW_INTENSITY = 12;
+const SLEIGH_GLOW_DISTANCE = 24;
+
+/** Offset of the moon light from the sleigh, keeping its shadow camera local. */
+const MOON_OFFSET = new THREE.Vector3(60, 90, 40);
+
+/**
+ * M1 game shell: "it drives".
+ *
+ * Owns the scene, the update order, and the integration of the world
+ * (WorldBuilder), the vehicle (Sleigh), the chase camera (ChaseCamera), the
+ * input adapter (InputController → DriveIntent), the HUD, snowfall, and the
+ * deterministic test hooks the QA tooling relies on.
+ *
+ * M1 is a free-driving playground on the real Winnipeg street graph: there is
+ * no clock, no scoring, and no failure state — those arrive in M2 per
+ * TECH.md. The update order each frame is fixed:
+ * input intent → vehicle → ramp pads → moon-light follow → camera → snow →
+ * HUD → diagnostics → render.
+ */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(48, 1, 0.1, 80);
+  private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.5, 3000);
   private readonly input: InputController;
-  private readonly player = new Player();
-  private readonly pickups: Pickup[] = [];
-  private readonly collision = new CollisionSystem();
-  private readonly audio = new AudioSystem();
+  private readonly sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING);
+  private readonly chaseCamera: ChaseCamera;
   private readonly hud = new Hud();
-  private readonly cameraRig = new CameraRig(this.camera);
+  // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
+  private snow: Snowfall;
+  private readonly world: WorldBuild;
   private readonly loop = new Loop(
     (delta, elapsed) => this.update(delta, elapsed),
     () => this.render(),
   );
 
-  private readonly tuning: DebugTuning = {
-    speed: 5.8,
-    dashMultiplier: 1.75,
-    acceleration: 13,
-    cameraLag: 0.16,
-    exposure: 1.05,
-    maxDpr: 2,
-  };
-
+  private readonly tuning: DebugTuning = { exposure: 1.1, maxDpr: 2 };
   private readonly debugTools: DebugTools;
+
+  /** Warm point light parented to the sleigh so the streets glow as we pass. */
+  private readonly sleighGlow = new THREE.PointLight(
+    SLEIGH_GLOW_COLOR,
+    SLEIGH_GLOW_INTENSITY,
+    SLEIGH_GLOW_DISTANCE,
+    2,
+  );
+
+  /** Spawn point from the map meta, reused by resetRun. */
+  private readonly spawn: readonly [number, number];
+
+  /** Reused input vector — no per-frame allocation in the hot path. */
+  private readonly moveVector = new THREE.Vector2();
+
   private frame = 0;
-  private score = 0;
   private elapsed = 0;
   private complete = false;
-  // Route ALL gameplay randomness through this.rng (never Math.random) so the
-  // seed() test hook keeps screenshot baselines and bot playtests deterministic.
-  private rng = createSeededRandom(1);
   private pausedForScreenshot = false;
   private reducedMotion = false;
+  // ALL gameplay randomness flows through this seeded generator (never
+  // Math.random) so the seed() test hook keeps baselines reproducible.
+  private rng = createSeededRandom(1);
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement, map: GameMap) {
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = this.tuning.exposure;
 
     const stick = this.getElement('#touch-stick');
     const knob = this.getElement('#touch-knob');
-    const dashButton = this.getElement('#dash-button');
-    this.input = new InputController(stick, knob, dashButton);
+    const driftButton = this.getElement('#dash-button');
+    this.input = new InputController(stick, knob, driftButton);
 
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
       resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
     });
 
-    this.createScene();
-    this.hud.setTarget(this.pickups.length);
-    this.cameraRig.snapTo(this.player.group.position);
+    // World: static Winnipeg geometry + lights + ramp pads.
+    this.world = buildWorld(map);
+    this.scene.add(this.world.group);
+    this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
+    this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
+    this.spawn = map.meta.spawn;
+
+    // Vehicle + camera.
+    this.sleigh.reset(this.spawn[0], this.spawn[1], 0);
+    this.sleighGlow.position.set(0, 3.2, -1);
+    this.sleigh.group.add(this.sleighGlow);
+    this.scene.add(this.sleigh.group);
+    this.chaseCamera = new ChaseCamera(this.camera);
+    this.chaseCamera.snapTo(this.sleigh.group.position, this.sleigh.heading);
+
+    // Ambience.
+    this.snow = new Snowfall(1600, () => this.rng());
+    this.scene.add(this.snow.object);
+
     resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    this.hud.update(0, false, false);
     this.installTestHooks();
     this.publishDiagnostics();
   }
@@ -81,46 +127,40 @@ export class Game {
   dispose(): void {
     this.loop.stop();
     this.input.dispose();
-    this.audio.dispose();
     this.debugTools.dispose();
-    for (const pickup of this.pickups) pickup.dispose();
-    this.player.dispose();
+    this.snow.dispose();
+    this.sleigh.dispose();
+    disposeObject3D(this.world.group);
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
     window.__THREE_GAME_TEST_HOOKS__ = undefined;
   }
 
-  private update(delta: number, elapsed: number): void {
+  private update(delta: number, _elapsed: number): void {
     this.frame += 1;
     if (this.pausedForScreenshot) {
       this.publishDiagnostics();
       return;
     }
-    if (!this.complete) this.elapsed += delta;
+    this.elapsed += delta;
 
     resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
-    // Reduced motion freezes ambient animation time so screenshots are stable.
+
+    // Fixed update order: intent → vehicle → ramps → light → camera → snow → HUD.
+    const intent = this.readIntent();
+    this.sleigh.update(delta, intent);
+    this.input.endFrame();
+
+    this.updateRampPads();
+    this.updateMoonLight();
+
+    this.chaseCamera.update(delta, this.sleigh.group.position, this.sleigh.heading, this.sleigh.speed);
+
+    // Reduced motion freezes ambience so screenshot baselines stay stable.
     const animDelta = this.reducedMotion ? 0 : delta;
-    const animElapsed = this.reducedMotion ? 0 : elapsed;
-    this.player.update(delta, animElapsed, this.input, this.tuning, ARENA);
+    this.snow.update(animDelta, this.sleigh.group.position, this.elapsed);
 
-    for (const pickup of this.pickups) {
-      pickup.update(animDelta, animElapsed);
-    }
-
-    const collected = this.collision.collectPickups(this.player.group.position, this.pickups, 0.55);
-    for (const pickup of collected) {
-      this.score += 1;
-      this.audio.pickup(pickup.index);
-      this.hud.flashPickup();
-    }
-
-    if (this.score >= this.pickups.length) {
-      this.complete = true;
-    }
-
-    this.cameraRig.update(delta, this.player.group.position, this.tuning.cameraLag);
-    this.hud.update(this.score, this.pickups.length, this.elapsed, this.complete);
+    this.hud.update(this.sleigh.speed, this.sleigh.isDrifting, this.sleigh.isAirborne);
     this.publishDiagnostics();
   }
 
@@ -128,143 +168,68 @@ export class Game {
     this.renderer.render(this.scene, this.camera);
   }
 
-  private createScene(): void {
-    this.scene.background = new THREE.Color('#151713');
-    this.scene.fog = new THREE.Fog('#151713', 20, 44);
-
-    const hemisphere = new THREE.HemisphereLight('#f6f1df', '#2b322d', 1.7);
-    this.scene.add(hemisphere);
-
-    const sun = new THREE.DirectionalLight('#fff1bf', 2.6);
-    sun.position.set(-5, 9, 6);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 0.5;
-    sun.shadow.camera.far = 30;
-    sun.shadow.camera.left = -14;
-    sun.shadow.camera.right = 14;
-    sun.shadow.camera.top = 12;
-    sun.shadow.camera.bottom = -12;
-    this.scene.add(sun);
-
-    this.scene.add(this.createArena());
-    this.scene.add(this.player.group);
-    this.createPickups();
+  /**
+   * Adapts the generic InputController into the vehicle's DriveIntent.
+   * Keyboard: W/S throttle, A/D steer, Space drift, Shift jump. Touch: stick
+   * drives, the dash button drifts (jump is keyboard-only in M1).
+   */
+  private readIntent(): DriveIntent {
+    const move = this.input.readMovement(this.moveVector);
+    return {
+      // The input vector's y axis is negative for forward.
+      throttle: -move.y,
+      steer: move.x,
+      drift: this.input.isDashHeld(),
+      jump:
+        this.input.consumePress('ShiftLeft') || this.input.consumePress('ShiftRight'),
+    };
   }
 
-  private createArena(): THREE.Group {
-    const arena = new THREE.Group();
-    const floorTexture = this.createFloorTexture();
-    floorTexture.wrapS = THREE.RepeatWrapping;
-    floorTexture.wrapT = THREE.RepeatWrapping;
-    floorTexture.repeat.set(ARENA.halfWidth / 2, ARENA.halfDepth / 2);
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(ARENA.halfWidth * 2, ARENA.halfDepth * 2, 1, 1),
-      new THREE.MeshStandardMaterial({
-        color: '#2a2c25',
-        map: floorTexture,
-        roughness: 0.72,
-        metalness: 0.02,
-      }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    arena.add(floor);
-
-    const railMaterial = new THREE.MeshStandardMaterial({
-      color: '#d94f35',
-      roughness: 0.52,
-      metalness: 0.08,
-    });
-    const longRailGeometry = new THREE.BoxGeometry(ARENA.halfWidth * 2 + 1, 0.55, 0.42);
-    const shortRailGeometry = new THREE.BoxGeometry(0.42, 0.55, ARENA.halfDepth * 2 + 1);
-    const rails = [
-      new THREE.Mesh(longRailGeometry, railMaterial),
-      new THREE.Mesh(longRailGeometry, railMaterial),
-      new THREE.Mesh(shortRailGeometry, railMaterial),
-      new THREE.Mesh(shortRailGeometry, railMaterial),
-    ];
-    rails[0].position.set(0, 0.28, -ARENA.halfDepth - 0.24);
-    rails[1].position.set(0, 0.28, ARENA.halfDepth + 0.24);
-    rails[2].position.set(-ARENA.halfWidth - 0.24, 0.28, 0);
-    rails[3].position.set(ARENA.halfWidth + 0.24, 0.28, 0);
-    for (const rail of rails) {
-      rail.castShadow = true;
-      rail.receiveShadow = true;
-      arena.add(rail);
+  /** Triggers jump pads under a grounded sleigh, with per-pad cooldowns. */
+  private updateRampPads(): void {
+    if (this.sleigh.isAirborne) return;
+    for (const pad of this.world.ramps) {
+      if (this.elapsed < pad.readyAt) continue;
+      const deltaX = this.sleigh.group.position.x - pad.center.x;
+      const deltaZ = this.sleigh.group.position.z - pad.center.z;
+      const radiusSquared = pad.radius * pad.radius;
+      if (deltaX * deltaX + deltaZ * deltaZ <= radiusSquared) {
+        this.sleigh.applyLift(pad.liftBase + pad.liftPerSpeed * this.sleigh.speed);
+        pad.readyAt = this.elapsed + pad.cooldownSeconds;
+      }
     }
-
-    const markerMaterial = new THREE.MeshBasicMaterial({ color: '#f5ba49' });
-    const markerGeometry = new THREE.RingGeometry(0.68, 0.72, 48);
-    const centerMarker = new THREE.Mesh(markerGeometry, markerMaterial);
-    centerMarker.rotation.x = -Math.PI / 2;
-    centerMarker.position.y = 0.018;
-    arena.add(centerMarker);
-
-    return arena;
   }
 
-  private createPickups(): void {
-    const positions = [
-      [-8, -4],
-      [-3, -5],
-      [3, -4.8],
-      [8, -3],
-      [-7.5, 3.5],
-      [-1.5, 4.7],
-      [4.5, 3.8],
-      [8.2, 1.4],
-    ];
-
-    positions.forEach(([x, z], index) => {
-      const pickup = new Pickup(index, new THREE.Vector3(x, 0.8, z));
-      this.pickups.push(pickup);
-      this.scene.add(pickup.group);
-    });
-  }
-
-  private createFloorTexture(): THREE.CanvasTexture {
-    const size = 256;
-    const textureCanvas = document.createElement('canvas');
-    textureCanvas.width = size;
-    textureCanvas.height = size;
-    const context = textureCanvas.getContext('2d');
-    if (!context) throw new Error('Could not create floor texture context.');
-
-    context.fillStyle = '#282a24';
-    context.fillRect(0, 0, size, size);
-    context.strokeStyle = 'rgba(246, 241, 223, 0.08)';
-    context.lineWidth = 1;
-    for (let i = 0; i <= size; i += 32) {
-      context.beginPath();
-      context.moveTo(i, 0);
-      context.lineTo(i, size);
-      context.moveTo(0, i);
-      context.lineTo(size, i);
-      context.stroke();
-    }
-    context.strokeStyle = 'rgba(245, 186, 73, 0.24)';
-    context.lineWidth = 2;
-    context.strokeRect(8, 8, size - 16, size - 16);
-
-    const texture = new THREE.CanvasTexture(textureCanvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return texture;
+  /** Keeps the moon's shadow volume centred on the sleigh, not the district. */
+  private updateMoonLight(): void {
+    const position = this.sleigh.group.position;
+    this.world.moonLight.position.copy(position).add(MOON_OFFSET);
+    this.world.moonLight.target.position.set(position.x, 0, position.z);
   }
 
   private installTestHooks(): void {
     // Deterministic hooks consumed by tests/visual-regression.template.ts and
-    // bot playtests. Keep these real when evolving the game: silent no-op hooks
-    // produce flaky screenshot baselines.
+    // bot playtests. Keep these real when evolving the game: silent no-op
+    // hooks produce flaky screenshot baselines.
     window.__THREE_GAME_TEST_HOOKS__ = {
       seed: (value: number) => {
         this.rng = createSeededRandom(value);
+        // Rebuild the snowfield from the new seed so ambience baselines are
+        // reproducible too.
+        this.scene.remove(this.snow.object);
+        this.snow.dispose();
+        const replacement = new Snowfall(1600, () => this.rng());
+        this.snow = replacement;
+        this.scene.add(replacement.object);
       },
       setState: (name: string) => {
-        if (name !== 'active-play' && name !== 'complete') throw new Error(`Unknown test state: ${name}`);
+        if (name !== 'active-play' && name !== 'complete') {
+          throw new Error(`Unknown test state: ${name}`);
+        }
         this.resetRun();
-        if (name === 'complete') this.completeRun();
+        // M1 has no completion state; 'complete' just marks diagnostics so
+        // the shared QA tooling can exercise its usual states.
+        this.complete = name === 'complete';
         this.render();
         this.publishDiagnostics();
         return { state: name };
@@ -274,10 +239,6 @@ export class Game {
       },
       setReducedMotion: (enabled: boolean) => {
         this.reducedMotion = enabled;
-        if (enabled) {
-          this.player.stabilizeVisuals();
-          for (const pickup of this.pickups) pickup.stabilizeVisuals();
-        }
         this.render();
         this.publishDiagnostics();
       },
@@ -287,26 +248,14 @@ export class Game {
     };
   }
 
+  /** Restores the starting state: spawn, camera, clock, ramp cooldowns. */
   private resetRun(): void {
-    this.score = 0;
     this.elapsed = 0;
     this.complete = false;
-    this.player.reset();
-    for (const pickup of this.pickups) {
-      pickup.reset(this.rng() * Math.PI * 2);
-    }
-    this.cameraRig.snapTo(this.player.group.position);
-    this.hud.setTarget(this.pickups.length);
-    this.hud.update(this.score, this.pickups.length, this.elapsed, this.complete);
-  }
-
-  private completeRun(): void {
-    for (const pickup of this.pickups) {
-      if (pickup.active) pickup.collect();
-    }
-    this.score = this.pickups.length;
-    this.complete = true;
-    this.hud.update(this.score, this.pickups.length, this.elapsed, this.complete);
+    this.sleigh.reset(this.spawn[0], this.spawn[1], 0);
+    this.chaseCamera.snapTo(this.sleigh.group.position, this.sleigh.heading);
+    for (const pad of this.world.ramps) pad.readyAt = 0;
+    this.hud.update(0, false, false);
   }
 
   private publishDiagnostics(): void {
@@ -314,16 +263,17 @@ export class Game {
     window.__THREE_GAME_DIAGNOSTICS__ = {
       frame: this.frame,
       elapsed: this.elapsed,
-      score: this.score,
-      targetScore: this.pickups.length,
+      // M1 has no scoring; kept for the shared diagnostics contract.
+      score: 0,
+      targetScore: 0,
       complete: this.complete,
       player: {
         position: {
-          x: this.player.group.position.x,
-          y: this.player.group.position.y,
-          z: this.player.group.position.z,
+          x: this.sleigh.group.position.x,
+          y: this.sleigh.group.position.y,
+          z: this.sleigh.group.position.z,
         },
-        speed: this.player.velocity.length(),
+        speed: this.sleigh.speed,
       },
       renderer: {
         calls: info.render.calls,

@@ -1,31 +1,39 @@
+/**
+ * M1 HUD: speed, drift state, and a status line.
+ *
+ * Pure DOM readouts owned by the Game class — no rendering, no game state.
+ * The element contract (#speed-value, #drift-chip, #status-line) lives in
+ * index.html.
+ */
+
+/** km/h conversion for display. */
+const MS_TO_KMH = 3.6;
+
 export class Hud {
-  private readonly scoreValue = this.getElement('#score-value');
-  private readonly targetValue = this.getElement('#target-value');
-  private readonly timerValue = this.getElement('#timer-value');
+  private readonly speedValue = this.getElement('#speed-value');
+  private readonly driftChip = this.getElement('#drift-chip');
   private readonly statusLine = this.getElement('#status-line');
 
-  setTarget(target: number): void {
-    this.targetValue.textContent = String(target);
+  /**
+   * Refreshes the readouts.
+   *
+   * @param speedMetresPerSecond - Sleigh horizontal speed.
+   * @param drifting - Whether the drift is engaged.
+   * @param airborne - Whether the sleigh is off the ground.
+   */
+  update(speedMetresPerSecond: number, drifting: boolean, airborne: boolean): void {
+    this.speedValue.textContent = String(Math.round(speedMetresPerSecond * MS_TO_KMH));
+    this.driftChip.classList.toggle('active', drifting);
+    this.statusLine.textContent = airborne
+      ? 'Airborne'
+      : drifting
+        ? 'Drifting'
+        : 'Free drive — M1 slice';
   }
 
-  update(score: number, target: number, elapsed: number, complete: boolean): void {
-    this.scoreValue.textContent = String(score);
-    this.targetValue.textContent = String(target);
-    const minutes = Math.floor(elapsed / 60).toString().padStart(2, '0');
-    const seconds = Math.floor(elapsed % 60).toString().padStart(2, '0');
-    this.timerValue.textContent = `${minutes}:${seconds}`;
-    this.statusLine.textContent = complete ? 'Relay grid online' : 'Collect relays';
-  }
-
-  flashPickup(): void {
-    this.statusLine.animate(
-      [
-        { transform: 'translateY(0)', borderLeftColor: '#f5ba49' },
-        { transform: 'translateY(-3px)', borderLeftColor: '#48baa7' },
-        { transform: 'translateY(0)', borderLeftColor: '#f5ba49' },
-      ],
-      { duration: 220, easing: 'ease-out' },
-    );
+  /** Replaces the status line text (used for boot and error states). */
+  setStatus(text: string): void {
+    this.statusLine.textContent = text;
   }
 
   private getElement(selector: string): HTMLElement {
