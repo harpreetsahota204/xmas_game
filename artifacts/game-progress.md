@@ -50,6 +50,8 @@ Constraints (from DESIGN.md / TECH.md):
 - 2026-12-09: Winnipeg slice verified against live OSM (see `map/data/slice_summary.json`).
 - 2026-12-09: repo initialized; docs + tooling committed; work branch
   `feat/m1-drivable-slice`.
+- 2026-12-09: art direction changed to **1930s festive cartoon noir** (supersedes cozy
+  stylized realism). Real OSM geometry stays; style = materials + post-processing.
 
 ## Completed work
 
@@ -66,13 +68,42 @@ Constraints (from DESIGN.md / TECH.md):
       ramps, cozy-night lighting), `world/Snowfall.ts`, M1 HUD, night-themed page
       shell, input edge detection, soft shadows, async boot, Game orchestrator.
 
-## In flight
+- [x] **M1-2** Sleigh vehicle + chase camera (worker B). Kinematic arcade model,
+      measured: 0→max 3.48 s, drift slip ~23°, airtime 0.63 s (quick hop; ramps give
+      long air), 35-mesh procedural model.
+- [x] **M1-3** Integration committed; template modules removed; tsc clean; build
+      passes; visual.spec passes; frames captured (`artifacts/captures/`).
+- [x] Spawn moved from The Forks riverbank to Old Market Square (Exchange
+      District), facing down the street; ramps placed along the real spawn street;
+      inverted ramp geometry fixed.
+- [x] **Art direction change (user, mid-M1):** 1930s festive cartoon noir. Reference:
+      `docs/art/cartoon-noir-reference.jpg`. Materials half done (`render/ToonMaterials.ts`:
+      cel shading + procedural brick/window façades + snowy roofs).
 
-- [ ] **M1-2** Vehicle controller + chase camera as isolated TS modules
-      (`entities/Sleigh.ts`, `systems/ChaseCamera.ts`). *(worker B — files on disk,
-      awaiting completion report)*
-- [ ] Integration: typecheck, delete unused template modules (Player/Pickup/
-      CollisionSystem/AudioSystem/CameraRig), build, dev-server canvas evidence.
+- [x] `render/CartoonNoirPipeline.ts` (worker C) — ink edges + film grade; integrated
+      into Game (render path, resize, sky excluded from ink, per-frame stats).
+
+## M1 status: DONE (with style pass)
+
+Verified on `836dd64`: tsc clean (incl. noUnusedLocals/Parameters), production build
+(165 kB gz JS + 0.46 MB map), visual.spec passes, zero console errors, 118 draw calls /
+206k tris per frame, 60 fps driving in GPU-backed headless Chromium at 1280×720.
+Evidence frames: `artifacts/captures/noir-full/` (gitignored, regenerate with
+`node game/scripts/capture-drive.mjs`).
+
+## Known limitations / next
+
+- Key-jump is a 0.63 s hop; long air comes from ramps. Tune if it feels short.
+- No collision with buildings yet — the sleigh can drive through them (M2 candidate).
+- Façades are uniform grids; M3 adds cornices, fire escapes, awnings, arched windows.
+- No Christmas dressing yet (lights, wreaths, trees, rink) — M3.
+- Mobile not verified this pass (desktop-chrome project only).
+
+## Unowned files in the working tree
+
+- `game/src/art/santa-sprites.ts`, `game/public/art/title-santa-sleigh.svg` appeared
+  at ~18:31–18:36 during worker C's run; not created by the lead or briefed to any
+  worker. Left untouched and uncommitted pending the user's confirmation.
 
 ## Remaining defects
 
