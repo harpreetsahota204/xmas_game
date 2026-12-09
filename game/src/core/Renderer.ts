@@ -11,8 +11,9 @@ export function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  // Soft shadows match the cozy-stylized-realism grade (see DESIGN.md).
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  // PCFSoftShadowMap is deprecated in three r184 (it silently falls back to
+  // PCF), so request PCF directly.
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   return renderer;
 }
 
