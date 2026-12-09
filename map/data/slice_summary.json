@@ -1,0 +1,48 @@
+{
+  "bbox": {
+    "south": 49.883,
+    "west": -97.148,
+    "north": 49.905,
+    "east": -97.118
+  },
+  "dimensions_km": {
+    "height": 2.45,
+    "width": 2.15,
+    "area_km2": 5.26
+  },
+  "buildings": 2614,
+  "building_footprint_m2": 1131482,
+  "roads_total_km": 327.07,
+  "roads_drivable_km": 150.25,
+  "roads_by_class_km": {
+    "footway": 146.75,
+    "service": 67.84,
+    "residential": 21.12,
+    "secondary": 17.6,
+    "tertiary": 17.01,
+    "cycleway": 14.43,
+    "unclassified": 10.97,
+    "primary": 10.28,
+    "path": 5.78,
+    "pedestrian": 5.68,
+    "trunk": 3.86,
+    "corridor": 2.21,
+    "steps": 0.87,
+    "secondary_link": 0.84,
+    "track": 0.56,
+    "busway": 0.36,
+    "trunk_link": 0.34,
+    "primary_link": 0.27,
+    "construction": 0.19,
+    "tertiary_link": 0.11
+  },
+  "parks": 66,
+  "park_area_m2": 1206080,
+  "water_polygons": 6,
+  "water_area_m2": 311771,
+  "waterways": 3,
+  "est_lowpoly_mb": {
+    "low": 0.21,
+    "high": 0.42
+  }
+}
