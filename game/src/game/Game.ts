@@ -3,6 +3,7 @@ import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
+import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
@@ -12,10 +13,13 @@ import type { GameMap } from '../world/MapData';
 import { Snowfall } from '../world/Snowfall';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 
-/** Night fog, colour-matched to the sky horizon (WorldBuilder's dome). */
-const FOG_COLOR = 0x16263f;
-const FOG_NEAR = 90;
-const FOG_FAR = 700;
+/**
+ * Twilight haze, colour-matched to the sky horizon (WorldBuilder's dome) so
+ * distant blocks dissolve into the sky like a painted backdrop.
+ */
+const FOG_COLOR = 0x56688a;
+const FOG_NEAR = 120;
+const FOG_FAR = 650;
 
 /** Warm lantern riding with the sleigh (colour, candela, reach in metres). */
 const SLEIGH_GLOW_COLOR = 0xffd9a0;
@@ -116,6 +120,10 @@ export class Game {
     // Ambience.
     this.snow = new Snowfall(1600, () => this.rng());
     this.scene.add(this.snow.object);
+
+    // Style pass: every builder emits standard materials; convert the whole
+    // assembled scene to cel shading once (façades are toon already).
+    toonifyScene(this.scene);
 
     resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
     this.hud.update(0, false, false);

@@ -31,6 +31,7 @@ export class Snowfall {
   private readonly positions: Float32Array;
   private readonly speeds: Float32Array;
   private readonly phases: Float32Array;
+  private readonly flakeTexture: THREE.CanvasTexture;
   private readonly group = new THREE.Group();
 
   /**
@@ -54,11 +55,15 @@ export class Snowfall {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
 
+    // Round, soft-edged flake sprite: without a map, points render as hard
+    // squares, which read as glitches when flakes pass close to the camera.
+    this.flakeTexture = createFlakeTexture();
     const material = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 0.32,
+      color: 0xfffaf0,
+      map: this.flakeTexture,
+      size: 0.3,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.9,
       depthWrite: false,
       sizeAttenuation: true,
     });
@@ -105,5 +110,27 @@ export class Snowfall {
   dispose(): void {
     this.points.geometry.dispose();
     (this.points.material as THREE.PointsMaterial).dispose();
+    this.flakeTexture.dispose();
   }
+}
+
+/** Draws a 32×32 soft round flake (white core, feathered alpha edge). */
+function createFlakeTexture(): THREE.CanvasTexture {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create snowflake texture context.');
+
+  const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.45, 'rgba(255,255,255,0.9)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
