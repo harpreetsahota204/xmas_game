@@ -1,16 +1,23 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createFacadeMaterial } from '../render/ToonMaterials';
 import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData';
 
 /**
  * Builds the playable Winnipeg world from the processed OSM slice.
  *
  * Input is the typed {@link GameMap} document (local metres: +x east, +z
- * south). Output is a single scene subtree — gradient night sky, snow ground,
- * merged road ribbons, merged extruded building blocks, river/park flats,
- * jump ramps, and the night lighting rig — plus the handles the Game class
- * needs at runtime: the moon light (repositioned every frame so its shadow
- * camera stays local to the sleigh) and the ramp pads.
+ * south). Output is a single scene subtree — gradient twilight sky, snow
+ * ground, merged road ribbons, merged extruded buildings with procedural
+ * 1930s façades, river/park flats, jump ramps, and the lighting rig — plus
+ * the handles the Game class needs at runtime: the moon light (repositioned
+ * every frame so its shadow camera stays local to the sleigh) and the ramp
+ * pads.
+ *
+ * Real geometry, stylized rendering: footprints, heights and streets come
+ * straight from OSM; the cartoon-noir look is applied by materials
+ * (render/ToonMaterials.ts) and post-processing (render/CartoonNoirPipeline.ts).
+ * Builders here emit standard materials; Game toonifies the scene once.
  *
  * Everything static is merged into a handful of draw calls: one mesh each for
  * roads, buildings, water, and parks, which is what keeps 2,600+ buildings
@@ -27,40 +34,38 @@ const PARK_Y = 0.02;
 /** Height of water flats (frozen river surfaces) above the ground. */
 const WATER_Y = 0.03;
 
-/** Road surface colours by OSM class (plowed night asphalt, darker on minor streets). */
+/**
+ * Road surface colours by OSM class: packed, tyre-worn snow — major streets
+ * are a little more trampled (darker) than side streets, so the network
+ * still reads against the snow ground in a muted palette.
+ */
 const ROAD_COLORS: Record<string, number> = {
-  motorway: 0x3d4759,
-  trunk: 0x3d4759,
-  primary: 0x3a4356,
-  secondary: 0x353e50,
-  tertiary: 0x323b4c,
-  residential: 0x2e3646,
-  unclassified: 0x2e3646,
-  living_street: 0x2e3646,
+  motorway: 0x9a948b,
+  trunk: 0x9a948b,
+  primary: 0xa39d93,
+  secondary: 0xaba59b,
+  tertiary: 0xb2ada3,
+  residential: 0xb9b4aa,
+  unclassified: 0xb9b4aa,
+  living_street: 0xb9b4aa,
 };
-const DEFAULT_ROAD_COLOR = 0x2e3646;
+const DEFAULT_ROAD_COLOR = 0xb9b4aa;
 
-/** Building tints by OSM type: cooler for offices, warmer brick for homes. */
-const BUILDING_COLORS: Record<string, number> = {
-  office: 0x5c6675,
-  commercial: 0x5c6675,
-  retail: 0x6a5a50,
-  hotel: 0x6a6270,
-  apartments: 0x6b5a50,
-  house: 0x7a6353,
-  detached: 0x7a6353,
-  semidetached_house: 0x7a6353,
-  terrace: 0x6e5a4e,
-  church: 0x7d7268,
-  cathedral: 0x7d7268,
-  garage: 0x55504a,
-};
-/** Fallback tint, used for the untyped downtown blocks (`building=yes`). */
-const DEFAULT_BUILDING_COLOR = 0x66584e;
+/**
+ * Muted Technicolor façade palettes. The Exchange District is a district of
+ * brick warehouses, which is a gift for the 1930s cartoon-noir style: most
+ * blocks draw from the brick palette; offices and civic buildings lean to
+ * stone and cast-iron greys. Each building picks a swatch by its seed.
+ */
+const BRICK_PALETTE = [0x9a4f3c, 0x8a4434, 0xa65d43, 0x7c4a38, 0x93573f];
+const STONE_PALETTE = [0xb5a585, 0xa8987c, 0x8f8a7c, 0x9c8e74];
+const HOUSE_PALETTE = [0x7f8b6a, 0x9a6a4a, 0xb59a6e, 0x6f6a78];
+const STONE_TYPES = new Set(['office', 'commercial', 'hotel', 'civic', 'public', 'church', 'cathedral']);
+const HOUSE_TYPES = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'garage', 'shed']);
 
-/** Cozy-night sky gradient: deep blue zenith softening to a lighter horizon. */
-const SKY_TOP_COLOR = 0x0a1533;
-const SKY_BOTTOM_COLOR = 0x31527f;
+/** Twilight-noir sky: deep teal-navy zenith, dusty blue horizon (see reference art). */
+const SKY_TOP_COLOR = 0x16213d;
+const SKY_BOTTOM_COLOR = 0x56688a;
 
 /**
  * A jump pad: a visual ramp plus the trigger the Game polls each frame.
@@ -150,6 +155,11 @@ function createSkyDome(): THREE.Mesh {
         float height = normalize(vWorld).y;
         float blend = pow(clamp(height, 0.0, 1.0), 0.7);
         gl_FragColor = vec4(mix(bottom, top, blend), 1.0);
+        // Uniform colours are linear (three's colour management); without
+        // these the dome skips tone mapping + sRGB encoding and renders far
+        // darker than its hex values.
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -160,7 +170,8 @@ function createSkyDome(): THREE.Mesh {
 function createGround(): THREE.Mesh {
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(4000, 4000),
-    new THREE.MeshStandardMaterial({ color: 0xe8eefa, roughness: 0.92, metalness: 0 }),
+    // Warm off-white snow: vintage film stock never renders pure blue-white.
+    new THREE.MeshStandardMaterial({ color: 0xe9e4da, roughness: 0.92, metalness: 0 }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -238,8 +249,36 @@ function createRoadMesh(roads: RoadSegment[]): THREE.Mesh {
 }
 
 /**
+ * Deterministic per-building seed in [0, 1) from its index (integer hash), so
+ * palette picks and lit windows never change between loads.
+ */
+function buildingSeed(index: number): number {
+  let h = Math.imul(index ^ 0x9e3779b9, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Picks a palette swatch for a building from its OSM type and seed. */
+function buildingColor(type: string, seed: number): number {
+  const palette = STONE_TYPES.has(type)
+    ? STONE_PALETTE
+    : HOUSE_TYPES.has(type)
+      ? HOUSE_PALETTE
+      : BRICK_PALETTE;
+  return palette[Math.floor(seed * palette.length) % palette.length];
+}
+
+/**
  * Extrudes every building footprint to its resolved height and merges the
- * blocks into a single vertex-coloured mesh (one draw call for the district).
+ * blocks into a single mesh (one draw call for the district) using the
+ * procedural façade material.
+ *
+ * Per-vertex data feeds the façade shader: `color` (palette swatch) and
+ * `aFacade` = (building height in metres, seed). ExtrudeGeometry's default
+ * UV generator already produces metre-scaled wall UVs, which the shader uses
+ * to lay out storeys and windows.
  *
  * @param buildings - Building records from the map document.
  * @returns One shadow-casting mesh containing all buildings.
@@ -248,7 +287,7 @@ function createBuildingsMesh(buildings: BuildingRecord[]): THREE.Mesh {
   const geometries: THREE.BufferGeometry[] = [];
   const tint = new THREE.Color();
 
-  for (const building of buildings) {
+  for (const [index, building] of buildings.entries()) {
     const footprint = building.footprint;
     if (footprint.length < 3 || building.height <= 0) continue;
 
@@ -268,15 +307,20 @@ function createBuildingsMesh(buildings: BuildingRecord[]): THREE.Mesh {
     });
     geometry.rotateX(-Math.PI / 2);
 
-    tint.setHex(BUILDING_COLORS[building.type] ?? DEFAULT_BUILDING_COLOR);
+    const seed = buildingSeed(index);
+    tint.setHex(buildingColor(building.type, seed));
     const vertexCount = geometry.attributes.position.count;
     const vertexColors = new Float32Array(vertexCount * 3);
+    const facade = new Float32Array(vertexCount * 2);
     for (let i = 0; i < vertexCount; i++) {
       vertexColors[i * 3] = tint.r;
       vertexColors[i * 3 + 1] = tint.g;
       vertexColors[i * 3 + 2] = tint.b;
+      facade[i * 2] = building.height;
+      facade[i * 2 + 1] = seed;
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
+    geometry.setAttribute('aFacade', new THREE.Float32BufferAttribute(facade, 2));
     geometries.push(geometry);
   }
 
@@ -288,10 +332,7 @@ function createBuildingsMesh(buildings: BuildingRecord[]): THREE.Mesh {
       : new THREE.BufferGeometry();
   if (!merged) throw new Error('Building geometries could not be merged.');
 
-  const mesh = new THREE.Mesh(
-    merged,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }),
-  );
+  const mesh = new THREE.Mesh(merged, createFacadeMaterial());
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
@@ -330,14 +371,17 @@ function createAreaMesh(areas: AreaRecord[], y: number, material: THREE.Material
   return mesh;
 }
 
-/** Frozen-river material: cold blue with a soft sheen. */
+/** Frozen-river material: pale vintage ice blue. */
 function createIceMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: 0x8fb8d8, roughness: 0.3, metalness: 0.05 });
+  return new THREE.MeshStandardMaterial({ color: 0x9cc0cf, roughness: 0.3, metalness: 0 });
 }
 
-/** Snow-dusted park material: muted evergreen under snow. */
+/**
+ * Park material: snow-covered lawn with a faint sage cast, so parks read as
+ * open snowy squares rather than the dark holes a green lawn makes at night.
+ */
 function createParkMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: 0x1f3a29, roughness: 1, metalness: 0 });
+  return new THREE.MeshStandardMaterial({ color: 0xd2d8c8, roughness: 1, metalness: 0 });
 }
 
 /** A position and facing on a street: `[x, z]` plus heading in radians. */
@@ -451,22 +495,26 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
 }
 
 /**
- * Creates the cozy-night lighting rig: cool hemisphere fill plus a moon
+ * Creates the twilight lighting rig: a generous cool hemisphere fill (cel
+ * shading needs real light in the scene for its bands to read — a dark
+ * night collapses every surface into the shadow band) plus a moon
  * directional light whose shadow camera the Game keeps local to the sleigh.
  */
 function createLights(): { hemisphere: THREE.HemisphereLight; moon: THREE.DirectionalLight } {
-  const hemisphere = new THREE.HemisphereLight(0x9fc0ff, 0x1a2233, 0.55);
+  const hemisphere = new THREE.HemisphereLight(0xb8c8e8, 0x5a4a44, 0.9);
 
-  const moon = new THREE.DirectionalLight(0xcfe0ff, 1.35);
+  const moon = new THREE.DirectionalLight(0xdfe6ff, 1.6);
   moon.position.set(60, 90, 40);
   moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);
-  // Shadow volume sized for local detail around the sleigh (~a block), not
-  // the whole district — the Game moves the light every frame.
-  moon.shadow.camera.left = -70;
-  moon.shadow.camera.right = 70;
-  moon.shadow.camera.top = 70;
-  moon.shadow.camera.bottom = -70;
+  // Shadow volume sized for local detail around the sleigh (~half a block),
+  // not the whole district — the Game moves the light every frame. At 2048²
+  // texels over 110 m this is ~5 cm/texel, enough to avoid stair-stepped
+  // edges on the snow in front of the camera.
+  moon.shadow.camera.left = -55;
+  moon.shadow.camera.right = 55;
+  moon.shadow.camera.top = 55;
+  moon.shadow.camera.bottom = -55;
   moon.shadow.camera.near = 5;
   moon.shadow.camera.far = 300;
   moon.shadow.bias = -0.0004;
