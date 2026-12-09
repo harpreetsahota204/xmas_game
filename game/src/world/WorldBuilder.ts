@@ -92,6 +92,8 @@ export interface WorldBuild {
   group: THREE.Group;
   /** Moon light; the Game repositions it each frame to follow the sleigh. */
   moonLight: THREE.DirectionalLight;
+  /** Sky dome; the Game excludes it from ink edges (the skyline comes from cleared depth). */
+  sky: THREE.Mesh;
   /** Jump pads placed near the spawn point. */
   ramps: RampPad[];
 }
@@ -114,7 +116,8 @@ const RAMP_PLANK_WIDTH = 5;
  */
 export function buildWorld(map: GameMap): WorldBuild {
   const group = new THREE.Group();
-  group.add(createSkyDome());
+  const sky = createSkyDome();
+  group.add(sky);
   group.add(createGround());
   group.add(createRoadMesh(map.roads));
   group.add(createBuildingsMesh(map.buildings));
@@ -127,7 +130,7 @@ export function buildWorld(map: GameMap): WorldBuild {
   const lights = createLights();
   group.add(lights.hemisphere, lights.moon);
 
-  return { group, moonLight: lights.moon, ramps: pads };
+  return { group, moonLight: lights.moon, sky, ramps: pads };
 }
 
 /** Creates the gradient night-sky dome (unlit shader, ignores fog). */

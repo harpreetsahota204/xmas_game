@@ -3,6 +3,7 @@ import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
+import { CartoonNoirPipeline } from '../render/CartoonNoirPipeline';
 import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
@@ -61,6 +62,7 @@ export class Game {
 
   private readonly tuning: DebugTuning = { exposure: 1.1, maxDpr: 2 };
   private readonly debugTools: DebugTools;
+  private readonly pipeline: CartoonNoirPipeline;
 
   /** Warm point light parented to the sleigh so the streets glow as we pass. */
   private readonly sleighGlow = new THREE.PointLight(
@@ -90,6 +92,9 @@ export class Game {
   constructor(private readonly canvas: HTMLCanvasElement, map: GameMap) {
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = this.tuning.exposure;
+    // Cartoon-noir frame: colour pass → normal/depth prepass → ink + grade.
+    this.pipeline = new CartoonNoirPipeline(this.renderer, this.scene, this.camera);
+    this.renderer.info.autoReset = false; // reset per frame in render()
 
     const stick = this.getElement('#touch-stick');
     const knob = this.getElement('#touch-knob');
@@ -98,7 +103,7 @@ export class Game {
 
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
-      resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+      this.resize(true);
     });
 
     // World: static Winnipeg geometry + lights + ramp pads.
@@ -125,7 +130,11 @@ export class Game {
     // assembled scene to cel shading once (façades are toon already).
     toonifyScene(this.scene);
 
-    resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    // The sky dome never takes ink: the skyline line comes from cleared depth.
+    // (Snow is THREE.Points, which the pipeline skips automatically.)
+    this.pipeline.setEdgeExcluded(this.world.sky, true);
+
+    this.resize(true);
     this.hud.update(0, false, false);
     this.installTestHooks();
     this.publishDiagnostics();
@@ -142,6 +151,7 @@ export class Game {
     this.snow.dispose();
     this.sleigh.dispose();
     disposeObject3D(this.world.group);
+    this.pipeline.dispose();
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
     window.__THREE_GAME_TEST_HOOKS__ = undefined;
@@ -155,7 +165,7 @@ export class Game {
     }
     this.elapsed += delta;
 
-    resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    this.resize(false);
 
     // Fixed update order: intent → vehicle → ramps → light → camera → snow → HUD.
     const intent = this.readIntent();
@@ -176,7 +186,29 @@ export class Game {
   }
 
   private render(): void {
-    this.renderer.render(this.scene, this.camera);
+    // The pipeline issues several renderer.render() calls per frame; reset
+    // the stats once per frame (autoReset is off) so diagnostics report the
+    // whole frame, not just the final composite.
+    this.renderer.info.reset();
+    // Reduced motion freezes the film grain so screenshot baselines are stable.
+    this.pipeline.render(this.reducedMotion ? 0 : this.elapsed);
+  }
+
+  /**
+   * Syncs the canvas buffer and the pipeline's render targets to the
+   * displayed size. Targets are only reallocated when the size changed.
+   *
+   * @param force - Resize the pipeline even if the canvas did not change
+   *   (first frame, or after the DPR cap is retuned).
+   */
+  private resize(force: boolean): void {
+    const changed = resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr);
+    if (!changed && !force) return;
+    this.pipeline.setSize(
+      this.canvas.clientWidth,
+      this.canvas.clientHeight,
+      this.renderer.getPixelRatio(),
+    );
   }
 
   /**
