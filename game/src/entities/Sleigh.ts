@@ -1,117 +1,326 @@
 import * as THREE from 'three';
 
 /**
- * Named, live-tunable constants for the sleigh's arcade driving model.
+ * Santa's rig: Rudolph (the steered "tractor") pulling a free-sliding sleigh
+ * (the "trailer") through a hitch, plus both procedural placeholder models.
  *
- * All speeds are in m/s, accelerations in m/s², rates in 1/s unless noted.
- * The values are deliberately exposed so the lead can wire them to a debug
- * panel and tune feel at runtime (mutate `Sleigh.tuning` directly).
+ * Simulation overview (all on flat ground, no physics engine):
+ *
+ * - **Rudolph** is a steered point with a heading and a horizontal velocity.
+ *   Throttle drives his forward speed, steering sets his yaw rate, and a
+ *   moderate lateral grip bleeds his sideways velocity (hooves on packed snow).
+ * - **The sleigh** is a free point with its own velocity and very low lateral
+ *   grip (runners on ice). It faces the hitch at all times.
+ * - **The hitch** is a rigid tongue: a distance constraint between a point just
+ *   behind Rudolph and the sleigh's centre, solved position-based (PBD). Each
+ *   substep predicts both positions from their velocities, projects the
+ *   constraint (plus a hitch-angle limit that makes jack-knifes impossible),
+ *   and re-derives the velocities from the corrected positions. Deriving
+ *   velocity from position is what keeps energy from exploding: the constraint
+ *   can only ever remove relative motion along the tongue, never add it.
+ * - **Vertical** motion is shared by the whole rig (Santa magic: Rudolph flies
+ *   with the sleigh): hops, ramp lift, and a gauge-limited glide.
+ *
+ * All visual effects (roll, pitch, lean, runner lift, squash, wobble, gallop,
+ * glide bob) are computed after the simulation and never feed back into it.
+ *
+ * Conventions: forward is -Z, heading 0 points north (-Z) and increases
+ * clockwise seen from above, so forward = (sin h, 0, -cos h),
+ * right = (cos h, 0, sin h), and an actor's `rotation.y = -heading`.
+ */
+
+// =============================================================================
+// Tuning
+// =============================================================================
+
+/**
+ * Named, live-tunable constants for the articulated rig.
+ *
+ * Units: metres, seconds, radians, m/s, m/s², and 1/s for exponential rates
+ * (a rate `k` removes `1 - e^(-k·t)` of a quantity over `t` seconds).
+ * Mutate {@link Sleigh.tuning} fields directly to tune at runtime.
  */
 export interface SleighTuning {
-  /** Top forward speed (m/s). 21 m/s ≈ 75 km/h. */
+  // --- Rig geometry -----------------------------------------------------------
+  /** Rigid tongue length from Rudolph's hitch point to the sleigh centre (m). */
+  hitchLength: number;
+  /** How far behind Rudolph's centre the hitch point sits (m). */
+  hitchOffset: number;
+  /**
+   * Fraction (0..1) of every hitch correction applied to Rudolph; the rest
+   * moves the sleigh. Acts like an inverse mass ratio: higher = the sleigh
+   * tugs Rudolph around more.
+   */
+  hitchRudolphShare: number;
+  /** Largest angle (rad) the tongue may make with Rudolph's backward axis; a hard anti-jack-knife stop. */
+  maxHitchAngle: number;
+  /** Rudolph's ground collision sphere radius (m). */
+  rudolphRadius: number;
+  /** The sleigh's ground collision sphere radius (m). */
+  sleighRadius: number;
+
+  // --- Rudolph: drive -----------------------------------------------------------
+  /** Top forward speed (m/s). 22 m/s ≈ 79 km/h. */
   maxSpeed: number;
-  /** Forward acceleration under full throttle (m/s²). maxSpeed / accel = 0→max time. */
+  /**
+   * Rudolph's forward acceleration under full throttle (m/s²). The whole rig
+   * accelerates at roughly `acceleration · (1 - hitchRudolphShare)` because
+   * the hitch shares Rudolph's pull with the sleigh.
+   */
   acceleration: number;
-  /** Deceleration when throttle opposes current motion (m/s²). */
+  /** Deceleration when throttle opposes the current motion (m/s²). */
   brakeDeceleration: number;
-  /** Passive deceleration with no throttle, and when above the throttle's target speed (m/s²). */
+  /** Passive deceleration with no throttle, or above the throttle's target speed (m/s²). */
   coastDeceleration: number;
   /** Reverse acceleration under full reverse throttle (m/s²). */
   reverseAcceleration: number;
-  /** Reverse top speed as a fraction of `maxSpeed`. */
-  reverseSpeedFraction: number;
+  /** Reverse top speed (m/s); kept low because pushing a trailer is inherently unstable. */
+  reverseMaxSpeed: number;
 
-  /** Peak yaw rate at full steer (rad/s), before speed scaling. */
+  // --- Rudolph: steering and grip -------------------------------------------------
+  /** Peak yaw rate at full steer (rad/s) before speed scaling. */
   maxYawRate: number;
-  /** Speed (m/s) at which steering reaches full authority; below this it ramps in from zero. */
+  /** Speed (m/s) at which steering reaches full authority; below it, authority ramps in from zero. */
   steerFullAuthoritySpeed: number;
-  /** Steering authority multiplier at `maxSpeed` (linearly blended from 1 at rest). */
+  /** Steering authority multiplier at `maxSpeed` (linear blend from 1 at rest). */
   highSpeedSteerScale: number;
+  /** Rudolph's lateral grip: exponential decay rate of his sideways velocity (1/s). */
+  rudolphGrip: number;
+  /** Fraction (0..1) of the speed Rudolph's grip scrubs that is redirected along his nose instead of lost. */
+  rudolphSlideSpeedRetention: number;
+  /** Steering authority multiplier while airborne without gliding (0..1). */
+  airSteerFactor: number;
 
-  /** Lateral grip when not drifting: exponential decay rate of sideways velocity (1/s). */
-  normalGrip: number;
-  /** Lateral grip while drifting (1/s). Lower = more slide; steady slip grows with yawRate / grip. */
-  driftGrip: number;
-  /** How fast grip blends toward its target value (1/s); drives smooth drift recovery. */
-  gripBlendRate: number;
-  /** Hard cap on slip angle between heading and velocity (radians). */
-  maxSlipAngle: number;
-  /** Minimum forward speed (m/s) to enter a drift. */
-  driftEntrySpeed: number;
-  /** Forward speed (m/s) below which an active drift ends (hysteresis below entry). */
-  driftExitSpeed: number;
-  /** Minimum |steer| needed to start a drift; also picks the drift direction. */
-  driftSteerDeadzone: number;
-  /** Fraction of yaw authority held in the drift direction with neutral steer (0..1). */
-  driftSteerBase: number;
-  /** Extra (or removed) yaw authority from steering with/against the drift (0..1). */
-  driftSteerRange: number;
-  /** Yaw rate multiplier while drifting, so powerslides turn tighter. */
-  driftYawMultiplier: number;
-  /** Top speed while drifting, as a fraction of `maxSpeed`; excess bleeds off at `coastDeceleration`. */
-  driftTopSpeedFraction: number;
+  // --- Sleigh: runners --------------------------------------------------------------
+  /** Sleigh runner lateral grip with no handbrake (1/s). Low = icy swing. */
+  sleighGrip: number;
+  /** Sleigh runner lateral grip while the handbrake (drift) is held (1/s). */
+  sleighHandbrakeGrip: number;
+  /** Fraction (0..1) of the speed the runners scrub sideways that is redirected forward (arcade slide). */
+  sleighSlideSpeedRetention: number;
+  /** Slide angle (rad) at which the "Santa magic" recovery grip starts ramping in. */
+  slipRecoveryStart: number;
+  /** Slide angle (rad) at which the recovery grip is fully applied. */
+  slipRecoveryFull: number;
+  /** Extra lateral grip (1/s) at and beyond `slipRecoveryFull`; prevents spins without a hard cap. */
+  slipRecoveryGrip: number;
+  /** Rolling drag of the runners along the sleigh's facing (m/s²). */
+  runnerDrag: number;
+  /** Extra longitudinal drag on the sleigh while the handbrake is held (m/s²). */
+  handbrakeDrag: number;
 
-  /** Upward velocity applied on jump (m/s). Airtime = 2 * impulse / gravity. */
-  jumpImpulse: number;
-  /** Gravity magnitude (m/s², applied downward). */
+  // --- Vertical: hop, gravity, glide ----------------------------------------------
+  /** Gravity magnitude (m/s², downward). */
   gravity: number;
+  /** Upward velocity of a tap hop (m/s). Airtime = 2 · hopImpulse / gravity. */
+  hopImpulse: number;
+  /**
+   * Gravity multiplier while gliding (0..1). Settled glide sink speed is
+   * `glideSinkSpeed + gravity · glideGravityScale / glideLiftResponse`.
+   */
+  glideGravityScale: number;
+  /** Gentle sink speed the glide lift settles toward (m/s, positive = down). */
+  glideSinkSpeed: number;
+  /** How quickly the glide lift pulls vertical speed toward the sink speed (1/s). Lower = floatier. */
+  glideLiftResponse: number;
+  /** Magic needed to *start* a glide (0..1); stops flicker when the gauge is nearly empty. */
+  glideMinMagicToStart: number;
+  /** Magic drained per second of gliding (gauge units/s). Full-gauge glide = 1 / this. */
+  glideDrainPerSecond: number;
+  /** Steering authority multiplier while gliding (0..1). */
+  glideSteerFactor: number;
+  /** Magic recharged per second while grounded (gauge units/s). */
+  magicRechargePerSecond: number;
+  /** Recharge multiplier while the sleigh is sliding (style reward). */
+  slideRechargeMultiplier: number;
 
+  // --- Slide detection and camera ---------------------------------------------------
+  /** Slide angle (rad) above which the sleigh counts as sliding. */
+  slideAngleThreshold: number;
+  /** Minimum sleigh speed (m/s) for a slide to count. */
+  slideMinSpeed: number;
+  /** Weight (0..1) of the sleigh's travel direction in the camera heading; the rest is Rudolph's heading. */
+  cameraVelocityWeight: number;
+  /** Speed (m/s) at which the travel direction reaches full camera weight. */
+  cameraVelocityFullSpeed: number;
+  /** Smoothing rate of the camera heading (1/s). */
+  cameraHeadingSmoothing: number;
+
+  // --- Collision response --------------------------------------------------------------
+  /** Fraction (0..1) of into-wall speed returned as bounce (icy restitution). */
+  wallRestitution: number;
+  /**
+   * Coulomb wall friction coefficient: along-wall speed lost is at most
+   * `wallFriction × normal speed change`, so glancing hits and resting
+   * contact (pushing along a wall) keep sliding instead of grinding to a halt.
+   */
+  wallFriction: number;
+  /** Fraction (0..1) Rudolph's heading turns toward the wall tangent when he hits nose-first. */
+  wallHeadingDeflect: number;
+
+  // --- Visual: weight transfer (never affects the simulation) ---------------------
+  /** Smoothing rate of the measured accelerations that drive roll/pitch (1/s). */
+  accelSmoothing: number;
+  /** Clamp on measured horizontal acceleration (m/s²) so collisions don't spike the visuals. */
+  maxVisualAccel: number;
+  /** Smoothing rate of all roll/pitch/lean angles (1/s). */
+  poseSmoothing: number;
+  /** Sleigh body roll outward per m/s² of lateral acceleration (rad per m/s²). */
+  sleighRollPerLateralAccel: number;
+  /** Maximum sleigh body roll on its runners (rad). */
+  maxSleighBodyRoll: number;
+  /** Pitch per m/s² of longitudinal acceleration, both actors (rad per m/s²); nose up on accel. */
+  pitchPerAccel: number;
+  /** Maximum acceleration pitch (rad). */
+  maxPitch: number;
+  /** Airborne nose-up pitch per m/s of vertical speed (rad per m/s). */
+  airPitchPerVerticalSpeed: number;
+  /** Slide angle (rad) where the sleigh starts lifting onto its outer runner. */
+  runnerLiftStart: number;
+  /** Slide angle (rad) where runner lift reaches its maximum. */
+  runnerLiftFull: number;
+  /** Maximum runner-lift roll (rad). */
+  maxRunnerLift: number;
+  /** Rudolph's lean into the turn per m/s² of lateral acceleration (rad per m/s²). */
+  rudolphLeanPerLateralAccel: number;
+  /** Maximum Rudolph lean (rad). */
+  maxRudolphLean: number;
+  /** Rudolph's head yaw toward the turn per rad/s of yaw rate (rad per rad/s). */
+  headLeadPerYawRate: number;
+  /** Extra head yaw per unit of steer input, so the head leads before the body turns (rad). */
+  headLeadPerSteer: number;
+  /** Maximum head yaw (rad). */
+  maxHeadLead: number;
+  /** Santa's counter-lean as a multiple of the sleigh's total roll (>1 = he leans past upright, into the turn). */
+  santaCounterLean: number;
+
+  // --- Visual: impacts, gait, glide --------------------------------------------------
   /** Landing squash duration (s). */
   squashDuration: number;
-  /** Squash amount per m/s of landing impact speed. */
+  /** Squash per m/s of landing speed (fraction of height). */
   squashPerImpactSpeed: number;
-  /** Max squash amount (fraction of height removed at the squash peak). */
+  /** Maximum squash (fraction of height removed at the peak). */
   maxSquash: number;
+  /** Collision wobble amplitude per m/s of impact speed (rad per m/s). */
+  wobblePerImpact: number;
+  /** Maximum collision wobble amplitude (rad). */
+  maxWobble: number;
+  /** Collision wobble oscillation frequency (Hz). */
+  wobbleFrequency: number;
+  /** Collision wobble decay rate (1/s). */
+  wobbleDecay: number;
+  /** Gallop cycles per metre Rudolph travels (cycles/m). */
+  gallopCyclesPerMetre: number;
+  /** Gallop leg swing amplitude (rad). */
+  gallopLegSwing: number;
+  /** Gallop cycle rate while gliding — Rudolph paddles through the air (Hz). */
+  glidePaddleFrequency: number;
+  /** Glide bob amplitude (m). */
+  glideBobAmplitude: number;
+  /** Glide bob frequency (Hz). */
+  glideBobFrequency: number;
 
-  /** Visual body roll per rad/s of yaw rate at max speed (radians). */
-  leanPerYawRate: number;
-  /** Max visual body roll (radians). */
-  maxLean: number;
-  /** Smoothing rate for visual roll (1/s). */
-  leanSmoothing: number;
-
-  /** Largest simulation step accepted (s); bigger frame deltas are clamped (tab switches, hitches). */
+  // --- Stability ---------------------------------------------------------------------
+  /** Largest frame delta accepted (s); bigger deltas are clamped (tab switches, hitches). */
   maxStep: number;
+  /** Target simulation substep (s); each frame is split into equal substeps no longer than this. */
+  substep: number;
 }
 
-/** Default tuning hitting the M1 feel targets (see TECH.md / M1 brief). */
+/** Degrees → radians, for readable defaults. */
+const deg = THREE.MathUtils.degToRad;
+
+/** Default tuning, measured against the feel targets with the headless harness. */
 export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
-  maxSpeed: 21,
-  acceleration: 6, // 21 / 6 = 3.5 s from rest to top speed
-  brakeDeceleration: 18,
-  coastDeceleration: 4,
-  reverseAcceleration: 5,
-  reverseSpeedFraction: 0.3,
+  hitchLength: 3.2,
+  hitchOffset: 0.55, // just behind Rudolph's rump
+  hitchRudolphShare: 0.3, // the sleigh is "heavier": it takes 70 % of every correction
+  maxHitchAngle: deg(72),
+  rudolphRadius: 0.65,
+  sleighRadius: 1.05,
 
-  maxYawRate: 2.0,
-  steerFullAuthoritySpeed: 5,
-  highSpeedSteerScale: 0.75,
+  maxSpeed: 22,
+  acceleration: 9, // rig ≈ 9 · 0.7 ≈ 6.3 m/s² → ~3.5 s to top speed (measured)
+  brakeDeceleration: 20,
+  coastDeceleration: 3,
+  reverseAcceleration: 6,
+  reverseMaxSpeed: 5,
 
-  normalGrip: 18, // full steer at top speed: ~5.5° slip (measured)
-  driftGrip: 5.5, // measured steady slip: ~23° steering into drift, ~13° neutral, ~4° counter-steer
-  gripBlendRate: 5,
-  maxSlipAngle: THREE.MathUtils.degToRad(25),
-  driftEntrySpeed: 6,
-  driftExitSpeed: 4.5,
-  driftSteerDeadzone: 0.2,
-  driftSteerBase: 0.6,
-  driftSteerRange: 0.4,
-  driftYawMultiplier: 1.2,
-  driftTopSpeedFraction: 0.88, // drifting at top speed bleeds to ~18.5 m/s over ~0.6 s
+  maxYawRate: 2.1,
+  steerFullAuthoritySpeed: 4,
+  highSpeedSteerScale: 0.6, // 1.26 rad/s at top speed → ~17 m turn radius
+  rudolphGrip: 7,
+  rudolphSlideSpeedRetention: 0.9,
+  airSteerFactor: 0.3,
 
-  jumpImpulse: 7,
-  gravity: 22,
+  sleighGrip: 2.6,
+  sleighHandbrakeGrip: 0.7,
+  sleighSlideSpeedRetention: 0.85,
+  slipRecoveryStart: deg(35),
+  slipRecoveryFull: deg(70),
+  slipRecoveryGrip: 6,
+  runnerDrag: 0.4,
+  handbrakeDrag: 2,
+
+  gravity: 24,
+  hopImpulse: 5.4, // 2 · 5.4 / 24 = 0.45 s airtime
+  glideGravityScale: 0.05,
+  glideSinkSpeed: 0.5,
+  glideLiftResponse: 2.5, // ~0.4 s ease-in; settles at 0.5 + 24·0.05/2.5 ≈ 0.98 m/s sink
+  glideMinMagicToStart: 0.05,
+  glideDrainPerSecond: 0.4, // 2.5 s glide from a full gauge
+  glideSteerFactor: 0.55,
+  magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
+  slideRechargeMultiplier: 2.5, // 5 s to refill while sliding
+
+  slideAngleThreshold: deg(10),
+  slideMinSpeed: 6,
+  cameraVelocityWeight: 0.65,
+  cameraVelocityFullSpeed: 4,
+  cameraHeadingSmoothing: 5,
+
+  wallRestitution: 0.45,
+  wallFriction: 0.15,
+  wallHeadingDeflect: 0.5,
+
+  accelSmoothing: 8,
+  maxVisualAccel: 30,
+  poseSmoothing: 10,
+  sleighRollPerLateralAccel: 0.012,
+  maxSleighBodyRoll: deg(9),
+  pitchPerAccel: 0.01,
+  maxPitch: deg(6),
+  airPitchPerVerticalSpeed: 0.015,
+  runnerLiftStart: deg(28),
+  runnerLiftFull: deg(55),
+  maxRunnerLift: deg(16),
+  rudolphLeanPerLateralAccel: 0.02,
+  maxRudolphLean: deg(18),
+  headLeadPerYawRate: 0.22,
+  headLeadPerSteer: 0.18,
+  maxHeadLead: deg(32),
+  santaCounterLean: 1.4,
 
   squashDuration: 0.28,
   squashPerImpactSpeed: 0.03,
   maxSquash: 0.25,
-
-  leanPerYawRate: 0.08,
-  maxLean: 0.14,
-  leanSmoothing: 8,
+  wobblePerImpact: 0.015,
+  maxWobble: deg(16),
+  wobbleFrequency: 3.5,
+  wobbleDecay: 6,
+  gallopCyclesPerMetre: 0.32,
+  gallopLegSwing: 0.65,
+  glidePaddleFrequency: 1.6,
+  glideBobAmplitude: 0.14,
+  glideBobFrequency: 0.7,
 
   maxStep: 0.1,
+  substep: 1 / 120,
 };
+
+// =============================================================================
+// Public types
+// =============================================================================
 
 /** Per-frame driving input, already mapped from devices by the caller. */
 export interface DriveIntent {
@@ -119,14 +328,76 @@ export interface DriveIntent {
   throttle: number;
   /** -1..1, positive = right. */
   steer: number;
-  /** Handbrake-style drift held. */
+  /** Handbrake held: drops the sleigh's runner grip so it whips out wide. */
   drift: boolean;
-  /** Rising-edge jump request; the caller debounces. */
-  jump: boolean;
+  /** Rising edge of the jump button this frame (the caller debounces). Hops when grounded. */
+  jumpPressed: boolean;
+  /** Jump button currently down. Held while airborne and descending = glide. */
+  jumpHeld: boolean;
 }
 
-/** Below this horizontal speed (m/s) the sleigh is treated as stationary for rescaling math. */
-const SPEED_EPSILON = 1e-4;
+/** A ground-contact collision proxy the physics layer sweeps against the world. */
+export interface CollisionBody {
+  /** Sphere centre in world space this frame (y = ground + radius + airborne height). */
+  readonly position: THREE.Vector3;
+  /** Sphere centre at the start of this frame's update. */
+  readonly previous: THREE.Vector3;
+  /** Sphere radius (m). */
+  readonly radius: number;
+}
+
+// =============================================================================
+// Helpers and scratch (no per-frame allocation)
+// =============================================================================
+
+/** Below this length (m or m/s) a vector is treated as zero for normalising. */
+const EPSILON = 1e-6;
+/** Below this speed (m/s) the sleigh's slide angle is reported as zero (direction is noise). */
+const SLIDE_ANGLE_MIN_SPEED = 0.5;
+/** Below this speed (m/s) visual accelerations are measured in the facing frame, not the travel frame. */
+const TRAVEL_FRAME_MIN_SPEED = 1;
+/** Runner half-track (m): lateral offset of each runner from the sleigh centre line. */
+const RUNNER_HALF_TRACK = 0.45;
+/** Speed (m/s) at which the gallop leg swing reaches full amplitude. */
+const GALLOP_FULL_SWING_SPEED = 6;
+/** Rudolph's glide-bob phase lead over the sleigh (rad), so the rig ripples like a ribbon. */
+const GLIDE_BOB_PHASE_LEAD = 0.9;
+/** Rate (1/s) at which glide visuals blend in and out. */
+const GLIDE_BLEND_RATE = 4;
+/** Rate (1/s) at which Rudolph's legs tuck/untuck between ground and air poses. */
+const LEG_TUCK_RATE = 8;
+/** Leg tuck angle (rad) during a plain (non-glide) jump. */
+const LEG_TUCK_ANGLE = 0.9;
+
+const TWO_PI = Math.PI * 2;
+
+/** Output slots of `Sleigh.bounce` (module-scoped to avoid allocating a result object). */
+let bounceX = 0;
+let bounceZ = 0;
+
+/** Output slots of {@link travelFrame}: unit forward of an actor's travel frame. */
+let frameFX = 0;
+let frameFZ = -1;
+
+/**
+ * Write the unit travel direction of velocity (vx, vz) to `frameFX/Z`,
+ * falling back to the facing (fx, fz) when slower than {@link TRAVEL_FRAME_MIN_SPEED}
+ * or moving backward relative to the facing (reversing keeps the facing frame).
+ */
+function travelFrame(vx: number, vz: number, fx: number, fz: number): void {
+  const speed = Math.hypot(vx, vz);
+  if (speed > TRAVEL_FRAME_MIN_SPEED && vx * fx + vz * fz > 0) {
+    frameFX = vx / speed;
+    frameFZ = vz / speed;
+  } else {
+    frameFX = fx;
+    frameFZ = fz;
+  }
+}
+
+/** Reusable world-space anchor points for the harness straps. */
+const scratchA = new THREE.Vector3();
+const scratchB = new THREE.Vector3();
 
 /** Move `value` toward `target` by at most `maxDelta`, never overshooting. */
 function approach(value: number, target: number, maxDelta: number): number {
@@ -140,306 +411,980 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** Wrap an angle to [-π, π). */
+function wrapAngle(angle: number): number {
+  return THREE.MathUtils.euclideanModulo(angle + Math.PI, TWO_PI) - Math.PI;
+}
+
+/** Frame-rate-independent exponential smoothing factor for `rate` (1/s) over `dt` (s). */
+function smoothingFactor(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}
+
+/** `value` if it is a finite number, else `fallback`. Guards against bad input. */
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/** Heading (rad) of the horizontal direction (x, z) in the game's convention. */
+function headingOf(x: number, z: number): number {
+  return Math.atan2(x, -z);
+}
+
+// =============================================================================
+// The rig
+// =============================================================================
+
 /**
- * The player's sleigh: arcade kinematic vehicle plus its procedural model.
- *
- * Physics is a custom kinematic model on flat ground (y = 0): heading, a
- * world-space horizontal velocity that is re-decomposed into forward/lateral
- * components each step, and a vertical velocity for jumps. Lateral grip is an
- * exponential decay on sideways velocity; drift lowers it so the velocity lags
- * the heading and the sleigh slides.
- *
- * Conventions: forward is -Z, heading 0 points north (-Z) and increases
- * clockwise seen from above, so forward = (sin h, 0, -cos h) and
- * `group.rotation.y = -heading`.
+ * The player's rig: Rudolph steering, the sleigh sliding behind on a rigid
+ * hitch, a shared jump/glide state, and the procedural models of both.
  */
 export class Sleigh {
-  /** Model root; forward is -Z; origin at ground contact. Position/yaw are driven by `update`. */
-  readonly group = new THREE.Group();
-
   /** Live-tunable constants. Mutate fields directly to tune at runtime. */
   readonly tuning: SleighTuning;
 
-  /** Visual child of `group` that receives squash/stretch and lean without touching the root transform. */
-  private readonly model = new THREE.Group();
+  /**
+   * Scene root with an identity transform. Contains both actor models and the
+   * harness straps, all positioned in world space every frame. Do not move it.
+   */
+  readonly group = new THREE.Group();
+
+  /**
+   * The sleigh's ground point (x, airborne height, z). The camera, lantern,
+   * snow and HUD follow this. Read-only by contract; mutated by the rig.
+   */
+  readonly position = new THREE.Vector3();
+
+  /** Collision proxies: `[0]` = Rudolph, `[1]` = the sleigh. Updated every `update`. */
+  readonly bodies: readonly CollisionBody[];
+
+  /**
+   * World-placed root of the sleigh model (yaw + position only, no roll), for
+   * attaching lights or effects that should ride with the sleigh.
+   */
+  readonly sleighRoot: THREE.Group;
+
+  /**
+   * World-placed root of Rudolph's model (yaw + position only), for attaching
+   * a nose light or hoof-spray effects.
+   */
+  readonly rudolphRoot: THREE.Group;
+
+  private readonly rudolphBody: { position: THREE.Vector3; previous: THREE.Vector3; radius: number };
+  private readonly sleighBody: { position: THREE.Vector3; previous: THREE.Vector3; radius: number };
+
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  private readonly sleighModel: SleighModel;
+  private readonly rudolphModel: RudolphModel;
+  private readonly harness: HarnessModel;
 
-  // --- Simulation state ---
-  private posX = 0;
-  private posY = 0;
-  private posZ = 0;
-  private headingRad = 0;
-  /** World-space horizontal velocity (m/s). */
-  private velX = 0;
-  private velZ = 0;
-  /** Vertical velocity (m/s), positive up. */
-  private velY = 0;
+  // --- Rudolph simulation state ---
+  private rx = 0;
+  private rz = 0;
+  private rHeading = 0;
+  private rvx = 0;
+  private rvz = 0;
+  /** Yaw rate applied in the last substep (rad/s). */
+  private rYawRate = 0;
+
+  // --- Sleigh simulation state ---
+  private sx = 0;
+  private sz = 0;
+  private svx = 0;
+  private svz = 0;
+  /** Sleigh facing (unit, toward the hitch), refreshed by `refreshSleighFrame`. */
+  private sfx = 0;
+  private sfz = -1;
+  /** Unsigned slide angle (rad) between sleigh facing and velocity. */
+  private slideAngleRad = 0;
+  /** Signed sleigh lateral velocity (m/s, + = sliding to its right). */
+  private sleighLateralSpeed = 0;
+
+  // --- Vertical / magic state ---
+  private height = 0;
+  private vy = 0;
   private grounded = true;
-  private drifting = false;
-  /** Drift direction locked at entry: +1 right, -1 left. */
-  private driftDirection = 1;
-  /** Current lateral grip (1/s), blended toward normal/drift targets. */
-  private grip: number;
-  /** Yaw rate applied last step (rad/s); feeds visual lean. */
-  private yawRate = 0;
+  private gliding = false;
+  private magicLevel = 1;
 
-  // --- Visual feedback state ---
-  /** Seconds since landing; >= squashDuration means no squash active. */
+  // --- Camera ---
+  private cameraHeading = 0;
+
+  // --- Visual state ---
+  private prevRvx = 0;
+  private prevRvz = 0;
+  private prevSvx = 0;
+  private prevSvz = 0;
+  /** Smoothed accelerations (m/s²) in each actor's travel frame: F = along velocity, L = to its right. */
+  private rAccF = 0;
+  private rAccL = 0;
+  private sAccF = 0;
+  private sAccL = 0;
+  private sleighBodyRoll = 0;
+  private sleighPitch = 0;
+  private runnerLift = 0;
+  private rudolphLean = 0;
+  private rudolphPitch = 0;
+  private headLead = 0;
   private squashTime = Number.POSITIVE_INFINITY;
   private squashAmount = 0;
-  private lean = 0;
+  private sleighWobbleAmp = 0;
+  private sleighWobbleTime = Number.POSITIVE_INFINITY;
+  private rudolphWobbleAmp = 0;
+  private rudolphWobbleTime = Number.POSITIVE_INFINITY;
+  private gallopPhase = 0;
+  private legTuck = 0;
+  private glideBlend = 0;
+  private glideClock = 0;
 
   /**
    * @param tuning Optional overrides merged over {@link DEFAULT_SLEIGH_TUNING}.
    */
   constructor(tuning: Partial<SleighTuning> = {}) {
     this.tuning = { ...DEFAULT_SLEIGH_TUNING, ...tuning };
-    this.grip = this.tuning.normalGrip;
-    this.group.name = 'Sleigh';
-    this.model.name = 'SleighModel';
-    this.group.add(this.model);
-    this.buildModel();
-    this.syncTransform();
+    this.group.name = 'SantaRig';
+
+    this.rudolphBody = { position: new THREE.Vector3(), previous: new THREE.Vector3(), radius: this.tuning.rudolphRadius };
+    this.sleighBody = { position: new THREE.Vector3(), previous: new THREE.Vector3(), radius: this.tuning.sleighRadius };
+    this.bodies = [this.rudolphBody, this.sleighBody];
+
+    const kit = new ModelKit(this.geometries, this.materials);
+    this.sleighModel = buildSleighModel(kit);
+    this.rudolphModel = buildRudolphModel(kit);
+    this.harness = buildHarness(kit);
+    this.sleighRoot = this.sleighModel.root;
+    this.rudolphRoot = this.rudolphModel.root;
+    this.group.add(this.sleighModel.root, this.rudolphModel.root, ...this.harness.straps);
+
+    this.reset(0, 0, 0);
   }
 
-  /** Horizontal speed, m/s. */
+  // ---------------------------------------------------------------------------
+  // Read-only state
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Camera-follow heading (rad; 0 = -Z north, clockwise +). A smoothed blend
+   * of the sleigh's direction of travel and Rudolph's heading, so slides
+   * don't whip the camera but steering still reads immediately.
+   */
+  get heading(): number {
+    return this.cameraHeading;
+  }
+
+  /** Sleigh horizontal speed (m/s). */
   get speed(): number {
-    return Math.hypot(this.velX, this.velZ);
+    return Math.hypot(this.svx, this.svz);
   }
 
-  /** True while a powerslide is active. */
-  get isDrifting(): boolean {
-    return this.drifting;
+  /** Unsigned sleigh slip angle (rad) between its facing and its velocity. */
+  get slideAngle(): number {
+    return this.slideAngleRad;
   }
 
-  /** True while off the ground (jump or ramp lift). */
+  /** True when the slide angle exceeds the threshold at speed (drift-distance stats, recharge bonus). */
+  get isSliding(): boolean {
+    return (
+      this.grounded &&
+      this.slideAngleRad > this.tuning.slideAngleThreshold &&
+      this.speed > this.tuning.slideMinSpeed
+    );
+  }
+
+  /** True while off the ground (hop, ramp lift or glide). */
   get isAirborne(): boolean {
     return !this.grounded;
   }
 
-  /** Radians; 0 = -Z (north); clockwise positive (seen from above). */
-  get heading(): number {
-    return this.headingRad;
+  /** True while the magic glide is active. */
+  get isGliding(): boolean {
+    return this.gliding;
   }
 
-  /** Teleport to (x, 0, z) facing `heading`, clearing all motion and feedback state. */
+  /** Magic gauge (0..1) spent by gliding. */
+  get magic(): number {
+    return this.magicLevel;
+  }
+
+  /**
+   * Signed angle (rad) between Rudolph's backward axis and the tongue
+   * (+ = sleigh swung out to Rudolph's right). Diagnostics/tuning aid.
+   */
+  get hitchAngle(): number {
+    const bx = -Math.sin(this.rHeading);
+    const bz = Math.cos(this.rHeading);
+    // Tongue direction hitch → sleigh is the reverse of the sleigh facing.
+    const ux = -this.sfx;
+    const uz = -this.sfz;
+    // atan2(b × u, b · u) is negative when the sleigh sits to Rudolph's right; negate so right = +.
+    return -Math.atan2(bx * uz - bz * ux, bx * ux + bz * uz);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Commands
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Teleport the rig, clearing all motion and feedback state.
+   *
+   * @param x Sleigh x (m).
+   * @param z Sleigh z (m).
+   * @param heading Rig heading (rad); Rudolph is placed ahead of the sleigh along it.
+   */
   reset(x: number, z: number, heading = 0): void {
-    this.posX = x;
-    this.posY = 0;
-    this.posZ = z;
-    this.headingRad = heading;
-    this.velX = 0;
-    this.velY = 0;
-    this.velZ = 0;
+    const t = this.tuning;
+    const h = wrapAngle(finiteOr(heading, 0));
+    const fx = Math.sin(h);
+    const fz = -Math.cos(h);
+    this.sx = finiteOr(x, 0);
+    this.sz = finiteOr(z, 0);
+    const reach = t.hitchLength + t.hitchOffset;
+    this.rx = this.sx + fx * reach;
+    this.rz = this.sz + fz * reach;
+    this.rHeading = h;
+    this.rvx = this.rvz = this.svx = this.svz = 0;
+    this.rYawRate = 0;
+    this.sfx = fx;
+    this.sfz = fz;
+    this.slideAngleRad = 0;
+    this.sleighLateralSpeed = 0;
+
+    this.height = 0;
+    this.vy = 0;
     this.grounded = true;
-    this.drifting = false;
-    this.driftDirection = 1;
-    this.grip = this.tuning.normalGrip;
-    this.yawRate = 0;
+    this.gliding = false;
+    this.magicLevel = 1;
+    this.cameraHeading = h;
+
+    this.prevRvx = this.prevRvz = this.prevSvx = this.prevSvz = 0;
+    this.rAccF = this.rAccL = this.sAccF = this.sAccL = 0;
+    this.sleighBodyRoll = this.sleighPitch = this.runnerLift = 0;
+    this.rudolphLean = this.rudolphPitch = this.headLead = 0;
     this.squashTime = Number.POSITIVE_INFINITY;
     this.squashAmount = 0;
-    this.lean = 0;
-    this.syncTransform();
+    this.sleighWobbleTime = this.rudolphWobbleTime = Number.POSITIVE_INFINITY;
+    this.sleighWobbleAmp = this.rudolphWobbleAmp = 0;
+    this.gallopPhase = 0;
+    this.legTuck = 0;
+    this.glideBlend = 0;
+    this.glideClock = 0;
+
+    this.syncBodies();
+    this.rudolphBody.previous.copy(this.rudolphBody.position);
+    this.sleighBody.previous.copy(this.sleighBody.position);
+    this.syncModel();
   }
 
-  /** Add vertical velocity directly (ramp pads call this while grounded). Positive values launch the sleigh. */
+  /**
+   * Launch the rig upward (ramp pads). Ignored while airborne so a pad can't
+   * stack lift mid-flight.
+   *
+   * @param verticalVelocity Upward launch speed (m/s); airtime ≈ 2v / gravity.
+   */
   applyLift(verticalVelocity: number): void {
-    this.velY += verticalVelocity;
-    if (this.velY > 0) this.grounded = false;
+    if (!this.grounded || !(verticalVelocity > 0) || !Number.isFinite(verticalVelocity)) return;
+    this.vy = verticalVelocity;
+    this.grounded = false;
   }
 
-  /** Advance the simulation by `deltaSeconds` using `intent`, then sync the model transform. */
+  /**
+   * Advance the simulation by `deltaSeconds` using `intent`, then refresh the
+   * collision bodies and the models.
+   */
   update(deltaSeconds: number, intent: DriveIntent): void {
     const t = this.tuning;
-    const dt = Math.min(Math.max(deltaSeconds, 0), t.maxStep);
-    if (dt === 0) return;
+    // `!(x > 0)` also rejects NaN.
+    if (!(deltaSeconds > 0)) return;
+    const dt = Math.min(deltaSeconds, t.maxStep);
 
-    // Stage 1: jump. Only from the ground; the caller handles rising-edge debouncing.
-    if (intent.jump && this.grounded) {
-      this.velY = t.jumpImpulse;
+    this.rudolphBody.previous.copy(this.rudolphBody.position);
+    this.sleighBody.previous.copy(this.sleighBody.position);
+
+    const throttle = THREE.MathUtils.clamp(finiteOr(intent.throttle, 0), -1, 1);
+    const steer = THREE.MathUtils.clamp(finiteOr(intent.steer, 0), -1, 1);
+
+    // Stage 1: hop. Only from the ground; a held button then becomes a glide after the apex.
+    if (intent.jumpPressed && this.grounded) {
+      this.vy = t.hopImpulse;
       this.grounded = false;
     }
 
-    // Stage 2: ground handling. Airborne = no throttle/steer/grip; momentum and drift state are preserved.
-    if (this.grounded) {
-      this.updateGroundHandling(dt, intent);
-    } else {
-      this.yawRate = 0;
+    // Stage 2: fixed-size substeps keep the hitch constraint stiff and stable at any frame rate.
+    const steps = Math.max(1, Math.ceil(dt / t.substep - 1e-9));
+    const h = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      this.step(h, throttle, steer, intent.drift, intent.jumpHeld);
     }
 
-    // Stage 3: integrate position.
-    this.posX += this.velX * dt;
-    this.posZ += this.velZ * dt;
-    if (!this.grounded) {
-      this.velY -= t.gravity * dt;
-      this.posY += this.velY * dt;
-      if (this.posY <= 0) this.land();
+    // Stage 3: last-resort guard. Should never trigger; if it does, recover in place rather than propagate NaN.
+    if (!this.isStateFinite()) {
+      const safeX = Number.isFinite(this.position.x) ? this.position.x : 0;
+      const safeZ = Number.isFinite(this.position.z) ? this.position.z : 0;
+      this.reset(safeX, safeZ, Number.isFinite(this.cameraHeading) ? this.cameraHeading : 0);
+      return;
     }
 
-    // Stage 4: visual feedback (squash, lean) and transform sync.
-    this.updateVisuals(dt);
-    this.syncTransform();
+    // Stage 4: camera heading follows a blend of travel direction and Rudolph's heading.
+    this.updateCameraHeading(dt);
+
+    // Stage 5: visual-only weight transfer and animation, then push everything to the scene.
+    this.updateVisualState(dt, steer);
+    this.syncBodies();
+    this.syncModel();
   }
 
-  /** Release all GPU resources owned by the model and detach it from its parent. */
+  /**
+   * Resolve a world hit reported by the physics layer after `update()`.
+   *
+   * @param index Body index: 0 = Rudolph, 1 = sleigh.
+   * @param safeX Safe ground x (m) to move the body to.
+   * @param safeZ Safe ground z (m).
+   * @param normalX Wall normal x (unit, pointing away from the wall).
+   * @param normalZ Wall normal z.
+   * @returns Impact speed (m/s): the velocity component into the wall before the bounce.
+   */
+  resolveCollision(index: number, safeX: number, safeZ: number, normalX: number, normalZ: number): number {
+    const t = this.tuning;
+    if (!Number.isFinite(safeX) || !Number.isFinite(safeZ) || !Number.isFinite(normalX) || !Number.isFinite(normalZ)) {
+      return 0;
+    }
+    const normalLength = Math.hypot(normalX, normalZ);
+    if (normalLength < EPSILON) return 0;
+    const nx = normalX / normalLength;
+    const nz = normalZ / normalLength;
+
+    let impact = 0;
+    if (index === 0) {
+      // --- Rudolph hit: place him, bounce him, turn his nose along the wall, drag the sleigh. ---
+      this.rx = safeX;
+      this.rz = safeZ;
+      impact = this.bounce(this.rvx, this.rvz, nx, nz);
+      this.rvx = bounceX;
+      this.rvz = bounceZ;
+
+      // Nose-first hits deflect the heading toward the wall tangent so he never grinds into it.
+      const fx = Math.sin(this.rHeading);
+      const fz = -Math.cos(this.rHeading);
+      const into = fx * nx + fz * nz;
+      if (into < 0) {
+        let tx = fx - into * nx;
+        let tz = fz - into * nz;
+        const tangentLength = Math.hypot(tx, tz);
+        if (tangentLength < EPSILON) {
+          // Dead-on hit: pick the tangent on Rudolph's current right.
+          tx = -nz;
+          tz = nx;
+        } else {
+          tx /= tangentLength;
+          tz /= tangentLength;
+        }
+        const target = headingOf(tx, tz);
+        this.rHeading = wrapAngle(this.rHeading + wrapAngle(target - this.rHeading) * t.wallHeadingDeflect * -into);
+      }
+
+      // Articulation: Rudolph is pinned by the wall, so the sleigh takes the whole correction…
+      this.solveHitch(0);
+      // …and loses any velocity that would compress or stretch the rigid tongue relative to Rudolph.
+      this.refreshSleighFrame();
+      const ux = -this.sfx;
+      const uz = -this.sfz;
+      const relative = (this.svx - this.rvx) * ux + (this.svz - this.rvz) * uz;
+      this.svx -= relative * ux;
+      this.svz -= relative * uz;
+      this.kickWobble(0, impact, nx, nz);
+    } else if (index === 1) {
+      // --- Sleigh hit: place it, bounce it, then restore the tongue length by sliding along the wall. ---
+      this.sx = safeX;
+      this.sz = safeZ;
+      impact = this.bounce(this.svx, this.svz, nx, nz);
+      this.svx = bounceX;
+      this.svz = bounceZ;
+      this.restoreTongueAlongWall(nx, nz);
+      this.kickWobble(1, impact, nx, nz);
+    } else {
+      return 0;
+    }
+
+    this.refreshSleighFrame();
+    this.syncBodies();
+    this.syncModel();
+    return impact;
+  }
+
+  /** Detach from the scene and release every geometry and material the rig created or was given. */
   dispose(): void {
     this.group.removeFromParent();
+    // Materials may have been swapped (e.g. toonified) after construction: dispose what meshes hold now too.
+    const disposed = new Set<THREE.Material>();
+    this.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        const material: THREE.Material | THREE.Material[] = object.material;
+        for (const entry of Array.isArray(material) ? material : [material]) {
+          if (!disposed.has(entry)) {
+            entry.dispose();
+            disposed.add(entry);
+          }
+        }
+      }
+    });
+    for (const material of this.materials) if (!disposed.has(material)) material.dispose();
     for (const geometry of this.geometries) geometry.dispose();
-    for (const material of this.materials) material.dispose();
     this.geometries.length = 0;
     this.materials.length = 0;
   }
 
-  /**
-   * Throttle, drift, grip and steering for one grounded step.
-   *
-   * Velocity is decomposed into forward/lateral in the *current* heading,
-   * modified, recomposed in that same heading, and only then is the heading
-   * rotated. That ordering is what makes the velocity lag the nose: next
-   * step the rotated heading sees part of the old forward velocity as
-   * lateral, which grip then bleeds off (fast normally, slowly when drifting).
-   */
-  private updateGroundHandling(dt: number, intent: DriveIntent): void {
+  // ---------------------------------------------------------------------------
+  // Simulation
+  // ---------------------------------------------------------------------------
+
+  /** One fixed substep of the full rig simulation. */
+  private step(h: number, throttle: number, steer: number, handbrake: boolean, jumpHeld: boolean): void {
     const t = this.tuning;
-    const throttle = THREE.MathUtils.clamp(intent.throttle, -1, 1);
-    const steer = THREE.MathUtils.clamp(intent.steer, -1, 1);
 
-    const sinH = Math.sin(this.headingRad);
-    const cosH = Math.cos(this.headingRad);
-    // Forward = (sin h, -cos h), right = (cos h, sin h) in world XZ.
-    let vF = this.velX * sinH - this.velZ * cosH;
-    let vL = this.velX * cosH + this.velZ * sinH;
+    // Stage 0: pre-stabilise. Remove any residual hitch error left by teleports (collision pushes)
+    // positionally, before this substep's motion, so it is never converted into velocity by Stage C.
+    this.solveHitch(t.hitchRudolphShare);
 
-    // Drift state machine: enter on held drift + steer above entry speed; leave on release or when too slow.
-    if (this.drifting) {
-      if (!intent.drift || vF < t.driftExitSpeed) this.drifting = false;
-    } else if (intent.drift && Math.abs(steer) >= t.driftSteerDeadzone && vF >= t.driftEntrySpeed) {
-      this.drifting = true;
-      this.driftDirection = Math.sign(steer);
+    // Stage A: Rudolph's own forces (drive, grip, steering).
+    this.stepRudolph(h, throttle, steer);
+
+    // Stage B: the sleigh's own forces (runner grip and drag). Facing comes from the current hitch.
+    this.refreshSleighFrame();
+    this.stepSleighRunners(h, handbrake);
+
+    // Stage C: PBD — predict positions, project the hitch, re-derive velocities from the corrected motion.
+    const r0x = this.rx;
+    const r0z = this.rz;
+    const s0x = this.sx;
+    const s0z = this.sz;
+    this.rx += this.rvx * h;
+    this.rz += this.rvz * h;
+    this.sx += this.svx * h;
+    this.sz += this.svz * h;
+    this.solveHitch(t.hitchRudolphShare);
+    this.rvx = (this.rx - r0x) / h;
+    this.rvz = (this.rz - r0z) / h;
+    this.svx = (this.sx - s0x) / h;
+    this.svz = (this.sz - s0z) / h;
+    this.refreshSleighFrame();
+
+    // Stage D: vertical motion — hop/ramp ballistics or the magic glide.
+    this.stepVertical(h, jumpHeld);
+
+    // Stage E: magic recharges on the ground, faster while sliding (style reward).
+    if (this.grounded) {
+      const rate = t.magicRechargePerSecond * (this.isSliding ? t.slideRechargeMultiplier : 1);
+      this.magicLevel = Math.min(1, this.magicLevel + rate * h);
+    }
+  }
+
+  /**
+   * Rudolph's drive model for one substep: throttle on forward speed, grip on
+   * sideways speed, then heading rotation. Velocity is modified in the
+   * current heading before the heading turns, so his velocity lags his nose
+   * slightly — that lag is what his grip bleeds off.
+   */
+  private stepRudolph(h: number, throttle: number, steer: number): void {
+    const t = this.tuning;
+    const sinH = Math.sin(this.rHeading);
+    const cosH = Math.cos(this.rHeading);
+    // Forward = (sin h, -cos h), right = (cos h, sin h).
+    let vF = this.rvx * sinH - this.rvz * cosH;
+    let vL = this.rvx * cosH + this.rvz * sinH;
+
+    if (this.grounded) {
+      // Longitudinal: choose a target speed from throttle, then approach it at the rate fitting the situation.
+      let target = 0;
+      let rate = t.coastDeceleration;
+      if (throttle > 0) {
+        target = t.maxSpeed * throttle;
+        if (vF < 0) rate = t.brakeDeceleration;
+        else if (vF < target) rate = t.acceleration;
+      } else if (throttle < 0) {
+        target = -t.reverseMaxSpeed * -throttle;
+        if (vF > 0) rate = t.brakeDeceleration;
+        else if (vF > target) rate = t.reverseAcceleration;
+      }
+      vF = approach(vF, target, rate * h);
+
+      // Lateral: hooves bleed sideways velocity; most of the scrubbed speed is redirected along the nose (arcade).
+      const before = Math.hypot(vF, vL);
+      vL *= Math.exp(-t.rudolphGrip * h);
+      const after = Math.hypot(vF, vL);
+      if (after > EPSILON && vF > 0) {
+        const kept = after + (before - after) * t.rudolphSlideSpeedRetention;
+        const scale = kept / after;
+        vF *= scale;
+        vL *= scale;
+      }
+      this.rvx = vF * sinH + vL * cosH;
+      this.rvz = -vF * cosH + vL * sinH;
     }
 
-    // Longitudinal: pick a target speed from throttle, then approach it at the rate that fits the situation.
-    let targetSpeed = 0;
-    let rate = t.coastDeceleration;
-    if (throttle > 0) {
-      targetSpeed = t.maxSpeed * throttle;
-      if (this.drifting) targetSpeed = Math.min(targetSpeed, t.maxSpeed * t.driftTopSpeedFraction);
-      if (vF < 0) rate = t.brakeDeceleration;
-      else if (vF < targetSpeed) rate = t.acceleration;
-    } else if (throttle < 0) {
-      targetSpeed = -t.maxSpeed * t.reverseSpeedFraction * -throttle;
-      if (vF > 0) rate = t.brakeDeceleration;
-      else if (vF > targetSpeed) rate = t.reverseAcceleration;
-    }
-    // Throttle acts on total horizontal speed (signed by travel direction), not just vF, so a
-    // slide's lateral component can't push the sleigh past maxSpeed.
-    const speedNow = Math.hypot(vF, vL);
-    const signedSpeed = vF < 0 ? -speedNow : speedNow;
-    const newSpeed = approach(signedSpeed, targetSpeed, rate * dt);
-    if (speedNow < SPEED_EPSILON || Math.sign(newSpeed) !== Math.sign(signedSpeed)) {
-      // Starting from rest or braking through zero: restart cleanly along the nose.
-      vF = newSpeed;
-      vL = 0;
-    } else {
-      const scale = Math.abs(newSpeed) / speedNow;
+    // Steering: no authority at rest, full by `steerFullAuthoritySpeed`, tapering at top speed.
+    const absF = Math.abs(vF);
+    const lowSpeed = smoothstep(0, t.steerFullAuthoritySpeed, absF);
+    const highSpeed = 1 - (1 - t.highSpeedSteerScale) * Math.min(absF / t.maxSpeed, 1);
+    const air = this.grounded ? 1 : this.gliding ? t.glideSteerFactor : t.airSteerFactor;
+    // Reversing flips steering, like any reversing vehicle.
+    const direction = vF < 0 ? -1 : 1;
+    this.rYawRate = steer * t.maxYawRate * lowSpeed * highSpeed * air * direction;
+    this.rHeading = wrapAngle(this.rHeading + this.rYawRate * h);
+  }
+
+  /**
+   * Sleigh runner forces for one substep: very low lateral grip (the slide),
+   * a slide-angle-dependent recovery grip (the anti-spin "Santa magic"), and
+   * light runner drag. Airborne, the runners do nothing.
+   */
+  private stepSleighRunners(h: number, handbrake: boolean): void {
+    if (!this.grounded) return;
+    const t = this.tuning;
+    const fx = this.sfx;
+    const fz = this.sfz;
+    // Right of facing (fx, fz) is (-fz, fx).
+    let vF = this.svx * fx + this.svz * fz;
+    let vL = this.svx * -fz + this.svz * fx;
+
+    // Grip: icy base (lower with handbrake) plus recovery grip that ramps in at large slide angles.
+    const baseGrip = handbrake ? t.sleighHandbrakeGrip : t.sleighGrip;
+    const recovery = t.slipRecoveryGrip * smoothstep(t.slipRecoveryStart, t.slipRecoveryFull, this.slideAngleRad);
+    const before = Math.hypot(vF, vL);
+    vL *= Math.exp(-(baseGrip + recovery) * h);
+    const after = Math.hypot(vF, vL);
+    if (after > EPSILON && vF > 0) {
+      // Redirect most scrubbed speed forward: the sleigh slides, it doesn't scrub to a halt.
+      const kept = after + (before - after) * t.sleighSlideSpeedRetention;
+      const scale = kept / after;
       vF *= scale;
       vL *= scale;
     }
 
-    // Lateral grip: blend toward the target grip (smooth drift recovery), then decay sideways velocity.
-    const targetGrip = this.drifting ? t.driftGrip : t.normalGrip;
-    this.grip += (targetGrip - this.grip) * (1 - Math.exp(-t.gripBlendRate * dt));
-    const speedBefore = Math.hypot(vF, vL);
-    vL *= Math.exp(-this.grip * dt);
-    // Arcade choice: grip redirects velocity toward the nose rather than scrubbing it, so
-    // cornering and drifting keep their speed. Drift loses speed only via driftTopSpeedFraction.
-    const speedAfter = Math.hypot(vF, vL);
-    if (speedAfter > SPEED_EPSILON) {
-      const restore = speedBefore / speedAfter;
-      vF *= restore;
-      vL *= restore;
-    }
-    // Hard slip cap keeps powerslides from becoming spins.
-    const maxLateral = Math.tan(t.maxSlipAngle) * Math.abs(vF);
-    vL = THREE.MathUtils.clamp(vL, -maxLateral, maxLateral);
+    // Longitudinal: light runner drag, plus handbrake drag. Drag never reverses the motion.
+    const drag = t.runnerDrag + (handbrake ? t.handbrakeDrag : 0);
+    vF = approach(vF, 0, drag * h);
 
-    this.velX = vF * sinH + vL * cosH;
-    this.velZ = -vF * cosH + vL * sinH;
-
-    // Steering. While drifting, the drift direction is locked and steer only tightens
-    // (with the drift) or widens (counter-steer) the arc, Mario-Kart style.
-    let steerInput = steer;
-    if (this.drifting) {
-      const relative = steer * this.driftDirection; // +1 = steering into the drift
-      steerInput = this.driftDirection * (t.driftSteerBase + t.driftSteerRange * relative);
-    }
-    const absSpeed = Math.abs(vF);
-    const lowSpeedFactor = smoothstep(0, t.steerFullAuthoritySpeed, absSpeed);
-    const highSpeedFactor = 1 - (1 - t.highSpeedSteerScale) * Math.min(absSpeed / t.maxSpeed, 1);
-    const driftFactor = this.drifting ? t.driftYawMultiplier : 1;
-    // Reversing flips steering so the nose swings the way a reversing vehicle would.
-    const direction = vF < 0 ? -1 : 1;
-    this.yawRate = steerInput * t.maxYawRate * lowSpeedFactor * highSpeedFactor * driftFactor * direction;
-    this.headingRad = THREE.MathUtils.euclideanModulo(this.headingRad + this.yawRate * dt + Math.PI, Math.PI * 2) - Math.PI;
+    this.svx = vF * fx - vL * fz;
+    this.svz = vF * fz + vL * fx;
   }
 
-  /** Touch down: clamp to the ground and kick off a squash scaled by impact speed. */
+  /**
+   * Project the rigid tongue: (1) distance hitch↔sleigh = `hitchLength`,
+   * split by `rudolphShare`; (2) clamp the tongue's angle to Rudolph's
+   * backward axis to `maxHitchAngle` (sleigh-only, so steering stays crisp).
+   * Hitch rotation from Rudolph's heading is treated as fixed during the solve.
+   */
+  private solveHitch(rudolphShare: number): void {
+    const t = this.tuning;
+    const bx = -Math.sin(this.rHeading); // Rudolph's backward axis
+    const bz = Math.cos(this.rHeading);
+
+    // (1) Distance constraint. Moving Rudolph moves the hitch by the same amount.
+    let hx = this.rx + bx * t.hitchOffset;
+    let hz = this.rz + bz * t.hitchOffset;
+    let dx = this.sx - hx;
+    let dz = this.sz - hz;
+    let dist = Math.hypot(dx, dz);
+    if (dist < EPSILON) {
+      // Degenerate overlap (only via teleports): push the sleigh straight back.
+      dx = bx;
+      dz = bz;
+      dist = 1;
+      this.sx = hx + bx * t.hitchLength;
+      this.sz = hz + bz * t.hitchLength;
+    } else {
+      const error = dist - t.hitchLength;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      this.rx += nx * error * rudolphShare;
+      this.rz += nz * error * rudolphShare;
+      this.sx -= nx * error * (1 - rudolphShare);
+      this.sz -= nz * error * (1 - rudolphShare);
+    }
+
+    // (2) Hitch-angle limit: rotate the sleigh about the hitch back inside the cone.
+    hx = this.rx + bx * t.hitchOffset;
+    hz = this.rz + bz * t.hitchOffset;
+    dx = this.sx - hx;
+    dz = this.sz - hz;
+    dist = Math.hypot(dx, dz);
+    if (dist < EPSILON) return;
+    const ux = dx / dist;
+    const uz = dz / dist;
+    const angle = Math.atan2(bx * uz - bz * ux, bx * ux + bz * uz);
+    if (Math.abs(angle) > t.maxHitchAngle) {
+      const limited = Math.sign(angle) * t.maxHitchAngle;
+      const c = Math.cos(limited);
+      const s = Math.sin(limited);
+      // Rotate b by `limited` in the same handedness atan2(cross, dot) measured.
+      const rx = bx * c - bz * s;
+      const rz = bx * s + bz * c;
+      this.sx = hx + rx * dist;
+      this.sz = hz + rz * dist;
+    }
+  }
+
+  /** Recompute sleigh facing (toward the hitch), lateral speed and slide angle. */
+  private refreshSleighFrame(): void {
+    const t = this.tuning;
+    const hx = this.rx - Math.sin(this.rHeading) * t.hitchOffset;
+    const hz = this.rz + Math.cos(this.rHeading) * t.hitchOffset;
+    const dx = hx - this.sx;
+    const dz = hz - this.sz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > EPSILON) {
+      this.sfx = dx / dist;
+      this.sfz = dz / dist;
+    }
+    const vF = this.svx * this.sfx + this.svz * this.sfz;
+    const vL = this.svx * -this.sfz + this.svz * this.sfx;
+    this.sleighLateralSpeed = vL;
+    this.slideAngleRad = Math.hypot(vF, vL) > SLIDE_ANGLE_MIN_SPEED ? Math.abs(Math.atan2(vL, vF)) : 0;
+  }
+
+  /**
+   * Vertical motion for one substep. Ballistic under full gravity, except
+   * during a glide: while the button is held, airborne and descending (and
+   * magic remains), gravity drops to a fraction and a soft lift eases the
+   * sink speed toward a gentle drift — floaty, never plane-like climbing.
+   */
+  private stepVertical(h: number, jumpHeld: boolean): void {
+    if (this.grounded) return;
+    const t = this.tuning;
+
+    // Glide state machine: start on held + descending + enough magic; stop on release or empty gauge.
+    if (this.gliding) {
+      if (!jumpHeld || this.magicLevel <= 0) this.gliding = false;
+    } else if (jumpHeld && this.vy <= 0 && this.magicLevel >= t.glideMinMagicToStart) {
+      this.gliding = true;
+    }
+
+    if (this.gliding) {
+      this.magicLevel = Math.max(0, this.magicLevel - t.glideDrainPerSecond * h);
+      this.vy -= t.gravity * t.glideGravityScale * h;
+      // Lift eases vertical speed toward a slow sink; it can slow a fall but never makes the rig climb.
+      this.vy += (-t.glideSinkSpeed - this.vy) * smoothingFactor(t.glideLiftResponse, h);
+    } else {
+      this.vy -= t.gravity * h;
+    }
+
+    this.height += this.vy * h;
+    if (this.height <= 0 && this.vy <= 0) this.land();
+  }
+
+  /** Touch down: clamp to the ground and start a landing squash scaled by impact speed. */
   private land(): void {
-    const impactSpeed = -this.velY;
-    this.posY = 0;
-    this.velY = 0;
+    const t = this.tuning;
+    const impactSpeed = Math.max(0, -this.vy);
+    this.height = 0;
+    this.vy = 0;
     this.grounded = true;
-    this.squashAmount = Math.min(this.tuning.maxSquash, impactSpeed * this.tuning.squashPerImpactSpeed);
+    this.gliding = false;
+    this.squashAmount = Math.min(t.maxSquash, impactSpeed * t.squashPerImpactSpeed);
     this.squashTime = 0;
   }
 
-  /** Landing squash-and-stretch and turn lean on the inner model group. */
-  private updateVisuals(dt: number): void {
+  /** Smoothly steer the camera heading toward the travel/heading blend. */
+  private updateCameraHeading(dt: number): void {
     const t = this.tuning;
+    let target = this.rHeading;
+    const speed = this.speed;
+    const fx = Math.sin(this.rHeading);
+    const fz = -Math.cos(this.rHeading);
+    // Only trust the travel direction when moving forward; reversing would flip the camera.
+    if (speed > EPSILON && this.svx * fx + this.svz * fz > 0) {
+      const weight = t.cameraVelocityWeight * smoothstep(0, t.cameraVelocityFullSpeed, speed);
+      target = this.rHeading + wrapAngle(headingOf(this.svx, this.svz) - this.rHeading) * weight;
+    }
+    this.cameraHeading = wrapAngle(
+      this.cameraHeading + wrapAngle(target - this.cameraHeading) * smoothingFactor(t.cameraHeadingSmoothing, dt),
+    );
+  }
 
+  /**
+   * Reflect (vx, vz) off a wall with normal (nx, nz): icy restitution on the
+   * normal component, light friction on the tangent. Writes the result to
+   * the module-scoped `bounceX/Z` (no allocation) and returns the impact speed.
+   */
+  private bounce(vx: number, vz: number, nx: number, nz: number): number {
+    const t = this.tuning;
+    const vn = vx * nx + vz * nz;
+    if (vn >= 0) {
+      // Already moving away: positional fix only.
+      bounceX = vx;
+      bounceZ = vz;
+      return 0;
+    }
+    let tx = vx - vn * nx;
+    let tz = vz - vn * nz;
+    // Coulomb friction: tangential loss bounded by the normal impulse (−vn · (1 + e)).
+    const tangentSpeed = Math.hypot(tx, tz);
+    if (tangentSpeed > EPSILON) {
+      const loss = Math.min(tangentSpeed, t.wallFriction * -vn * (1 + t.wallRestitution));
+      const keep = (tangentSpeed - loss) / tangentSpeed;
+      tx *= keep;
+      tz *= keep;
+    }
+    bounceX = tx - vn * t.wallRestitution * nx;
+    bounceZ = tz - vn * t.wallRestitution * nz;
+    return -vn;
+  }
+
+  /**
+   * After the sleigh is pushed out of a wall, restore the tongue length by
+   * sliding the sleigh along the wall tangent (so it doesn't re-enter the
+   * wall). If no point on the tangent line is at `hitchLength` from the
+   * hitch, slide to the closest point and drag Rudolph by the remainder.
+   */
+  private restoreTongueAlongWall(nx: number, nz: number): void {
+    const t = this.tuning;
+    const tx = -nz;
+    const tz = nx;
+    const hx = this.rx - Math.sin(this.rHeading) * t.hitchOffset;
+    const hz = this.rz + Math.cos(this.rHeading) * t.hitchOffset;
+    const dx = this.sx - hx;
+    const dz = this.sz - hz;
+    // Solve |d + s·t|² = L² → s² + 2(d·t)s + (|d|² − L²) = 0.
+    const dt = dx * tx + dz * tz;
+    const c = dx * dx + dz * dz - t.hitchLength * t.hitchLength;
+    const disc = dt * dt - c;
+    if (disc >= 0) {
+      const root = Math.sqrt(disc);
+      const s1 = -dt + root;
+      const s2 = -dt - root;
+      const s = Math.abs(s1) < Math.abs(s2) ? s1 : s2;
+      this.sx += tx * s;
+      this.sz += tz * s;
+    } else {
+      // Closest approach on the tangent line, then Rudolph is pulled toward the sleigh by what's left.
+      this.sx += tx * -dt;
+      this.sz += tz * -dt;
+      const ex = this.sx - hx;
+      const ez = this.sz - hz;
+      const dist = Math.hypot(ex, ez);
+      if (dist > EPSILON) {
+        const error = dist - t.hitchLength;
+        this.rx += (ex / dist) * error;
+        this.rz += (ez / dist) * error;
+      }
+    }
+  }
+
+  /** True if every simulation scalar is finite. */
+  private isStateFinite(): boolean {
+    const sum =
+      this.rx + this.rz + this.rHeading + this.rvx + this.rvz +
+      this.sx + this.sz + this.svx + this.svz + this.height + this.vy + this.magicLevel + this.cameraHeading;
+    return Number.isFinite(sum);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Visuals (never feed back into the simulation)
+  // ---------------------------------------------------------------------------
+
+  /** Start a decaying collision wobble on actor `index`, tipping away from the wall. */
+  private kickWobble(index: number, impact: number, nx: number, nz: number): void {
+    const t = this.tuning;
+    if (impact <= 0) return;
+    // Which side was hit, in the actor's frame: + = wall normal points to the actor's right.
+    const rightX = index === 0 ? Math.cos(this.rHeading) : -this.sfz;
+    const rightZ = index === 0 ? Math.sin(this.rHeading) : this.sfx;
+    const side = nx * rightX + nz * rightZ >= 0 ? 1 : -1;
+    const amp = Math.min(t.maxWobble, impact * t.wobblePerImpact) * side;
+    if (index === 0) {
+      this.rudolphWobbleAmp = amp;
+      this.rudolphWobbleTime = 0;
+    } else {
+      this.sleighWobbleAmp = amp;
+      this.sleighWobbleTime = 0;
+    }
+  }
+
+  /** Decaying sine wobble angle (rad) at `time` seconds after an impact of amplitude `amp`. */
+  private wobbleAngle(amp: number, time: number): number {
+    const t = this.tuning;
+    if (!Number.isFinite(time)) return 0;
+    return amp * Math.exp(-t.wobbleDecay * time) * Math.sin(TWO_PI * t.wobbleFrequency * time);
+  }
+
+  /**
+   * Advance every visual-only quantity: measured accelerations → smoothed
+   * roll/pitch/lean targets, runner lift, head lead, squash, wobble timers,
+   * gallop phase and glide bob. All smoothing is exponential in `dt`.
+   */
+  private updateVisualState(dt: number, steer: number): void {
+    const t = this.tuning;
+    const accelK = smoothingFactor(t.accelSmoothing, dt);
+    const poseK = smoothingFactor(t.poseSmoothing, dt);
+    const clampA = (value: number): number => THREE.MathUtils.clamp(value, -t.maxVisualAccel, t.maxVisualAccel);
+
+    // Measured accelerations from this frame's velocity change (zeroed in the air), split in each actor's
+    // *travel* frame: F = speed change (pitch), L = centripetal, + = toward the right (roll/lean).
+    // The travel frame matters for the sleigh: in a slide its facing is rotated inward, so projecting on
+    // the facing would leak cornering into pitch.
+    const inv = 1 / dt;
+    const rax = (this.rvx - this.prevRvx) * inv;
+    const raz = (this.rvz - this.prevRvz) * inv;
+    const sax = (this.svx - this.prevSvx) * inv;
+    const saz = (this.svz - this.prevSvz) * inv;
+    this.prevRvx = this.rvx;
+    this.prevRvz = this.rvz;
+    this.prevSvx = this.svx;
+    this.prevSvz = this.svz;
+    const g = this.grounded ? 1 : 0;
+    travelFrame(this.rvx, this.rvz, Math.sin(this.rHeading), -Math.cos(this.rHeading));
+    this.rAccF += (clampA((rax * frameFX + raz * frameFZ) * g) - this.rAccF) * accelK;
+    this.rAccL += (clampA((rax * -frameFZ + raz * frameFX) * g) - this.rAccL) * accelK;
+    travelFrame(this.svx, this.svz, this.sfx, this.sfz);
+    this.sAccF += (clampA((sax * frameFX + saz * frameFZ) * g) - this.sAccF) * accelK;
+    this.sAccL += (clampA((sax * -frameFZ + saz * frameFX) * g) - this.sAccL) * accelK;
+
+    // Sleigh body rolls outward (+aL = accelerating right → top tips left = +Z rotation) and pitches nose-up on accel.
+    const bodyRollTarget = THREE.MathUtils.clamp(this.sAccL * t.sleighRollPerLateralAccel, -t.maxSleighBodyRoll, t.maxSleighBodyRoll);
+    this.sleighBodyRoll += (bodyRollTarget - this.sleighBodyRoll) * poseK;
+    const airPitch = this.grounded ? 0 : this.vy * t.airPitchPerVerticalSpeed;
+    const sleighPitchTarget = THREE.MathUtils.clamp(this.sAccF * t.pitchPerAccel + airPitch, -t.maxPitch, t.maxPitch);
+    this.sleighPitch += (sleighPitchTarget - this.sleighPitch) * poseK;
+
+    // Runner lift on extreme slides: tips toward the slide direction (sliding right → right runner down → −Z).
+    const liftAmount = this.grounded
+      ? smoothstep(t.runnerLiftStart, t.runnerLiftFull, this.slideAngleRad) * t.maxRunnerLift
+      : 0;
+    const liftTarget = -Math.sign(this.sleighLateralSpeed) * liftAmount;
+    this.runnerLift += (liftTarget - this.runnerLift) * poseK;
+
+    // Rudolph leans into the turn (+aL → top tips right → −Z) and pitches with his own acceleration.
+    const leanTarget = THREE.MathUtils.clamp(-this.rAccL * t.rudolphLeanPerLateralAccel, -t.maxRudolphLean, t.maxRudolphLean);
+    this.rudolphLean += (leanTarget - this.rudolphLean) * poseK;
+    const rudolphPitchTarget = THREE.MathUtils.clamp(this.rAccF * t.pitchPerAccel + airPitch, -t.maxPitch, t.maxPitch);
+    this.rudolphPitch += (rudolphPitchTarget - this.rudolphPitch) * poseK;
+
+    // Head leads the turn: driven by steer (anticipation) and yaw rate (follow-through). Right = −Y rotation.
+    const headTarget = THREE.MathUtils.clamp(
+      -(this.rYawRate * t.headLeadPerYawRate + steer * t.headLeadPerSteer),
+      -t.maxHeadLead,
+      t.maxHeadLead,
+    );
+    this.headLead += (headTarget - this.headLead) * poseK;
+
+    // Timers: squash, wobbles.
+    if (this.squashTime < t.squashDuration) this.squashTime += dt;
+    if (Number.isFinite(this.sleighWobbleTime)) this.sleighWobbleTime += dt;
+    if (Number.isFinite(this.rudolphWobbleTime)) this.rudolphWobbleTime += dt;
+
+    // Gait: gallop phase from distance travelled on the ground, paddling in a glide, tucked in a plain jump.
+    const rudolphSpeed = Math.hypot(this.rvx, this.rvz);
+    if (this.grounded) {
+      this.gallopPhase += rudolphSpeed * t.gallopCyclesPerMetre * TWO_PI * dt;
+    } else if (this.gliding) {
+      this.gallopPhase += t.glidePaddleFrequency * TWO_PI * dt;
+    }
+    this.gallopPhase = THREE.MathUtils.euclideanModulo(this.gallopPhase, TWO_PI);
+    const tuckTarget = !this.grounded && !this.gliding ? 1 : 0;
+    this.legTuck += (tuckTarget - this.legTuck) * smoothingFactor(LEG_TUCK_RATE, dt);
+
+    // Glide bob blends in/out so a glide starting or ending never pops.
+    this.glideBlend += ((this.gliding ? 1 : 0) - this.glideBlend) * smoothingFactor(GLIDE_BLEND_RATE, dt);
+    this.glideClock = THREE.MathUtils.euclideanModulo(this.glideClock + dt, 1000);
+  }
+
+  /** Push simulation state into the collision bodies and the public `position`. */
+  private syncBodies(): void {
+    this.position.set(this.sx, this.height, this.sz);
+    this.rudolphBody.radius = this.tuning.rudolphRadius;
+    this.sleighBody.radius = this.tuning.sleighRadius;
+    this.rudolphBody.position.set(this.rx, this.tuning.rudolphRadius + this.height, this.rz);
+    this.sleighBody.position.set(this.sx, this.tuning.sleighRadius + this.height, this.sz);
+  }
+
+  /** Apply the current simulation + visual state to the scene graph (no smoothing here). */
+  private syncModel(): void {
+    const t = this.tuning;
+    const sm = this.sleighModel;
+    const rm = this.rudolphModel;
+
+    // Landing squash: decaying 3/4-period cosine (squash, overshoot into stretch, settle), volume-preserving.
     let scaleY = 1;
     if (this.squashTime < t.squashDuration) {
-      this.squashTime += dt;
       const progress = Math.min(this.squashTime / t.squashDuration, 1);
-      // Decaying 3/4-period cosine: full squash at contact, overshoot into a small stretch, settle at 1.
       scaleY = 1 - this.squashAmount * (1 - progress) * Math.cos(progress * Math.PI * 1.5);
     }
-    // Preserve volume: widen as it squashes.
     const scaleXZ = 1 / Math.sqrt(scaleY);
-    this.model.scale.set(scaleXZ, scaleY, scaleXZ);
 
-    // Lean into turns, scaled by speed. Negative roll about Z drops the right side (viewed from behind).
-    const speedFactor = Math.min(this.speed / t.maxSpeed, 1);
-    const targetLean = THREE.MathUtils.clamp(-this.yawRate * speedFactor * t.leanPerYawRate, -t.maxLean, t.maxLean);
-    this.lean += (targetLean - this.lean) * (1 - Math.exp(-t.leanSmoothing * dt));
-    this.model.rotation.z = this.lean;
+    const bobPhase = TWO_PI * t.glideBobFrequency * this.glideClock;
+    const bobSleigh = Math.sin(bobPhase) * t.glideBobAmplitude * this.glideBlend;
+    const bobRudolph = Math.sin(bobPhase + GLIDE_BOB_PHASE_LEAD) * t.glideBobAmplitude * this.glideBlend;
+
+    // --- Sleigh ---
+    sm.root.position.set(this.sx, this.height + bobSleigh, this.sz);
+    sm.root.rotation.y = -headingOf(this.sfx, this.sfz);
+    const sleighWobble = this.wobbleAngle(this.sleighWobbleAmp, this.sleighWobbleTime);
+    const liftRoll = this.runnerLift + sleighWobble;
+    sm.lift.rotation.set(this.sleighPitch, sleighWobble * 0.5, liftRoll);
+    // Raise by the amount the lower runner would sink, so it stays on the snow and the other one lifts.
+    sm.lift.position.y = RUNNER_HALF_TRACK * Math.sin(Math.abs(liftRoll));
+    sm.lift.scale.set(scaleXZ, scaleY, scaleXZ);
+    sm.body.rotation.z = this.sleighBodyRoll;
+    // Santa counter-leans against the whole roll, ending up leaning into the turn.
+    sm.santa.rotation.z = -(this.sleighBodyRoll + liftRoll) * t.santaCounterLean;
+
+    // --- Rudolph ---
+    rm.root.position.set(this.rx, this.height + bobRudolph, this.rz);
+    rm.root.rotation.y = -this.rHeading;
+    const rudolphWobble = this.wobbleAngle(this.rudolphWobbleAmp, this.rudolphWobbleTime);
+    rm.lean.rotation.set(this.rudolphPitch, rudolphWobble * 0.5, this.rudolphLean + rudolphWobble);
+    rm.lean.scale.set(scaleXZ, scaleY, scaleXZ);
+    rm.head.rotation.y = this.headLead;
+    const swing = t.gallopLegSwing * Math.max(Math.min(Math.hypot(this.rvx, this.rvz) / GALLOP_FULL_SWING_SPEED, 1), this.glideBlend);
+    for (let i = 0; i < rm.legs.length; i++) {
+      const leg = rm.legs[i];
+      // Rotary gallop: fronts lead, backs trail half a cycle; small left/right offset.
+      const offset = (i < 2 ? 0 : Math.PI) + (i % 2) * 0.6;
+      const gait = Math.sin(this.gallopPhase + offset) * swing;
+      // Jump tuck: front legs fold back under the chest, hind legs fold forward under the belly.
+      const tuck = (i < 2 ? -1 : 1) * LEG_TUCK_ANGLE * this.legTuck;
+      leg.rotation.x = gait * (1 - this.legTuck) + tuck;
+    }
+
+    // --- Harness: straps stretched between world-space anchors ---
+    for (let i = 0; i < this.harness.straps.length; i++) {
+      const pair = this.harness.anchors(i, sm, rm);
+      pair[0].getWorldPosition(scratchA);
+      pair[1].getWorldPosition(scratchB);
+      stretchStrap(this.harness.straps[i], scratchA, scratchB);
+    }
   }
+}
 
-  /** Push simulation state into the root group's transform. */
-  private syncTransform(): void {
-    this.group.position.set(this.posX, this.posY, this.posZ);
-    // Three.js +Y rotation is counter-clockwise from above; our heading is clockwise.
-    this.group.rotation.y = -this.headingRad;
-  }
+// =============================================================================
+// Procedural placeholder models (one function per actor; hero models replace these)
+// =============================================================================
 
-  // ---------------------------------------------------------------------------
-  // Procedural model (35 meshes). Built once; local -Z is forward.
-  // ---------------------------------------------------------------------------
+/** Tracks every geometry/material created so the rig can dispose them, and counts meshes. */
+class ModelKit {
+  meshCount = 0;
 
-  private trackGeometry<T extends THREE.BufferGeometry>(geometry: T): T {
+  constructor(
+    private readonly geometries: THREE.BufferGeometry[],
+    private readonly materials: THREE.Material[],
+  ) {}
+
+  /** Register a geometry for disposal and return it. */
+  geometry<T extends THREE.BufferGeometry>(geometry: T): T {
     this.geometries.push(geometry);
     return geometry;
   }
 
-  private makeMaterial(params: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  /** Create a tracked MeshStandardMaterial (the toon pass converts these automatically). */
+  material(params: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial(params);
     this.materials.push(material);
     return material;
   }
 
-  /** Create a shadow-casting mesh, place it, and add it to `parent`. */
-  private addMesh(
+  /** Create a shadow-casting mesh at (x, y, z) under `parent`. */
+  mesh(
     parent: THREE.Object3D,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
@@ -454,124 +1399,236 @@ export class Sleigh {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
+    this.meshCount++;
     return mesh;
   }
 
-  /** Thin cylinder spanning two points (build-time only; allocates). */
-  private addStrap(parent: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3, radius: number, material: THREE.Material, name: string): void {
-    const span = new THREE.Vector3().subVectors(to, from);
-    const geometry = this.trackGeometry(new THREE.CylinderGeometry(radius, radius, span.length(), 5));
-    const mid = new THREE.Vector3().addVectors(from, to).multiplyScalar(0.5);
-    const mesh = this.addMesh(parent, geometry, material, mid.x, mid.y, mid.z, name);
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), span.normalize());
+  /** Create an empty marker object (harness anchor) at (x, y, z) under `parent`. */
+  anchor(parent: THREE.Object3D, x: number, y: number, z: number, name: string): THREE.Object3D {
+    const anchor = new THREE.Object3D();
+    anchor.name = name;
+    anchor.position.set(x, y, z);
+    parent.add(anchor);
+    return anchor;
+  }
+}
+
+/** Animated parts of the sleigh model. Local -Z is forward; origin = ground point at the sleigh centre. */
+interface SleighModel {
+  /** World placement: position + yaw. */
+  root: THREE.Group;
+  /** Whole-sleigh pitch, runner-lift roll, wobble and squash (runners included). */
+  lift: THREE.Group;
+  /** Tub + Santa + sack: rolls on the runners ("suspension"). */
+  body: THREE.Group;
+  /** Santa's counter-lean pivot (at the seat). */
+  santa: THREE.Group;
+  /** Front corners of the tub where the harness traces attach: [left, right]. */
+  traceAnchors: readonly [THREE.Object3D, THREE.Object3D];
+  /** Santa's hands where the reins start: [left, right]. */
+  reinAnchors: readonly [THREE.Object3D, THREE.Object3D];
+}
+
+/**
+ * Build the sleigh placeholder: tub, trim, seat back, prow, runners with
+ * curls, posts, gift sack, and Santa (22 meshes).
+ */
+function buildSleighModel(kit: ModelKit): SleighModel {
+  const red = kit.material({ color: '#b3202a', roughness: 0.45, metalness: 0.1 });
+  const wood = kit.material({ color: '#5a3820', roughness: 0.8 });
+  const gold = kit.material({ color: '#d4a640', roughness: 0.35, metalness: 0.6 });
+  const cream = kit.material({ color: '#f2e9d8', roughness: 0.9 });
+  const skin = kit.material({ color: '#f1c7a5', roughness: 0.7 });
+  const black = kit.material({ color: '#1c1a18', roughness: 0.6 });
+  const sackCloth = kit.material({ color: '#a8875a', roughness: 0.95 });
+
+  const root = new THREE.Group();
+  root.name = 'sleigh';
+  const lift = new THREE.Group();
+  lift.name = 'sleighLift';
+  root.add(lift);
+  const body = new THREE.Group();
+  body.name = 'sleighBody';
+  // Body rolls about the runner-top height, like a tub on springs.
+  body.position.y = 0.45;
+  lift.add(body);
+  const by = -0.45; // offset to author body parts in ground-relative heights
+
+  // Chassis: runners, curls, posts (8 meshes) — stay planted when the body rolls.
+  const runnerLength = 2.2;
+  const runnerZ = -0.05;
+  const runnerFrontZ = runnerZ - runnerLength / 2;
+  const runnerY = 0.06;
+  const curlRadius = 0.22;
+  const runnerGeometry = kit.geometry(new THREE.BoxGeometry(0.06, 0.06, runnerLength));
+  // Half torus rotated so the arc runs from the runner tip forward and up over the top.
+  const curlGeometry = kit.geometry(
+    new THREE.TorusGeometry(curlRadius, 0.03, 6, 12, Math.PI).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2),
+  );
+  const postGeometry = kit.geometry(new THREE.BoxGeometry(0.06, 0.4, 0.06));
+  for (const side of [-1, 1]) {
+    const x = RUNNER_HALF_TRACK * side;
+    kit.mesh(lift, runnerGeometry, gold, x, runnerY, runnerZ, 'runner');
+    kit.mesh(lift, curlGeometry, gold, x, runnerY + curlRadius, runnerFrontZ, 'runnerCurl');
+    for (const zOffset of [-0.55, 0.55]) kit.mesh(lift, postGeometry, wood, x, 0.28, runnerZ + zOffset, 'post');
   }
 
-  private buildModel(): void {
-    const red = this.makeMaterial({ color: '#b3202a', roughness: 0.45, metalness: 0.1 });
-    const wood = this.makeMaterial({ color: '#5a3820', roughness: 0.8 });
-    const gold = this.makeMaterial({ color: '#d4a640', roughness: 0.35, metalness: 0.6 });
-    const cream = this.makeMaterial({ color: '#f2e9d8', roughness: 0.9 });
-    const skin = this.makeMaterial({ color: '#f1c7a5', roughness: 0.7 });
-    const black = this.makeMaterial({ color: '#1c1a18', roughness: 0.6 });
-    const sackCloth = this.makeMaterial({ color: '#a8875a', roughness: 0.95 });
-    const fur = this.makeMaterial({ color: '#7a5232', roughness: 0.85 });
-    const antlerMat = this.makeMaterial({ color: '#d8c7a3', roughness: 0.7 });
-    const leather = this.makeMaterial({ color: '#3b2414', roughness: 0.7 });
-    // Emissive intensity > 1 so the post-process bloom picks the nose up at night.
-    const nose = this.makeMaterial({ color: '#ff2a2a', emissive: '#ff1a1a', emissiveIntensity: 3, roughness: 0.3 });
+  // Tub, trim, seat back, prow, sack (5 meshes).
+  kit.mesh(body, kit.geometry(new THREE.BoxGeometry(1.1, 0.5, 1.7)), red, 0, 0.6 + by, 0, 'tub');
+  kit.mesh(body, kit.geometry(new THREE.BoxGeometry(1.14, 0.08, 1.74)), gold, 0, 0.86 + by, 0, 'trim');
+  kit.mesh(body, kit.geometry(new THREE.BoxGeometry(1.1, 0.75, 0.14)), red, 0, 0.98 + by, 0.8, 'seatBack');
+  const prow = kit.mesh(body, kit.geometry(new THREE.BoxGeometry(1.1, 0.12, 0.5)), red, 0, 0.88 + by, -0.9, 'prow');
+  prow.rotation.x = 0.5; // tilted up like a sleigh prow
+  const sack = kit.mesh(body, kit.geometry(new THREE.SphereGeometry(0.36, 12, 10)), sackCloth, 0.15, 1.12 + by, 0.6, 'giftSack');
+  sack.scale.set(1, 1.15, 0.9);
 
-    // --- Body: tub, trim, seat back, dash, runners, posts, gift sack (14 meshes) ---
-    const body = new THREE.Group();
-    body.name = 'body';
-    this.model.add(body);
-
-    const runnerHalfX = 0.45;
-    const runnerZ = 0.3; // runner centre along Z
-    const runnerLength = 2.2;
-    const runnerFrontZ = runnerZ - runnerLength / 2;
-    const runnerY = 0.06;
-
-    this.addMesh(body, this.trackGeometry(new THREE.BoxGeometry(1.1, 0.5, 1.7)), red, 0, 0.6, 0.35, 'tub');
-    this.addMesh(body, this.trackGeometry(new THREE.BoxGeometry(1.14, 0.08, 1.74)), gold, 0, 0.86, 0.35, 'trim');
-    this.addMesh(body, this.trackGeometry(new THREE.BoxGeometry(1.1, 0.75, 0.14)), red, 0, 0.98, 1.15, 'seatBack');
-    const dash = this.addMesh(body, this.trackGeometry(new THREE.BoxGeometry(1.1, 0.12, 0.5)), red, 0, 0.88, -0.55, 'dash');
-    dash.rotation.x = 0.5; // tilted up toward the front like a sleigh prow
-
-    const runnerGeometry = this.trackGeometry(new THREE.BoxGeometry(0.06, 0.06, runnerLength));
-    const curlRadius = 0.22;
-    // Half torus rotated so the arc runs from the runner tip, forward, and up over the top.
-    const curlGeometry = this.trackGeometry(
-      new THREE.TorusGeometry(curlRadius, 0.03, 6, 12, Math.PI).rotateZ(-Math.PI / 2).rotateY(Math.PI / 2),
-    );
-    const postGeometry = this.trackGeometry(new THREE.BoxGeometry(0.06, 0.4, 0.06));
-    for (const side of [-1, 1]) {
-      const x = runnerHalfX * side;
-      this.addMesh(body, runnerGeometry, gold, x, runnerY, runnerZ, 'runner');
-      this.addMesh(body, curlGeometry, gold, x, runnerY + curlRadius, runnerFrontZ, 'runnerCurl');
-      for (const zOffset of [-0.55, 0.55]) {
-        this.addMesh(body, postGeometry, wood, x, 0.28, runnerZ + zOffset, 'post');
-      }
-    }
-
-    const sack = this.addMesh(body, this.trackGeometry(new THREE.SphereGeometry(0.36, 12, 10)), sackCloth, 0.15, 1.12, 0.95, 'giftSack');
-    sack.scale.set(1, 1.15, 0.9);
-
-    // --- Santa: torso, belt, head, beard, hat, brim, pompom, arms (9 meshes) ---
-    const santa = new THREE.Group();
-    santa.name = 'santa';
-    santa.position.set(0, 0, 0.5);
-    this.model.add(santa);
-
-    const torso = this.addMesh(santa, this.trackGeometry(new THREE.SphereGeometry(0.34, 14, 12)), red, 0, 1.15, 0, 'torso');
-    torso.scale.y = 1.1;
-    this.addMesh(santa, this.trackGeometry(new THREE.CylinderGeometry(0.335, 0.335, 0.08, 14)), black, 0, 1.08, 0, 'belt');
-    this.addMesh(santa, this.trackGeometry(new THREE.SphereGeometry(0.19, 14, 12)), skin, 0, 1.6, 0, 'head');
-    const beard = this.addMesh(santa, this.trackGeometry(new THREE.SphereGeometry(0.16, 12, 10)), cream, 0, 1.5, -0.09, 'beard');
-    beard.scale.set(1, 1.1, 0.7);
-    this.addMesh(santa, this.trackGeometry(new THREE.ConeGeometry(0.2, 0.42, 14)), red, 0, 1.9, 0, 'hat');
-    this.addMesh(santa, this.trackGeometry(new THREE.CylinderGeometry(0.21, 0.21, 0.07, 14)), cream, 0, 1.71, 0, 'hatBrim');
-    this.addMesh(santa, this.trackGeometry(new THREE.SphereGeometry(0.06, 8, 6)), cream, 0, 2.12, 0, 'pompom');
-    const armGeometry = this.trackGeometry(new THREE.CapsuleGeometry(0.08, 0.32, 4, 8));
-    for (const side of [-1, 1]) {
-      const arm = this.addMesh(santa, armGeometry, red, 0.3 * side, 1.18, -0.18, 'arm');
-      arm.rotation.x = -1.1; // reaching forward-down to hold the reins
-    }
-
-    // --- Reindeer: body, neck, head, nose, antlers, legs, tail (12 meshes) ---
-    const reindeer = new THREE.Group();
-    reindeer.name = 'reindeer';
-    reindeer.position.set(0, 0, -2.0);
-    this.model.add(reindeer);
-
-    const deerBody = this.addMesh(reindeer, this.trackGeometry(new THREE.CapsuleGeometry(0.24, 0.75, 4, 10)), fur, 0, 0.85, 0, 'deerBody');
-    deerBody.rotation.x = Math.PI / 2;
-    const neck = this.addMesh(reindeer, this.trackGeometry(new THREE.CapsuleGeometry(0.11, 0.3, 4, 8)), fur, 0, 1.1, -0.45, 'neck');
-    neck.rotation.x = -0.6; // top of neck tilted forward
-    const deerHead = this.addMesh(reindeer, this.trackGeometry(new THREE.SphereGeometry(0.17, 12, 10)), fur, 0, 1.32, -0.62, 'deerHead');
-    deerHead.scale.z = 1.3;
-    const noseMesh = this.addMesh(reindeer, this.trackGeometry(new THREE.SphereGeometry(0.07, 10, 8)), nose, 0, 1.3, -0.84, 'nose');
-    noseMesh.castShadow = false; // a glowing light source shouldn't cast a shadow blob
-    const antlerGeometry = this.trackGeometry(new THREE.ConeGeometry(0.035, 0.38, 6));
-    for (const side of [-1, 1]) {
-      const antler = this.addMesh(reindeer, antlerGeometry, antlerMat, 0.09 * side, 1.56, -0.55, 'antler');
-      antler.rotation.z = -0.4 * side; // splay outward
-    }
-    const legGeometry = this.trackGeometry(new THREE.CylinderGeometry(0.05, 0.045, 0.6, 6));
-    for (const [x, z] of [[-0.13, -0.3], [0.13, -0.3], [-0.13, 0.3], [0.13, 0.3]] as const) {
-      this.addMesh(reindeer, legGeometry, fur, x, 0.3, z, 'leg');
-    }
-    this.addMesh(reindeer, this.trackGeometry(new THREE.SphereGeometry(0.07, 8, 6)), cream, 0, 0.95, 0.47, 'tail');
-
-    // --- Reins: Santa's hands to the reindeer's flanks (2 meshes; sleigh-local coordinates) ---
-    for (const side of [-1, 1]) {
-      this.addStrap(
-        body,
-        new THREE.Vector3(0.3 * side, 1.02, 0.12),
-        new THREE.Vector3(0.2 * side, 0.92, -1.75),
-        0.015,
-        leather,
-        'rein',
-      );
-    }
+  // Santa (9 meshes), pivoting at the seat so his counter-lean reads from the hips.
+  const santa = new THREE.Group();
+  santa.name = 'santa';
+  santa.position.set(0, 0.85 + by, 0.15);
+  body.add(santa);
+  const sy = -0.85; // author Santa in ground-relative heights
+  const torso = kit.mesh(santa, kit.geometry(new THREE.SphereGeometry(0.34, 14, 12)), red, 0, 1.15 + sy, 0, 'torso');
+  torso.scale.y = 1.1;
+  kit.mesh(santa, kit.geometry(new THREE.CylinderGeometry(0.335, 0.335, 0.08, 14)), black, 0, 1.08 + sy, 0, 'belt');
+  kit.mesh(santa, kit.geometry(new THREE.SphereGeometry(0.19, 14, 12)), skin, 0, 1.6 + sy, 0, 'head');
+  const beard = kit.mesh(santa, kit.geometry(new THREE.SphereGeometry(0.16, 12, 10)), cream, 0, 1.5 + sy, -0.09, 'beard');
+  beard.scale.set(1, 1.1, 0.7);
+  kit.mesh(santa, kit.geometry(new THREE.ConeGeometry(0.2, 0.42, 14)), red, 0, 1.9 + sy, 0, 'hat');
+  kit.mesh(santa, kit.geometry(new THREE.CylinderGeometry(0.21, 0.21, 0.07, 14)), cream, 0, 1.71 + sy, 0, 'hatBrim');
+  kit.mesh(santa, kit.geometry(new THREE.SphereGeometry(0.06, 8, 6)), cream, 0, 2.12 + sy, 0, 'pompom');
+  const armGeometry = kit.geometry(new THREE.CapsuleGeometry(0.08, 0.32, 4, 8));
+  for (const side of [-1, 1]) {
+    const arm = kit.mesh(santa, armGeometry, red, 0.3 * side, 1.18 + sy, -0.18, 'arm');
+    arm.rotation.x = -1.1; // reaching forward-down to hold the reins
   }
+
+  const traceAnchors = [
+    kit.anchor(body, -0.5, 0.55 + by, -0.85, 'traceAnchorL'),
+    kit.anchor(body, 0.5, 0.55 + by, -0.85, 'traceAnchorR'),
+  ] as const;
+  const reinAnchors = [
+    kit.anchor(santa, -0.3, 1.02 + sy, -0.38, 'reinAnchorL'),
+    kit.anchor(santa, 0.3, 1.02 + sy, -0.38, 'reinAnchorR'),
+  ] as const;
+
+  return { root, lift, body, santa, traceAnchors, reinAnchors };
+}
+
+/** Animated parts of Rudolph's model. Local -Z is forward; origin = ground point under his centre. */
+interface RudolphModel {
+  /** World placement: position + yaw. */
+  root: THREE.Group;
+  /** Lean, pitch, wobble and squash. */
+  lean: THREE.Group;
+  /** Neck + head pivot (at the shoulders), yawed to lead the turn. */
+  head: THREE.Group;
+  /** Hip/shoulder pivots: [front-left, front-right, back-left, back-right]. */
+  legs: readonly THREE.Group[];
+  /** Harness attachment at his flanks: [left, right]. */
+  traceAnchors: readonly [THREE.Object3D, THREE.Object3D];
+  /** Rein attachment at his head: [left, right]. */
+  reinAnchors: readonly [THREE.Object3D, THREE.Object3D];
+}
+
+/**
+ * Build Rudolph's placeholder: body, neck, head, glowing nose, antlers, four
+ * hinged legs, tail (11 meshes).
+ */
+function buildRudolphModel(kit: ModelKit): RudolphModel {
+  const fur = kit.material({ color: '#7a5232', roughness: 0.85 });
+  const cream = kit.material({ color: '#f2e9d8', roughness: 0.9 });
+  const antlerMat = kit.material({ color: '#d8c7a3', roughness: 0.7 });
+  // Emissive intensity > 1 so the post-process bloom picks the nose up at night.
+  const noseMat = kit.material({ color: '#ff2a2a', emissive: '#ff1a1a', emissiveIntensity: 3, roughness: 0.3 });
+
+  const root = new THREE.Group();
+  root.name = 'rudolph';
+  const lean = new THREE.Group();
+  lean.name = 'rudolphLean';
+  root.add(lean);
+
+  const body = kit.mesh(lean, kit.geometry(new THREE.CapsuleGeometry(0.24, 0.75, 4, 10)), fur, 0, 0.85, 0, 'deerBody');
+  body.rotation.x = Math.PI / 2;
+  kit.mesh(lean, kit.geometry(new THREE.SphereGeometry(0.07, 8, 6)), cream, 0, 0.95, 0.47, 'tail');
+
+  // Head group pivots at the shoulders; children authored relative to it.
+  const head = new THREE.Group();
+  head.name = 'rudolphHead';
+  head.position.set(0, 1.0, -0.35);
+  lean.add(head);
+  const neck = kit.mesh(head, kit.geometry(new THREE.CapsuleGeometry(0.11, 0.3, 4, 8)), fur, 0, 0.1, -0.1, 'neck');
+  neck.rotation.x = -0.6; // top of neck tilted forward
+  const deerHead = kit.mesh(head, kit.geometry(new THREE.SphereGeometry(0.17, 12, 10)), fur, 0, 0.32, -0.27, 'deerHead');
+  deerHead.scale.z = 1.3;
+  const nose = kit.mesh(head, kit.geometry(new THREE.SphereGeometry(0.07, 10, 8)), noseMat, 0, 0.3, -0.49, 'nose');
+  nose.castShadow = false; // a glowing light source shouldn't cast a shadow blob
+  const antlerGeometry = kit.geometry(new THREE.ConeGeometry(0.035, 0.38, 6));
+  for (const side of [-1, 1]) {
+    const antler = kit.mesh(head, antlerGeometry, antlerMat, 0.09 * side, 0.56, -0.2, 'antler');
+    antler.rotation.z = -0.4 * side; // splay outward
+  }
+
+  // Legs hang from hip pivots so the gallop swings them from the top.
+  const legGeometry = kit.geometry(new THREE.CylinderGeometry(0.05, 0.045, 0.6, 6));
+  const legs: THREE.Group[] = [];
+  for (const [x, z] of [[-0.13, -0.3], [0.13, -0.3], [-0.13, 0.3], [0.13, 0.3]] as const) {
+    const hip = new THREE.Group();
+    hip.name = 'hip';
+    hip.position.set(x, 0.62, z);
+    lean.add(hip);
+    kit.mesh(hip, legGeometry, fur, 0, -0.3, 0, 'leg');
+    legs.push(hip);
+  }
+
+  const traceAnchors = [
+    kit.anchor(lean, -0.22, 0.8, 0.15, 'traceAnchorL'),
+    kit.anchor(lean, 0.22, 0.8, 0.15, 'traceAnchorR'),
+  ] as const;
+  const reinAnchors = [
+    kit.anchor(head, -0.12, 0.3, -0.2, 'reinAnchorL'),
+    kit.anchor(head, 0.12, 0.3, -0.2, 'reinAnchorR'),
+  ] as const;
+
+  return { root, lean, head, legs, traceAnchors, reinAnchors };
+}
+
+/** World-space straps between the two actors. */
+interface HarnessModel {
+  /** [traceL, traceR, reinL, reinR], direct children of the identity rig group. */
+  straps: readonly THREE.Mesh[];
+  /** The (from, to) anchor pair for strap `i`. */
+  anchors(i: number, sleigh: SleighModel, rudolph: RudolphModel): readonly [THREE.Object3D, THREE.Object3D];
+}
+
+/** Build the harness: two leather traces (sleigh tub → Rudolph's flanks) and two reins (Santa's hands → Rudolph's head), 4 meshes. */
+function buildHarness(kit: ModelKit): HarnessModel {
+  const leather = kit.material({ color: '#3b2414', roughness: 0.7 });
+  const rein = kit.material({ color: '#6b1a14', roughness: 0.6 });
+  // Unit-length along +Z; stretched by scale.z and aimed with lookAt each frame.
+  const traceGeometry = kit.geometry(new THREE.BoxGeometry(0.06, 0.035, 1));
+  const reinGeometry = kit.geometry(new THREE.BoxGeometry(0.025, 0.025, 1));
+  const group = new THREE.Group(); // temporary parent for kit.mesh; straps are re-parented by the rig
+  const straps = [
+    kit.mesh(group, traceGeometry, leather, 0, 0, 0, 'traceL'),
+    kit.mesh(group, traceGeometry, leather, 0, 0, 0, 'traceR'),
+    kit.mesh(group, reinGeometry, rein, 0, 0, 0, 'reinL'),
+    kit.mesh(group, reinGeometry, rein, 0, 0, 0, 'reinR'),
+  ];
+  for (const strap of straps) group.remove(strap);
+  return {
+    straps,
+    anchors(i, sleigh, rudolph) {
+      if (i < 2) return [sleigh.traceAnchors[i], rudolph.traceAnchors[i]];
+      return [sleigh.reinAnchors[i - 2], rudolph.reinAnchors[i - 2]];
+    },
+  };
+}
+
+/** Position, aim and stretch a unit +Z strap so it spans world points `a` → `b` (parent must be identity). */
+function stretchStrap(strap: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3): void {
+  const length = a.distanceTo(b);
+  strap.position.addVectors(a, b).multiplyScalar(0.5);
+  strap.scale.set(1, 1, Math.max(length, 1e-3));
+  if (length > EPSILON) strap.lookAt(b); // Object3D.lookAt points local +Z at the target
 }
