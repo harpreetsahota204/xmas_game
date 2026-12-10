@@ -247,8 +247,6 @@ export interface SleighTuning {
   gallopCyclesPerMetre: number;
   /** Gallop leg swing amplitude (rad). */
   gallopLegSwing: number;
-  /** Gallop cycle rate while gliding — Rudolph paddles through the air (Hz). */
-  glidePaddleFrequency: number;
   /** Glide bob amplitude (m). */
   glideBobAmplitude: number;
   /** Glide bob frequency (Hz). */
@@ -347,7 +345,6 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   wobbleDecay: 6,
   gallopCyclesPerMetre: 0.32,
   gallopLegSwing: 0.65,
-  glidePaddleFrequency: 1.6,
   glideBobAmplitude: 0.14,
   glideBobFrequency: 0.7,
 
@@ -397,8 +394,11 @@ const TRAVEL_FRAME_MIN_SPEED = 1;
 const RUNNER_HALF_TRACK = 0.45;
 /** Speed (m/s) at which the gallop leg swing reaches full amplitude. */
 const GALLOP_FULL_SWING_SPEED = 6;
-/** Rudolph's glide-bob phase lead over the sleigh (rad), so the rig ripples like a ribbon. */
-const GLIDE_BOB_PHASE_LEAD = 0.9;
+/**
+ * Rudolph's glide-bob phase lead over the sleigh (rad). Zero: the rig floats
+ * as one piece (a lead made Rudolph bob out of step, which read as hopping).
+ */
+const GLIDE_BOB_PHASE_LEAD = 0;
 /** Rate (1/s) at which glide visuals blend in and out. */
 const GLIDE_BLEND_RATE = 4;
 /** Rate (1/s) at which Rudolph's legs tuck/untuck between ground and air poses. */
@@ -1387,15 +1387,15 @@ export class Sleigh {
     if (Number.isFinite(this.sleighWobbleTime)) this.sleighWobbleTime += dt;
     if (Number.isFinite(this.rudolphWobbleTime)) this.rudolphWobbleTime += dt;
 
-    // Gait: gallop phase from distance travelled on the ground, paddling in a glide, tucked in a plain jump.
+    // Gait: gallop phase from distance travelled on the ground only. In the
+    // air (hop, ramp or glide) Rudolph holds a steady flying pose with legs
+    // tucked — playtest: galloping/paddling mid-air read as hopping.
     const rudolphSpeed = Math.hypot(this.rvx, this.rvz);
     if (this.grounded) {
       this.gallopPhase += rudolphSpeed * t.gallopCyclesPerMetre * TWO_PI * dt;
-    } else if (this.gliding) {
-      this.gallopPhase += t.glidePaddleFrequency * TWO_PI * dt;
     }
     this.gallopPhase = THREE.MathUtils.euclideanModulo(this.gallopPhase, TWO_PI);
-    const tuckTarget = !this.grounded && !this.gliding ? 1 : 0;
+    const tuckTarget = this.grounded ? 0 : 1;
     this.legTuck += (tuckTarget - this.legTuck) * smoothingFactor(LEG_TUCK_RATE, dt);
 
     // Glide bob blends in/out so a glide starting or ending never pops.
@@ -1411,11 +1411,9 @@ export class Sleigh {
    */
   private updateSteppedPoses(dt: number, rudolphSpeed: number): void {
     const t = this.tuning;
-    // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ), paddling in a glide.
+    // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ); frozen in the air.
     if (this.grounded) {
       this.modelGallopPhase += Math.min(rudolphSpeed * t.gallopCyclesPerMetre, MODEL_GALLOP_MAX_HZ) * TWO_PI * dt;
-    } else if (this.gliding) {
-      this.modelGallopPhase += t.glidePaddleFrequency * TWO_PI * dt;
     }
     this.modelGallopPhase = THREE.MathUtils.euclideanModulo(this.modelGallopPhase, TWO_PI);
     this.santaBouncePhase = THREE.MathUtils.euclideanModulo(this.santaBouncePhase + SANTA_BOUNCE_HZ * TWO_PI * dt, TWO_PI);
@@ -1424,8 +1422,10 @@ export class Sleigh {
     if (this.poseClock < POSE_STEP) return;
     this.poseClock %= POSE_STEP;
 
-    // Rudolph: body rises once per stride and rocks nose-up/nose-down; a plain jump pitches him nose-up instead.
-    const swing = Math.max(Math.min(rudolphSpeed / GALLOP_FULL_SWING_SPEED, 1), this.glideBlend) * (1 - this.legTuck);
+    // Rudolph: body rises once per stride and rocks nose-up/nose-down on the
+    // ground; airborne (legTuck → 1) the gallop fades out and he holds a
+    // steady nose-up flying pose instead.
+    const swing = Math.min(rudolphSpeed / GALLOP_FULL_SWING_SPEED, 1) * (1 - this.legTuck);
     const rock = Math.sin(this.modelGallopPhase) * MODEL_GALLOP_ROCK * swing + MODEL_JUMP_PITCH * this.legTuck;
     this.steppedGallopRock = rock;
     // Rocking pivots at his ground origin, so lift by what the low end would sink to keep hooves out of the snow.
