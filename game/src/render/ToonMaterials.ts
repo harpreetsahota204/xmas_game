@@ -147,7 +147,10 @@ export const DEFAULT_FACADE_TUNING: FacadeTuning = {
   litFraction: 0.2,
   shopLitFraction: 0.55,
   curtainFraction: 0.35,
-  litIntensity: 1.15,
+  // 1.35 lifts the pane cores just past the pipeline's 1.05 bloom threshold
+  // (max channel), so lit windows get a soft warm glow; storefronts (x0.8)
+  // stay at ~1.08 and only bloom faintly, so rows of shops never haze over.
+  litIntensity: 1.35,
   awningFraction: 0.4,
   ghostSignFraction: 0.15,
   contactHeight: 0.6,
