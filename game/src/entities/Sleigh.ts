@@ -440,6 +440,21 @@ const MODEL_WALK_BLEND: readonly [number, number] = [0.2, 1.2];
 const MODEL_GALLOP_BLEND: readonly [number, number] = [2.5, 5];
 /** Nose-up pitch (rad) of the hero stag in the air, on top of the leap pose. */
 const MODEL_JUMP_PITCH = 0.06;
+/**
+ * Airborne gallop rate (Hz): Rudolph keeps running on thin air (playtest round 5:
+ * "I want to see his legs still move even when flying"), a touch slower and
+ * dreamier than his ground cap.
+ */
+const MODEL_AIR_GALLOP_HZ = 1.6;
+/** Share of the leap pose mixed into the airborne gallop: stretches the stride so it reads as flight, not running in place. */
+const MODEL_AIR_LEAP_SHARE = 0.3;
+/** Rudolph's nose: emissive strength (well over the 1.05 bloom threshold) and its little red light on the snow. */
+const NOSE_EMISSIVE_INTENSITY = 7;
+const NOSE_LIGHT_INTENSITY = 2;
+const NOSE_LIGHT_DISTANCE = 8;
+/** Nose light offset (m): ahead of and below the nose, so it lands on the snow in front of him. */
+const NOSE_LIGHT_LEAD = 1.2;
+const NOSE_LIGHT_DROP = 0.7;
 /** Santa's seat-bounce amplitude at speed (m). */
 const SANTA_BOUNCE = 0.035;
 /** Santa's seat-bounce rate (Hz): runner chatter, sampled on twos. */
@@ -730,6 +745,24 @@ export class Sleigh {
    */
   adjustMagic(delta: number): void {
     this.magicLevel = THREE.MathUtils.clamp(this.magicLevel + delta, 0, 1);
+  }
+
+  /**
+   * Knock off a share of the rig's horizontal speed (both actors) and give the
+   * sleigh a small wobble: for smashing through small breakable props.
+   *
+   * @param fraction - Share of speed lost (clamped 0..1).
+   * @param nx - World X of the hit normal (pointing from the prop to the sleigh), for the wobble side.
+   * @param nz - World Z of the hit normal.
+   */
+  applySpeedLoss(fraction: number, nx = 0, nz = 0): void {
+    const keep = 1 - THREE.MathUtils.clamp(fraction, 0, 1);
+    this.svx *= keep;
+    this.svz *= keep;
+    this.rvx *= keep;
+    this.rvz *= keep;
+    // Wobble scales with the speed that was lost, like a wall hit.
+    this.kickWobble(1, Math.hypot(this.svx, this.svz) * (1 - keep) / Math.max(keep, 0.05), nx, nz);
   }
 
   /**
@@ -1472,6 +1505,10 @@ export class Sleigh {
     // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ); frozen in the air.
     if (this.grounded) {
       this.modelGallopPhase += Math.min(rudolphSpeed * t.gallopCyclesPerMetre, MODEL_GALLOP_MAX_HZ) * TWO_PI * dt;
+    } else {
+      this.modelGallopPhase += MODEL_AIR_GALLOP_HZ * TWO_PI * dt;
+    }
+    if (this.grounded) {
       this.modelWalkPhase = THREE.MathUtils.euclideanModulo(this.modelWalkPhase + rudolphSpeed * MODEL_WALK_CYCLES_PER_METRE * dt, 1);
     }
     this.modelGallopPhase = THREE.MathUtils.euclideanModulo(this.modelGallopPhase, TWO_PI);
@@ -1483,17 +1520,17 @@ export class Sleigh {
     this.poseClock %= POSE_STEP;
 
     // Rudolph: idle → walk → gallop by speed on the ground; airborne (legTuck → 1)
-    // he blends into the full-stretch leap and holds it, nose up a touch.
+    // he gallops on thin air, stretched toward the leap pose, nose up a touch.
     const rig = this.rudolphModel.rig;
     if (rig) {
       const pose = this.rudolphPose;
       const ground = 1 - this.legTuck;
       const gallop = THREE.MathUtils.smoothstep(rudolphSpeed, MODEL_GALLOP_BLEND[0], MODEL_GALLOP_BLEND[1]);
       const walk = THREE.MathUtils.smoothstep(rudolphSpeed, MODEL_WALK_BLEND[0], MODEL_WALK_BLEND[1]) * (1 - gallop);
-      pose.gallop = gallop * ground;
+      pose.gallop = gallop * ground + this.legTuck * (1 - MODEL_AIR_LEAP_SHARE);
       pose.walk = walk * ground;
       pose.idle = (1 - gallop - walk) * ground;
-      pose.flight = this.legTuck;
+      pose.flight = this.legTuck * MODEL_AIR_LEAP_SHARE;
       pose.gallopPhase = this.modelGallopPhase / TWO_PI;
       pose.walkPhase = this.modelWalkPhase;
       pose.idleTime = this.modelIdleTime;
@@ -1906,10 +1943,17 @@ function buildHeroRudolphModel(kit: ModelKit, source: THREE.Object3D, clips: rea
   gait.add(rig.object);
 
   // The nose: emissive intensity > 1 so the post-process bloom picks it up at night.
-  const noseMat = kit.material({ color: '#ff2a2a', emissive: '#ff1a1a', emissiveIntensity: 3, roughness: 0.3 });
+  const noseMat = kit.material({ color: '#ff2a2a', emissive: '#ff1a1a', emissiveIntensity: NOSE_EMISSIVE_INTENSITY, roughness: 0.3 });
   const nose = kit.mesh(rig.object, kit.geometry(new THREE.SphereGeometry(RUDOLPH_LANDMARKS.noseRadius, 14, 10)), noseMat, 0, 0, 0, 'nose');
   nose.castShadow = false; // a glowing light source shouldn't cast a shadow blob
   rig.attach(rig.head, nose, RUDOLPH_LANDMARKS.noseTip);
+  // A small red light so the nose actually lights the way at night (no shadows: cheap). It sits ahead
+  // of and below the nose: at the nose itself it flooded his own head pink.
+  const noseLight = new THREE.PointLight(0xff3a24, NOSE_LIGHT_INTENSITY, NOSE_LIGHT_DISTANCE, 2);
+  noseLight.name = 'noseLight';
+  const tipAhead = RUDOLPH_LANDMARKS.noseTip;
+  noseLight.position.set(tipAhead.x, tipAhead.y - NOSE_LIGHT_DROP, tipAhead.z - NOSE_LIGHT_LEAD);
+  rig.object.add(noseLight);
 
   const trace = RUDOLPH_LANDMARKS.traceAnchor;
   const traceAnchors = [
