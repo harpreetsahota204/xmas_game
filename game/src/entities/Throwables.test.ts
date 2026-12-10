@@ -18,34 +18,45 @@ function simulate(physics: PhysicsWorld, throwables: Throwables, seconds: number
   return landings;
 }
 
+/** Throws a gift at `house` from `distance` m back along +Z, driving toward it at `speed`. */
+function throwFrom(physics: PhysicsWorld, distance: number, speed: number): ThrowLanding[] {
+  const route = new DeliveryRoute(map, 7);
+  const throwables = new Throwables(physics, new THREE.Group(), route);
+  const house = route.houses[0];
+  const sleigh = house.target.clone().add(new THREE.Vector3(0, 0, distance));
+  throwables.throw('gift', sleigh, new THREE.Vector3(0, 0, -speed), 0);
+  const landings = simulate(physics, throwables, 4).map((l) => ({ ...l, house: l.house === house ? l.house : null }));
+  throwables.dispose();
+  return landings;
+}
+
 describe('Throwables (Rapier, real map)', () => {
   let physics: PhysicsWorld;
   beforeAll(async () => {
     physics = await PhysicsWorld.create();
   });
 
-  it('assisted throws land on a house roughly ahead', () => {
-    const route = new DeliveryRoute(map, 7);
-    const throwables = new Throwables(physics, new THREE.Group(), route);
-    const house = route.houses[0];
-    // Sleigh 20 m back from the target along +Z, travelling straight at it.
-    const sleigh = house.target.clone().add(new THREE.Vector3(0, 0, 20));
-    const velocity = new THREE.Vector3(0, 0, -15);
-    expect(throwables.throw('gift', sleigh, velocity, 0)).toBe(house);
-    const landings = simulate(physics, throwables, 3);
-    expect(landings).toHaveLength(1);
-    expect(landings[0].house).toBe(house);
-    throwables.dispose();
+  it('timing matters: only releases at the right lead distance hit at speed', () => {
+    // Sweep release distances while driving at 15 m/s toward the house.
+    const hits = [];
+    for (let distance = 6; distance <= 60; distance += 2) {
+      if (throwFrom(physics, distance, 15)[0]?.house) hits.push(distance);
+    }
+    // Some window hits (the throw is fair)...
+    expect(hits.length).toBeGreaterThan(0);
+    // ...but it is a window, not 'anywhere ahead' (the throw is a skill).
+    expect(hits.length).toBeLessThan(10);
+    // At 15 m/s the window sits well ahead of the house: the player must lead.
+    expect(Math.min(...hits)).toBeGreaterThan(15);
   });
 
-  it('throws facing away from every house fly free and can miss', () => {
+  it('throws facing away from every house fly free and miss', () => {
     const route = new DeliveryRoute(map, 7);
     const throwables = new Throwables(physics, new THREE.Group(), route);
     const house = route.houses[0];
     const sleigh = house.target.clone().add(new THREE.Vector3(0, 0, 20));
     // Driving away from the house (+Z): outside the assist cone.
-    const target = throwables.throw('coal', sleigh, new THREE.Vector3(0, 0, 15), Math.PI);
-    expect(target).toBeNull();
+    expect(throwables.throw('coal', sleigh, new THREE.Vector3(0, 0, 15), Math.PI)).toBeNull();
     const landings = simulate(physics, throwables, 4);
     expect(landings).toHaveLength(1);
     expect(landings[0].house).not.toBe(house);
