@@ -12,8 +12,8 @@
  *      registers MeshoptDecoder)
  *
  * Re-running is cheap: sources are cached by id. Usage:
- *   node scripts/build-models.mjs            # all models
- *   node scripts/build-models.mjs santa      # one model by id
+ *   node scripts/build-models.mjs              # all models
+ *   node scripts/build-models.mjs santa rink   # only these ids
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -48,12 +48,13 @@ function triangleCount(file) {
 
 async function main() {
   const { models } = JSON.parse(await readFile(manifestPath, 'utf8'));
-  const only = process.argv[2];
+  // Optional ids on the command line restrict the build to those models.
+  const only = new Set(process.argv.slice(2));
   await mkdir(cacheDir, { recursive: true });
   await mkdir(outDir, { recursive: true });
 
   for (const model of models) {
-    if (only && model.id !== only) continue;
+    if (only.size > 0 && !only.has(model.id)) continue;
 
     // Stage 1: fetch the source once into the cache.
     const source = path.join(cacheDir, `${model.id}.source.glb`);

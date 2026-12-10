@@ -13,18 +13,31 @@ Optimized copies live in `game/public/models/` and are regenerated with
 `node game/scripts/build-models.mjs` (simplify → resize textures → WebP →
 meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored).
 
-| Game id | Source model | Triangles (source → game) | Origin |
-|---|---|---|---|
-| `santa` | [Santa Claus (rigged)](https://grab3d.com/models/santa-claus/) | 300,000 → 20,000 | AI-assisted (Meshy image-to-3D + Meshy Auto-Rig, cleaned in Blender) |
-| `sleigh` | [Sleigh](https://grab3d.com/models/sleigh/) | 24,992 → 12,005 | Procedural |
-| `rudolph` | [Low-poly Deer](https://grab3d.com/models/low-poly-deer/) | 2,996 → 2,996 | AI-assisted |
-| `gift` | [Gift Box](https://grab3d.com/models/gift-box/) | 4,394 → 1,628 | Procedural |
-| `coal` | [Coal Pile](https://grab3d.com/models/coal-pile/) | 2,956 → 2,266 | Procedural |
+| Game id | Source model | Game triangles | Use | Origin |
+|---|---|---|---|---|
+| `sleigh` | [Sleigh](https://grab3d.com/models/vehicles/sleigh/) | ≤ 12,000 | Hero: sleigh | Procedural |
+| `rudolph` | [Low Poly Deer](https://grab3d.com/models/animals/low-poly-deer/) | ≤ 3,000 | Hero: Rudolph | AI-assisted |
+| `santa` | [Santa Claus](https://grab3d.com/models/characters/santa-claus/) | ≤ 20,000 | Hero: Santa | AI-assisted |
+| `gift` | [Gift Box](https://grab3d.com/models/props/gift-box/) | ≤ 1,500 | Throwable (M2) | Procedural |
+| `coal` | [Coal Pile](https://grab3d.com/models/props/coal-pile/) | ≤ 1,000 | Throwable (M2) | Procedural |
+| `rink` | [Ice Skating Rink](https://grab3d.com/models/sports/ice-skating-rink/) | ≤ 15,000 | The Forks river-rink centrepiece | Procedural |
+| `kid` | [Kid In Snowsuit](https://grab3d.com/models/characters/kid-in-snowsuit/) | ≤ 8,000 | Kids at delivery houses (M2) | AI-assisted |
+| `lamp-post` | [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) | ≤ 3,000 | Street lamps (instanced) | Procedural |
+| `string-lights` | [Christmas Lights](https://grab3d.com/models/furniture/christmas-lights/) | ≤ 2,000 | Lights strung across streets | Procedural |
+| `xmas-tree` | [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/) | ≤ 6,000 | Decorated trees in squares | Procedural |
+| `pine` | [Snowy Pine Tree](https://grab3d.com/models/nature/snowy-pine-tree/) | ≤ 4,000 | Park trees (instanced) | Procedural |
+| `snowman` | [Snowman](https://grab3d.com/models/props/snowman/) | ≤ 4,000 | Yard and park dressing | Procedural |
+| `mailbox` | [Christmas Mailbox](https://grab3d.com/models/props/christmas-mailbox/) | ≤ 3,000 | Street furniture / possible delivery target | Procedural |
+| `market-stall` | [Christmas Market Stall](https://grab3d.com/models/buildings/christmas-market-stall/) | ≤ 8,000 | Old Market Square Christmas market | Procedural |
+| `snow-drift` | [Snow Drift](https://grab3d.com/models/nature/snow-drift/) | ≤ 2,000 | Bounceable obstacles and dressing | Procedural |
+| `snow-plow` | [Snow Plow](https://grab3d.com/models/vehicles/snow-plow/) | ≤ 6,000 | Moving traffic hazard | Procedural |
+| `ice-star` | [Ice Sculpture Star](https://grab3d.com/models/props/ice-sculpture-star/) | ≤ 3,000 | Landmark ice sculpture | Procedural |
+| `sack` | [Santa Sack Presents](https://grab3d.com/models/props/santa-sack-presents/) | ≤ 5,000 | Santa's gift sack (throw source) | AI-assisted |
 
 ### AI-content disclosure
 
-Grab3D publishes provenance for each model. `santa` and `rudolph` are marked as
-AI-assisted content. Store fronts that require AI disclosure (e.g. Steam) need
+Grab3D publishes provenance for each model. Models marked AI-assisted in the
+table above are flagged as AI-generated content by Grab3D. Store fronts that require AI disclosure (e.g. Steam) need
 this noted.
 
 ## Map data
