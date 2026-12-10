@@ -24,8 +24,17 @@ import { RunState, type ThrowItem } from './RunState';
 import type { GameMap } from '../world/MapData';
 import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
-import { StreetDressing } from '../world/StreetDressing';
+import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
+
+declare global {
+  interface Window {
+    /** QA only: teleport the sleigh to (x, z) facing `heading` (rad, clockwise from north). */
+    __THREE_GAME_TELEPORT__?: (x: number, z: number, heading: number) => void;
+    /** QA only: dressing prop counts and set-piece anchor points. */
+    __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks };
+  }
+}
 
 /**
  * Twilight haze, colour-matched to the sky horizon (WorldBuilder's dome) so
@@ -37,7 +46,8 @@ const FOG_FAR = 650;
 
 /** Warm lantern riding with the sleigh (colour, candela, reach in metres). */
 const SLEIGH_GLOW_COLOR = 0xffd9a0;
-const SLEIGH_GLOW_INTENSITY = 12;
+// 7 (was 12): at 12 a wall beside the sleigh lit past the bloom threshold and washed flat gold.
+const SLEIGH_GLOW_INTENSITY = 7;
 const SLEIGH_GLOW_DISTANCE = 24;
 
 /** Offset of the moon light from the sleigh, keeping its shadow camera local. */
@@ -180,7 +190,7 @@ export class Game {
     if (MOBILE_TIER) this.renderer.shadowMap.enabled = false;
     this.renderer.toneMappingExposure = this.tuning.exposure;
     // Cartoon-noir frame: colour pass → normal/depth prepass → ink + grade.
-    this.pipeline = new CartoonNoirPipeline(this.renderer, this.scene, this.camera);
+    this.pipeline = new CartoonNoirPipeline(this.renderer, this.scene, this.camera, { bloomEnabled: !MOBILE_TIER });
     this.renderer.info.autoReset = false; // reset per frame in render()
 
     const stick = this.getElement('#touch-stick');
@@ -199,7 +209,8 @@ export class Game {
     });
 
     // World: static Winnipeg geometry + lights + ramp pads.
-    this.world = buildWorld(map);
+    // Small OSM houses become instanced cottages fitted to their lots.
+    this.world = buildWorld(map, props.houseFrame, { viewScale: MOBILE_TIER ? MOBILE_VIEW_SCALE : 1 });
     this.scene.add(this.world.group);
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
     // Mobile pulls the fog in to match its shorter prop view distances, so
@@ -210,7 +221,7 @@ export class Game {
 
     // Street dressing: lamps, strung lights, drifts, park trees, set pieces.
     // Built before toonifyScene so its standard materials get cel-shaded.
-    this.dressing = new StreetDressing(map, props, MOBILE_TIER ? MOBILE_VIEW_SCALE : 1);
+    this.dressing = new StreetDressing(map, props, MOBILE_TIER ? MOBILE_VIEW_SCALE : 1, this.world.houseSites);
     this.scene.add(this.dressing.group);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
@@ -232,6 +243,9 @@ export class Game {
     // Collision: buildings become one static Rapier trimesh built from the
     // exact rendered geometry.
     this.physics.addStaticMesh(this.world.buildingGeometry);
+    // Cottages replaced their extruded houses: each gets a box collider.
+    this.physics.addStaticBoxes(this.world.houseSites.map((site) => site.collider));
+    this.physics.addStaticBoxes(this.world.landmarks.colliders);
 
     // Vehicle + camera. The lantern rides the sleigh body (sleighRoot), not
     // the rig's identity-transform group.
@@ -260,6 +274,7 @@ export class Game {
     this.pipeline.setEdgeExcluded(this.world.sky, true);
     // Light-pool decals and glowing bulbs take no ink either.
     for (const object of this.dressing.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
+    for (const object of this.world.landmarks.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
     // Small VFX particles take no ink (it would swallow them; see SleighVfx).
     for (const object of this.vfx.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
     // Beacon light columns are additive volumes: no ink.
@@ -283,7 +298,16 @@ export class Game {
     this.resize(true);
     this.updateHud();
     this.testHooks = this.createTestHooks();
-    if (QA_ENABLED) window.__THREE_GAME_SCENE_BREAKDOWN__ = () => this.sceneBreakdown();
+    if (QA_ENABLED) {
+      window.__THREE_GAME_SCENE_BREAKDOWN__ = () => this.sceneBreakdown();
+      // QA captures: jump the sleigh to a map spot (x, z, heading rad) to frame a set piece.
+      window.__THREE_GAME_TELEPORT__ = (x: number, z: number, heading: number) => {
+        this.sleigh.reset(x, z, heading);
+        this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
+        this.dressing.update(this.sleigh.position);
+      };
+      window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks });
+    }
     this.publishDiagnostics();
   }
 
@@ -299,6 +323,8 @@ export class Game {
     this.sleigh.dispose();
     this.physics.dispose();
     this.sfx.dispose();
+    this.world.groundDressing.dispose();
+    this.world.landmarks.dispose();
     disposeObject3D(this.world.group);
     this.dressing.dispose();
     this.route.dispose();
@@ -365,8 +391,9 @@ export class Game {
     for (const landing of this.throwables.update(delta)) this.resolveLanding(landing.item, landing.house, landing.point);
     if (this.run.tick(delta) || (this.run.finished && this.state === 'playing')) this.finishShift();
     this.updateMoonLight();
-    // Near-detail LOD swaps + warm lamp lights follow the sleigh.
-    this.dressing.update(this.sleigh.position);
+    // Near-detail LOD swaps + warm lamp lights follow the sleigh; the yeti walks.
+    this.dressing.update(this.sleigh.position, this.reducedMotion ? 0 : delta);
+    this.world.groundDressing.update(this.sleigh.position);
 
     this.chaseCamera.update(delta, this.sleigh.position, this.sleigh.heading, this.sleigh.speed);
 

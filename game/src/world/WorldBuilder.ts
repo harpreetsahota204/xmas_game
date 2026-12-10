@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFacadeMaterial, FacadeStyle } from '../render/ToonMaterials';
-import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData';
+import { buildGroundDressing, type GroundDressing } from './GroundDressing';
+import { buildLandmarks, landmarkSuppressedBuildings, type Landmarks } from './Landmarks';
+import { findHouseSites, type HouseModelFrame, type HouseSite } from './HouseSites';
+import type { AreaRecord, BuildingRecord, GameMap } from './MapData';
 
 /**
  * Builds the playable Winnipeg world from the processed OSM slice.
  *
  * Input is the typed {@link GameMap} document (local metres: +x east, +z
- * south). Output is a single scene subtree — gradient twilight sky, snow
- * ground, merged road ribbons, merged extruded buildings with procedural
+ * south). Output is a single scene subtree — gradient twilight sky, the
+ * ground dressing (snow, rutted roads, sidewalks, snowbanks; GroundDressing.ts),
+ * merged extruded buildings with procedural
  * 1930s façades, river/park flats, jump ramps, and the lighting rig — plus
  * the handles the Game class needs at runtime: the moon light (repositioned
  * every frame so its shadow camera stays local to the sleigh) and the ramp
@@ -20,36 +24,17 @@ import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData
  * Builders here emit standard materials; Game toonifies the scene once.
  *
  * Everything static is merged into a handful of draw calls: one mesh each for
- * roads, buildings, water, and parks, which is what keeps 2,600+ buildings
+ * ground + roads, buildings, water, and parks, which is what keeps 2,600+ buildings
  * cheap on mid-range GPUs.
  *
  * The district geometry is derived from OpenStreetMap data (see MapData.ts
  * for the attribution requirement).
  */
 
-/** Height of the road surface above the snow ground, in metres. */
-const ROAD_Y = 0.05;
 /** Height of park flats (snow-topped grass) above the ground. */
 const PARK_Y = 0.02;
 /** Height of water flats (frozen river surfaces) above the ground. */
 const WATER_Y = 0.03;
-
-/**
- * Road surface colours by OSM class: packed, tyre-worn snow — major streets
- * are a little more trampled (darker) than side streets, so the network
- * still reads against the snow ground in a muted palette.
- */
-const ROAD_COLORS: Record<string, number> = {
-  motorway: 0xb7b0a4,
-  trunk: 0xb7b0a4,
-  primary: 0xc0b9ad,
-  secondary: 0xc7c1b5,
-  tertiary: 0xcec8bd,
-  residential: 0xd5d0c5,
-  unclassified: 0xd5d0c5,
-  living_street: 0xd5d0c5,
-};
-const DEFAULT_ROAD_COLOR = 0xd5d0c5;
 
 /**
  * Muted Technicolor façade palettes, one per façade style. The Exchange
@@ -126,6 +111,17 @@ export interface WorldBuild {
   buildingGeometry: THREE.BufferGeometry;
   /** Jump pads placed near the spawn point. */
   ramps: RampPad[];
+  /** Ground, roads, sidewalks and snowbanks; call `update(position)` each frame to cull far bank chunks. */
+  groundDressing: GroundDressing;
+  /** Hand-built Winnipeg landmarks: the Game adds their box colliders and ink exclusions. */
+  landmarks: Landmarks;
+  /**
+   * Small OSM houses replaced by instanced cottages (see HouseSites.ts):
+   * their footprints are left out of {@link buildingGeometry}, so the Game
+   * registers each site's box collider separately and StreetDressing draws
+   * the cottages.
+   */
+  houseSites: HouseSite[];
 }
 
 /**
@@ -142,15 +138,25 @@ const RAMP_PLANK_WIDTH = 5;
  * Builds the whole static world from the map document.
  *
  * @param map - The processed OSM slice (see `map/build_game_map.py`).
- * @returns The world group, the moon light, and the ramp pads.
+ * @param houseFrame - Footprint of the cottage model that replaces small
+ *   houses (from the loaded prop kit); omit to extrude every building.
+ * @param options.viewScale - Detail scale for the ground dressing (mobile passes < 1).
+ * @returns The world group, the moon light, the ramp pads, the house sites and the ground dressing.
  */
-export function buildWorld(map: GameMap): WorldBuild {
+export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: { viewScale?: number } = {}): WorldBuild {
   const group = new THREE.Group();
   const sky = createSkyDome();
   group.add(sky);
-  group.add(createGround());
-  group.add(createRoadMesh(map.roads));
-  const buildings = createBuildingsMesh(map.buildings);
+  // Snow ground, rutted roads, sidewalks and snowbanks (one cel-shaded system).
+  const groundDressing = buildGroundDressing(map, { viewScale: options.viewScale ?? 1 });
+  group.add(groundDressing.group);
+  const houseSites = houseFrame ? findHouseSites(map, houseFrame) : [];
+  // Hand-built landmarks replace their generic OSM extrusions (and so drop out of the building collider too).
+  const landmarks = buildLandmarks(map, { viewScale: options.viewScale ?? 1 });
+  group.add(landmarks.group);
+  const replaced = landmarkSuppressedBuildings(map);
+  for (const site of houseSites) replaced.add(site.buildingIndex);
+  const buildings = createBuildingsMesh(map.buildings, replaced);
   group.add(buildings);
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
@@ -161,7 +167,7 @@ export function buildWorld(map: GameMap): WorldBuild {
   const lights = createLights();
   group.add(lights.hemisphere, lights.moon);
 
-  return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads };
+  return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads, houseSites, groundDressing, landmarks };
 }
 
 /** Creates the gradient night-sky dome (unlit shader, ignores fog). */
@@ -274,87 +280,7 @@ function createSkyDome(): THREE.Mesh {
   return sky;
 }
 
-/** Creates the snow ground plane. */
-function createGround(): THREE.Mesh {
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(4000, 4000),
-    // Warm off-white snow: vintage film stock never renders pure blue-white.
-    new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.92, metalness: 0 }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  return ground;
-}
 
-/**
- * Builds every drivable street as triangle-strip ribbons merged into a single
- * mesh with per-vertex colours by road class.
- *
- * @param roads - Drivable road polylines from the map document.
- * @returns One shadow-receiving mesh containing all streets.
- */
-function createRoadMesh(roads: RoadSegment[]): THREE.Mesh {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const tint = new THREE.Color();
-
-  for (const road of roads) {
-    const points = road.points;
-    if (points.length < 2) continue;
-
-    // `_link` ramps share their parent class colour.
-    const baseClass = road.class.replace(/_link$/, '');
-    tint.setHex(ROAD_COLORS[baseClass] ?? DEFAULT_ROAD_COLOR);
-
-    const baseVertex = positions.length / 3;
-    const halfWidth = Math.max(road.width, 2) / 2;
-
-    for (let i = 0; i < points.length; i++) {
-      // Joint direction = average of the incoming and outgoing segments, so
-      // ribbon corners mitre instead of pinching.
-      const previous = points[Math.max(i - 1, 0)];
-      const next = points[Math.min(i + 1, points.length - 1)];
-      const deltaX = next[0] - previous[0];
-      const deltaZ = next[1] - previous[1];
-      const length = Math.hypot(deltaX, deltaZ) || 1;
-      const perpendicularX = -deltaZ / length;
-      const perpendicularZ = deltaX / length;
-
-      const [pointX, pointZ] = points[i];
-      positions.push(
-        pointX + perpendicularX * halfWidth, ROAD_Y, pointZ + perpendicularZ * halfWidth,
-        pointX - perpendicularX * halfWidth, ROAD_Y, pointZ - perpendicularZ * halfWidth,
-      );
-      colors.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b);
-    }
-
-    // Two triangles per ribbon segment (double-sided material sidesteps
-    // winding-order sensitivity across the merged mesh).
-    for (let i = 0; i < points.length - 1; i++) {
-      const a = baseVertex + i * 2;
-      indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-
-  const mesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      roughness: 0.9,
-      metalness: 0,
-      side: THREE.DoubleSide,
-    }),
-  );
-  mesh.receiveShadow = true;
-  return mesh;
-}
 
 /**
  * Deterministic per-building seed in [0, 1) from its index (integer hash), so
@@ -524,16 +450,21 @@ function fitWallUvs(geometry: THREE.BufferGeometry): Float32Array {
  * and `1 - height above ground`, which the shader uses to lay out bays,
  * storeys, storefronts and cornices.
  *
+ * Buildings in `skip` (small houses replaced by cottage models) are left
+ * out; seeds stay keyed by the original index, so every other building
+ * keeps its palette and windows.
+ *
  * @param buildings - Building records from the map document.
- * @returns One shadow-casting mesh containing all buildings.
+ * @param skip - Indices of buildings drawn as cottages instead.
+ * @returns One shadow-casting mesh containing all extruded buildings.
  */
-function createBuildingsMesh(buildings: BuildingRecord[]): THREE.Mesh {
+function createBuildingsMesh(buildings: BuildingRecord[], skip: ReadonlySet<number>): THREE.Mesh {
   const geometries: THREE.BufferGeometry[] = [];
   const tint = new THREE.Color();
 
   for (const [index, building] of buildings.entries()) {
     const footprint = building.footprint;
-    if (footprint.length < 3 || building.height <= 0) continue;
+    if (footprint.length < 3 || building.height <= 0 || skip.has(index)) continue;
 
     // Shape space maps (x, -z) so the rotateX(-PI/2) below puts the ring back
     // on the ground plane and turns the extrusion depth into world-up height.

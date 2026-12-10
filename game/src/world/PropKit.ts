@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadModelVerified } from '../utils/loadModel';
+import type { HouseModelFrame } from './HouseSites';
 
 /**
  * Street-prop kit: loads the CC0 prop GLBs (see `assets/models.manifest.json`
@@ -24,10 +25,18 @@ import { loadModelVerified } from '../utils/loadModel';
  *   "glow" part, so a market stall is 2 draw calls instead of 6.
  *
  * Each high-poly prop also gets a **proxy**: a few-dozen-triangle lathe of
- * the model's own silhouette, coloured per height band from its texture.
- * StreetDressing draws the full model only for the instances nearest the
- * sleigh and the proxy everywhere else (a lamp post is 3,432 triangles; two
- * thousand of them at full detail would blow the frame budget ~10×).
+ * the model's own silhouette, coloured per height band from its texture
+ * (or, for the cottage, a 16-triangle gable house). StreetDressing draws
+ * the full model only for the instances nearest the sleigh and the proxy
+ * everywhere else (a lamp post is 3,432 triangles; two thousand of them at
+ * full detail would blow the frame budget ~10×). Props with a coarser
+ * `<id>-lod1.glb` (the cottage: ~1k of its ~4.6k triangles) also get a
+ * **mid** level for the ring of instances between the two.
+ *
+ * The cottage source is a diorama: a 12 × 12 m snowy base plate with yard
+ * pines around a ~7.5 m house. A per-prop clip box keeps the house (and
+ * porch) and drops the yard, so the house sits on the real snow and fits
+ * real OSM lots.
  *
  * Materials are `MeshStandardMaterial` (converted to cel shading by the
  * Game's `toonifyScene`, which keeps `map`, `color`, `emissive` and vertex
@@ -48,7 +57,19 @@ export type PropId =
   | 'market-stall'
   | 'snow-drift'
   | 'ice-star'
-  | 'rink';
+  | 'rink'
+  | 'elf-cottage'
+  | 'igloo-house'
+  | 'reindeer-stable'
+  | 'north-pole-signpost'
+  | 'ice-block'
+  | 'ice-fishing-hole-kit'
+  | 'nutcracker'
+  | 'realistic-snowman'
+  | 'display-sleigh'
+  | 'snowmobile'
+  | 'hay-bale'
+  | 'snow-plow';
 
 /** Every prop id, in load order. */
 export const PROP_IDS: readonly PropId[] = [
@@ -61,7 +82,22 @@ export const PROP_IDS: readonly PropId[] = [
   'snow-drift',
   'ice-star',
   'rink',
+  'elf-cottage',
+  'igloo-house',
+  'reindeer-stable',
+  'north-pole-signpost',
+  'ice-block',
+  'ice-fishing-hole-kit',
+  'nutcracker',
+  'realistic-snowman',
+  'display-sleigh',
+  'snowmobile',
+  'hay-bale',
+  'snow-plow',
 ];
+
+/** Props that ship a coarser `<id>-lod1.glb` for the mid-distance ring. */
+const LOD1_IDS: readonly PropId[] = ['elf-cottage'];
 
 /** How a part is shaded; drives LOD and ink decisions in StreetDressing. */
 export type PropPartKind =
@@ -92,6 +128,8 @@ export interface PropModel {
   readonly id: PropId;
   /** Full-detail parts. */
   readonly parts: readonly PropPart[];
+  /** Mid-distance parts from `<id>-lod1.glb` (same frame as `parts`), or `null`. */
+  readonly lod: readonly PropPart[] | null;
   /**
    * Distant stand-in replacing every non-glow part, or `null` when the prop
    * is rare enough to always draw at full detail (set pieces, the rink).
@@ -103,10 +141,22 @@ export interface PropModel {
   readonly glowBounds: THREE.Box3 | null;
 }
 
+/** A loaded, rigged model (skinned mesh + clips), used as-is rather than instanced. */
+export interface RiggedModel {
+  /** Scene root holding the SkinnedMesh and its skeleton. */
+  readonly scene: THREE.Object3D;
+  /** Animation clips (the yeti: `walk`, `run`). */
+  readonly animations: readonly THREE.AnimationClip[];
+}
+
 /** The loaded prop kit, consumed by `StreetDressing`. */
 export interface PropKit {
   /** Every prop, keyed by id. */
   readonly models: Readonly<Record<PropId, PropModel>>;
+  /** The cottage's footprint at scale 1, for fitting it to OSM house lots. */
+  readonly houseFrame: HouseModelFrame;
+  /** The rigged yeti (`yeti.glb`) that wanders a downtown park. */
+  readonly yeti: RiggedModel;
 }
 
 /** Proxy (far LOD) settings per prop; props without an entry draw full detail everywhere. */
@@ -123,6 +173,28 @@ interface ProxySpec {
    * third (pine: dark needles + white snow average to grey).
    */
   colors?: number[];
+  /** Build a gable-roofed box instead of a lathe (houses). */
+  gable?: GableSpec;
+}
+
+/**
+ * A house-shaped far proxy, in the source model's frame (metres, +Z = front
+ * door). Measured from `elf-cottage.glb`: walls ±3.75 m, eaves at 2.45 m,
+ * ridge 7.05 m running front to back. Walls are inset 10 cm so the real
+ * window-glow quads (kept at every distance) sit just outside them.
+ */
+interface GableSpec {
+  halfWidth: number;
+  minZ: number;
+  maxZ: number;
+  eave: number;
+  ridge: number;
+  /** Roof overhang past the walls (m). */
+  overhang: number;
+  /** sRGB colours: walls, roof, door. */
+  wallColor: number;
+  roofColor: number;
+  doorColor: number;
 }
 
 const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
@@ -142,7 +214,51 @@ const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
   mailbox: { segments: 4, bands: 3 },
   // Drift: a low mound; 3 bands make a dome.
   'snow-drift': { segments: 6, bands: 3 },
+  // Igloo house: a dome on a low drum; 8 sides keep it round from a block away.
+  'igloo-house': { segments: 8, bands: 4 },
+  // Nutcracker: hat, body and legs read as a 6-band column at a distance.
+  nutcracker: { segments: 6, bands: 6 },
+  // Cottage: a gable box in the model's fir green and snow white with its
+  // red door — the read of the full house from a block away.
+  'elf-cottage': {
+    segments: 0,
+    bands: 0,
+    gable: {
+      halfWidth: 3.65, minZ: -3.65, maxZ: 3.65, eave: 2.45, ridge: 7.05, overhang: 0.35,
+      wallColor: 0x2e5e45, roofColor: 0xe8ecef, doorColor: 0xa83a2e,
+    },
+  },
+  // Realistic snowman: three stacked snowballs under a top hat.
+  'realistic-snowman': { segments: 6, bands: 5 },
+  // Parked vehicles: boxy, so 4-sided lathes (boxes) on 3 bands.
+  snowmobile: { segments: 4, bands: 3 },
+  'snow-plow': { segments: 4, bands: 3 },
 };
+
+/**
+ * Clip boxes in the source model's frame (metres): triangles whose centroid
+ * falls outside are dropped, as are low flat triangles (all corners below
+ * `groundY`) that poke outside it. The cottage keeps its house, chimney and
+ * porch steps (x ±4.3 m, z -4.3…6.0 m) and loses the 12 m diorama plate and
+ * yard pines around them.
+ */
+interface ClipSpec {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  groundY: number;
+}
+
+const CLIP_SPECS: Partial<Record<PropId, ClipSpec>> = {
+  'elf-cottage': { minX: -4.3, maxX: 4.3, minZ: -4.3, maxZ: 6.0, groundY: 0.25 },
+};
+
+/**
+ * Ridge height as a share of the cottage's total height: the solid roof line
+ * (7.1 m) under the chimney top (7.75 m). Sets the collider height.
+ */
+const COTTAGE_RIDGE_FRACTION = 0.916;
 
 /**
  * Lantern glass colour for lamp posts (linear RGB):
@@ -173,16 +289,25 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
   loader.setMeshoptDecoder(MeshoptDecoder);
 
   const shared = createSharedMaterials();
-  const loaded = await Promise.all(
-    // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
-    PROP_IDS.map((id) => loadModelVerified(loader, `${baseUrl}models/${id}.glb`)),
-  );
+  // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
+  const load = (file: string): Promise<GLTF> => loadModelVerified(loader, `${baseUrl}models/${file}.glb`);
+  const [loaded, lods, yeti] = await Promise.all([
+    Promise.all(PROP_IDS.map((id) => load(id))),
+    Promise.all(LOD1_IDS.map((id) => load(`${id}-lod1`))),
+    load('yeti'),
+  ]);
 
   const models = {} as Record<PropId, PropModel>;
   PROP_IDS.forEach((id, index) => {
-    models[id] = flattenModel(id, loaded[index].scene, shared);
+    const lodIndex = LOD1_IDS.indexOf(id);
+    models[id] = flattenModel(id, loaded[index].scene, shared, lodIndex >= 0 ? lods[lodIndex].scene : null);
   });
-  return { models };
+  const cottage = models['elf-cottage'].size;
+  return {
+    models,
+    houseFrame: { width: cottage.x, depth: cottage.z, ridgeHeight: cottage.y * COTTAGE_RIDGE_FRACTION },
+    yeti: { scene: yeti.scene, animations: yeti.animations },
+  };
 }
 
 /** Materials shared by every prop's merged parts (one program, fewer state changes). */
@@ -209,19 +334,13 @@ interface BakedMesh {
 
 /**
  * Flattens a loaded GLB scene into instancing parts (see module doc).
+ *
+ * @param lodRoot - Optional coarser copy (`<id>-lod1.glb`); it is clipped
+ *   and re-based exactly like the full model so the two swap in place.
  */
-function flattenModel(id: PropId, root: THREE.Object3D, shared: SharedMaterials): PropModel {
-  root.updateMatrixWorld(true);
-  const baked: BakedMesh[] = [];
-  root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const material = Array.isArray(object.material) ? object.material[0] : object.material;
-    if (!(material instanceof THREE.MeshStandardMaterial)) return;
-    const geometry = toFloatGeometry(object.geometry as THREE.BufferGeometry);
-    geometry.applyMatrix4(object.matrixWorld);
-    baked.push({ geometry, material });
-  });
-  if (baked.length === 0) throw new Error(`Prop ${id} has no standard-material meshes.`);
+function flattenModel(id: PropId, root: THREE.Object3D, shared: SharedMaterials, lodRoot: THREE.Object3D | null): PropModel {
+  const clip = CLIP_SPECS[id];
+  const baked = bakeMeshes(id, root, clip);
 
   // Re-base: centre on X/Z, rest on y = 0, so instance matrices are just T·R·S.
   const bounds = new THREE.Box3();
@@ -234,7 +353,97 @@ function flattenModel(id: PropId, root: THREE.Object3D, shared: SharedMaterials)
   for (const mesh of baked) mesh.geometry.applyMatrix4(rebase);
   const size = bounds.getSize(new THREE.Vector3());
 
-  // Classify and merge.
+  const { parts, glowBounds } = buildParts(id, baked, shared);
+
+  let lod: PropPart[] | null = null;
+  if (lodRoot) {
+    const lodBaked = bakeMeshes(id, lodRoot, clip);
+    for (const mesh of lodBaked) mesh.geometry.applyMatrix4(rebase);
+    lod = buildParts(id, lodBaked, shared).parts;
+    disposeUnmerged(lodBaked, lod);
+  }
+
+  const spec = PROXY_SPECS[id];
+  let proxy: PropPart | null = null;
+  if (spec?.gable) proxy = makePart(buildGableProxy(spec.gable, rebase), shared.proxy, 'proxy');
+  else if (spec) proxy = makePart(buildProxy(baked, size, glowBounds, spec), shared.proxy, 'proxy');
+  disposeUnmerged(baked, parts);
+
+  return { id, parts, lod, proxy, size, glowBounds };
+}
+
+/**
+ * Bakes every standard-material mesh of a GLB into float geometry in model
+ * space (node transforms applied), optionally clipped (see {@link ClipSpec}).
+ */
+function bakeMeshes(id: PropId, root: THREE.Object3D, clip: ClipSpec | undefined): BakedMesh[] {
+  root.updateMatrixWorld(true);
+  const baked: BakedMesh[] = [];
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const material = Array.isArray(object.material) ? object.material[0] : object.material;
+    if (!(material instanceof THREE.MeshStandardMaterial)) return;
+    const geometry = toFloatGeometry(object.geometry as THREE.BufferGeometry);
+    geometry.applyMatrix4(object.matrixWorld);
+    if (clip && !clipGeometry(geometry, clip)) {
+      geometry.dispose();
+      return;
+    }
+    baked.push({ geometry, material });
+  });
+  if (baked.length === 0) throw new Error(`Prop ${id} has no standard-material meshes.`);
+  return baked;
+}
+
+/**
+ * Drops the triangles a {@link ClipSpec} excludes by rewriting the index.
+ *
+ * @returns False if no triangle survived (the mesh should be dropped).
+ */
+function clipGeometry(geometry: THREE.BufferGeometry, clip: ClipSpec): boolean {
+  const position = geometry.getAttribute('position');
+  const index = geometry.index ?? sequentialIndex(position.count);
+  const kept: number[] = [];
+  const outside = (v: number): boolean => {
+    const x = position.getX(v);
+    const z = position.getZ(v);
+    return x < clip.minX || x > clip.maxX || z < clip.minZ || z > clip.maxZ;
+  };
+  for (let t = 0; t + 2 < index.count; t += 3) {
+    const a = index.getX(t);
+    const b = index.getX(t + 1);
+    const c = index.getX(t + 2);
+    const cx = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
+    const cz = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
+    if (cx < clip.minX || cx > clip.maxX || cz < clip.minZ || cz > clip.maxZ) continue;
+    const low = Math.max(position.getY(a), position.getY(b), position.getY(c)) < clip.groundY;
+    if (low && (outside(a) || outside(b) || outside(c))) continue; // a slab of the base plate
+    kept.push(a, b, c);
+  }
+  if (kept.length === 0) return false;
+
+  // Compact: drop the vertices no kept triangle uses, so bounding boxes (and
+  // the model's size / re-base centre) describe only what is drawn.
+  const remap = new Int32Array(position.count).fill(-1);
+  let used = 0;
+  for (const v of kept) if (remap[v] < 0) remap[v] = used++;
+  for (const name of Object.keys(geometry.attributes)) {
+    const source = geometry.getAttribute(name);
+    const size = source.itemSize;
+    const array = new Float32Array(used * size);
+    for (let v = 0; v < source.count; v++) {
+      const target = remap[v];
+      if (target < 0) continue;
+      for (let k = 0; k < size; k++) array[target * size + k] = source.getComponent(v, k);
+    }
+    geometry.setAttribute(name, new THREE.BufferAttribute(array, size, source.normalized));
+  }
+  geometry.setIndex(new THREE.BufferAttribute(Uint32Array.from(kept, (v) => remap[v]), 1));
+  return true;
+}
+
+/** Classifies baked meshes into textured / flat / glow parts and merges each class (see module doc). */
+function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { parts: PropPart[]; glowBounds: THREE.Box3 | null } {
   const texturedGroups = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>();
   const flatGeometries: THREE.BufferGeometry[] = [];
   const glowGeometries: THREE.BufferGeometry[] = [];
@@ -274,15 +483,58 @@ function flattenModel(id: PropId, root: THREE.Object3D, shared: SharedMaterials)
   }
   // Untextured source materials were replaced by the shared ones.
   for (const material of unusedMaterials) material.dispose();
+  return { parts, glowBounds };
+}
 
-  const spec = PROXY_SPECS[id];
-  const proxy = spec ? makePart(buildProxy(baked, size, glowBounds, spec), shared.proxy, 'proxy') : null;
-  // The baked source geometries were copied into the merged parts.
+/** Frees baked source geometries that were copied into merged parts (kept: those used as-is). */
+function disposeUnmerged(baked: BakedMesh[], parts: readonly PropPart[]): void {
   for (const mesh of baked) {
     if (!parts.some((part) => part.geometry === mesh.geometry)) mesh.geometry.dispose();
   }
+}
 
-  return { id, parts, proxy, size, glowBounds };
+/**
+ * Builds the 16-triangle gable-house proxy (walls, gable ends, two roof
+ * slopes, front door) in the source frame, then re-bases it like the model.
+ * Non-indexed with flat normals so the cel bands read as crisp planes.
+ */
+function buildGableProxy(spec: GableSpec, rebase: THREE.Matrix4): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const color = new THREE.Color();
+  const quad = (a: number[], b: number[], c: number[], d: number[], hex: number): void => {
+    tri(a, b, c, hex);
+    tri(a, c, d, hex);
+  };
+  const tri = (a: number[], b: number[], c: number[], hex: number): void => {
+    color.setHex(hex); // sRGB hex → linear working colour
+    for (const v of [a, b, c]) {
+      positions.push(v[0], v[1], v[2]);
+      colors.push(color.r, color.g, color.b);
+    }
+  };
+  const { halfWidth: w, minZ, maxZ, eave, ridge, overhang: o, wallColor, roofColor, doorColor } = spec;
+  // Walls (counter-clockwise seen from outside).
+  quad([-w, 0, maxZ], [w, 0, maxZ], [w, eave, maxZ], [-w, eave, maxZ], wallColor); // front
+  quad([w, 0, minZ], [-w, 0, minZ], [-w, eave, minZ], [w, eave, minZ], wallColor); // back
+  quad([w, 0, maxZ], [w, 0, minZ], [w, eave, minZ], [w, eave, maxZ], wallColor); // right
+  quad([-w, 0, minZ], [-w, 0, maxZ], [-w, eave, maxZ], [-w, eave, minZ], wallColor); // left
+  // Gable ends (front and back triangles under the ridge).
+  tri([-w, eave, maxZ], [w, eave, maxZ], [0, ridge, maxZ], wallColor);
+  tri([w, eave, minZ], [-w, eave, minZ], [0, ridge, minZ], wallColor);
+  // Roof slopes, overhanging walls and gables; the eave drops by the overhang's share of the pitch.
+  const drop = (o * (ridge - eave)) / w;
+  quad([w + o, eave - drop, maxZ + o], [w + o, eave - drop, minZ - o], [0, ridge, minZ - o], [0, ridge, maxZ + o], roofColor);
+  quad([-w - o, eave - drop, minZ - o], [-w - o, eave - drop, maxZ + o], [0, ridge, maxZ + o], [0, ridge, minZ - o], roofColor);
+  // Front door: a red panel 1 cm proud of the wall.
+  quad([-0.6, 0, maxZ + 0.01], [0.6, 0, maxZ + 0.01], [0.6, 2, maxZ + 0.01], [-0.6, 2, maxZ + 0.01], doorColor);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  geometry.applyMatrix4(rebase);
+  return geometry;
 }
 
 function makePart(geometry: THREE.BufferGeometry, material: THREE.Material, kind: PropPartKind): PropPart {

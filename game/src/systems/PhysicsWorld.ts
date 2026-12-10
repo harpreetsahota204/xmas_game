@@ -63,6 +63,33 @@ export interface Penetration {
   readonly normal: THREE.Vector3;
 }
 
+/** A ground-standing oriented box for {@link PhysicsWorld.addStaticBoxes}. */
+export interface StaticBox {
+  /** Centre on the ground (m). */
+  readonly x: number;
+  readonly z: number;
+  /** Half extents along the box's own X / Z axes (m). */
+  readonly halfX: number;
+  readonly halfZ: number;
+  /** Height above the ground (m). */
+  readonly height: number;
+  /** Rotation about +Y (rad): the box's +Z axis points along (sin yaw, cos yaw). */
+  readonly yaw: number;
+}
+
+/**
+ * Triangles of a box whose 8 corners are indexed by bits (x: 1, z: 2, top: 4),
+ * wound outward (counter-clockwise seen from outside).
+ */
+const BOX_TRIANGLES: readonly number[] = [
+  0, 1, 3, 0, 3, 2, // bottom (y = 0), facing down
+  4, 6, 7, 4, 7, 5, // top, facing up
+  0, 4, 5, 0, 5, 1, // -Z side
+  2, 3, 7, 2, 7, 6, // +Z side
+  0, 2, 6, 0, 6, 4, // -X side
+  1, 5, 7, 1, 7, 3, // +X side
+];
+
 /** Fixed simulation step for dynamic bodies (M2 gifts/coal), in seconds. */
 const FIXED_STEP_SECONDS = 1 / 60;
 /**
@@ -365,6 +392,46 @@ export class PhysicsWorld {
     const bounds = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(vertices, 3));
     this.statics.push({ collider, bounds });
     this.triangleCount += indices.length / 3;
+  }
+
+  /**
+   * Adds ground-standing oriented boxes (e.g. the cottages that replace
+   * small OSM houses) as ONE fixed trimesh collider: 12 triangles per box,
+   * world-space vertices, identity transform.
+   *
+   * One trimesh rather than a Rapier cuboid per box keeps the query loop at
+   * one AABB test for the whole set (a cuboid per house would be ~1,000
+   * statics entries per query) and keeps the "world is ground-standing
+   * extrusions" model every query relies on: a box is a prism, so the
+   * roof-above inside test and the exit search work unchanged.
+   *
+   * @param boxes - Boxes on the ground (y = 0 up to `height`).
+   */
+  addStaticBoxes(boxes: readonly StaticBox[]): void {
+    if (boxes.length === 0) return;
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(boxes.length * 8 * 3);
+    const indices = new Uint32Array(boxes.length * BOX_TRIANGLES.length);
+    boxes.forEach((box, b) => {
+      // Model +X in world space is (cos yaw, -sin yaw); +Z is (sin yaw, cos yaw).
+      const cos = Math.cos(box.yaw);
+      const sin = Math.sin(box.yaw);
+      for (let corner = 0; corner < 8; corner++) {
+        const sx = corner & 1 ? 1 : -1;
+        const sz = corner & 2 ? 1 : -1;
+        const lx = sx * box.halfX;
+        const lz = sz * box.halfZ;
+        const o = (b * 8 + corner) * 3;
+        positions[o] = box.x + lx * cos + lz * sin;
+        positions[o + 1] = corner & 4 ? box.height : 0;
+        positions[o + 2] = box.z - lx * sin + lz * cos;
+      }
+      for (let i = 0; i < BOX_TRIANGLES.length; i++) indices[b * BOX_TRIANGLES.length + i] = b * 8 + BOX_TRIANGLES[i];
+    });
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    this.addStaticMesh(geometry);
+    geometry.dispose();
   }
 
   /**
