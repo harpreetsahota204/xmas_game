@@ -9,7 +9,7 @@
  * first key or pointer press. Mute (M) persists in localStorage.
  *
  * Owned by Game: `startShift()` on each new shift, `setPaused()` with the
- * pause screen, `toggleMute()` on M. `onTrackStart` reports each new track
+ * pause screen, `toggleMute()` on M, `skip()` on N. `onTrackStart` reports each new track
  * so the HUD can show a "Now playing" credit.
  */
 
@@ -77,6 +77,15 @@ export class MusicPlayer {
   startShift(): void {
     this.pendingStart = true;
     if (this.unlocked) this.playRandom();
+  }
+
+  /**
+   * Skips to another random track (never the current one). Works while
+   * muted or paused too — the new track simply waits until playback resumes.
+   */
+  skip(): void {
+    if (!this.unlocked) return;
+    this.playRandom();
   }
 
   /** Pauses/resumes with the game's pause screen. */
