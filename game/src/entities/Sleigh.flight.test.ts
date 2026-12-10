@@ -33,6 +33,9 @@ describe('Sleigh magic flight', () => {
     hop(sleigh);
     run(sleigh, 6.5, { jumpHeld: true });
     expect(sleigh.position.y).toBeGreaterThan(55);
+    // Cheap flight: well over half the gauge is spent, but some is left.
+    expect(sleigh.magic).toBeGreaterThan(0.2);
+    run(sleigh, 4, { jumpHeld: true });
     expect(sleigh.position.y).toBeLessThanOrEqual(sleigh.tuning.maxAltitude);
     expect(sleigh.magic).toBeLessThan(0.1);
   });
