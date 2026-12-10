@@ -16,7 +16,8 @@ meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored); a
 pre-seeded copy there (e.g. from the repo-root `glbs/` folder) is used instead
 of downloading. Per-model manifest options: `simplifyError` (meshopt error
 budget), `simplifyFlags` (`Permissive`/`Prune`: UV-weighted simplification
-that can cross texture seams), `dropNodes` (strip interior/glass nodes) and
+that can cross texture seams), `simplifyKeepNodes` (nodes left unsimplified,
+e.g. the cottage's window panels), `dropNodes` (strip interior/glass nodes) and
 `lods` (extra `<id>-<suffix>.glb` levels of detail).
 
 | Game id | Source model | Game triangles | Use | Origin |
@@ -31,15 +32,15 @@ that can cross texture seams), `dropNodes` (strip interior/glass nodes) and
 | `lamp-post` | [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) | ≤ 3,000 | Street lamps (instanced) | Procedural |
 | `string-lights` | [Christmas Lights](https://grab3d.com/models/furniture/christmas-lights/) | ≤ 2,000 | Lights strung across streets | Procedural |
 | `xmas-tree` | [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/) | ≤ 6,000 | Decorated trees in squares | Procedural |
-| `pine` | [Snowy Pine Tree](https://grab3d.com/models/nature/snowy-pine-tree/) | ≤ 4,000 | Park trees (instanced) | Procedural |
+| `pine` (+ `pine-lod1`) | [Snowy Pine Tree](https://grab3d.com/models/nature/snowy-pine-tree/) | ≤ 4,000 (LOD1 ≤ 900) | Park and street-verge pines (instanced; LOD1 is the mid ring) | Procedural |
 | `snowman` | [Snowman](https://grab3d.com/models/props/snowman/) | ≤ 4,000 | Yard and park dressing | Procedural |
 | `mailbox` | [Christmas Mailbox](https://grab3d.com/models/props/christmas-mailbox/) | ≤ 3,000 | Street furniture / possible delivery target | Procedural |
 | `market-stall` | [Christmas Market Stall](https://grab3d.com/models/buildings/christmas-market-stall/) | ≤ 8,000 | Old Market Square Christmas market | Procedural |
 | `snow-drift` | [Snow Drift](https://grab3d.com/models/nature/snow-drift/) | ≤ 2,000 | Bounceable obstacles and dressing | Procedural |
 | `snow-plow` | [Snow Plow](https://grab3d.com/models/vehicles/snow-plow/) | ≤ 6,000 | Parked plows at residential kerbs (moving hazard later) | Procedural |
 | `ice-star` | [Ice Sculpture Star](https://grab3d.com/models/props/ice-sculpture-star/) | ≤ 3,000 | Landmark ice sculpture | Procedural |
-| `sack` | [Santa Sack Presents](https://grab3d.com/models/props/santa-sack-presents/) | ≤ 5,000 | Santa's gift sack (throw source) | AI-assisted |
-| `elf-cottage` (+ `elf-cottage-lod1`) | [Elf Cottage](https://grab3d.com/models/buildings/elf-cottage/) | ≤ 4,600 (LOD1 ≤ 1,400) | Houses on small OSM residential lots (replace the extruded boxes) | Procedural |
+| `sack` | [Santa Sack Presents](https://grab3d.com/models/props/santa-sack-presents/) | ≤ 2,000 | Gift sacks at the stables and market clusters (instanced; breakable: bursts into gifts) | AI-assisted |
+| `elf-cottage` (+ `elf-cottage-lod1`) | [Elf Cottage](https://grab3d.com/models/buildings/elf-cottage/) | ≤ 4,800 (LOD1 ≤ 1,500) | Houses on small OSM residential lots and infill homes on open frontage (per-house wall paint, lit windows) | Procedural |
 | `igloo-house` | [Igloo House](https://grab3d.com/models/buildings/igloo-house/) | ≤ 3,200 | Park igloos | Procedural |
 | `reindeer-stable` | [Reindeer Stable](https://grab3d.com/models/buildings/reindeer-stable/) | ≤ 7,400 | Santa's stable corner at The Forks | Procedural |
 | `north-pole-signpost` | [North Pole Signpost](https://grab3d.com/models/props/north-pole-signpost/) | ≤ 2,500 | Signpost on the spawn street | Procedural |
@@ -50,7 +51,7 @@ that can cross texture seams), `dropNodes` (strip interior/glass nodes) and
 | `nutcracker` | [Realistic Nutcracker](https://grab3d.com/models/toys/realistic-nutcracker/) | ≤ 6,000 | Guards flanking the Old Market Square tree | AI-assisted |
 | `realistic-snowman` | [Realistic Snowman](https://grab3d.com/models/props/realistic-snowman/) | ≤ 5,000 | Park snowmen | AI-assisted |
 | `display-sleigh` | [Realistic Santa Sleigh](https://grab3d.com/models/vehicles/realistic-santa-sleigh/) | ≤ 10,000 | Display sleigh at the stable | AI-assisted |
-| `yeti` | [Yeti (rigged)](https://grab3d.com/models/creatures/yeti/) | ≤ 10,000 | Animated yeti walking a downtown park loop (walk clip) | AI-assisted (Meshy auto-rig) |
+| `yeti` (+ `yeti-lod1`) | [Yeti (rigged)](https://grab3d.com/models/creatures/yeti/) | ≤ 10,000 (LOD1 ≤ 4,000) | Yetis walking park loops (walk clip); LOD1 is posed and baked at load into the snowmobile riders | AI-assisted (Meshy auto-rig) |
 
 ### AI-content disclosure
 
@@ -92,6 +93,12 @@ card and the pause screen's Music credits). One track is picked at random per sh
 - **The encoded MP3s are not committed.** Pixabay forbids redistributing content on a
   standalone basis, and files in a public repository are individually downloadable.
   Bundled in a built game they are fine.
+
+## Fonts
+
+| Font | Files | Licence | Use |
+|---|---|---|---|
+| [Mountains of Christmas](https://fonts.google.com/specimen/Mountains+of+Christmas) by Tyler Finck (Sideshow) | `game/public/fonts/mountains-of-christmas-{400,700}.woff2` (Google Fonts latin subset, self-hosted) | Apache-2.0 (`game/public/fonts/LICENSE-mountains-of-christmas.txt`) | Display lettering: titles, results, banners, HUD labels, landmark signs. Numbers and small text stay on the system UI face for legibility. |
 
 ## Map data
 

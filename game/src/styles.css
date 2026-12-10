@@ -1,3 +1,21 @@
+/* Mountains of Christmas (Tyler Finck, Apache-2.0; public/fonts/LICENSE-mountains-of-christmas.txt):
+   the festive hand-lettered face used for every piece of game text. Self-hosted, latin subset. */
+@font-face {
+  font-family: "Mountains of Christmas";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/mountains-of-christmas-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Mountains of Christmas";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/mountains-of-christmas-700.woff2") format("woff2");
+}
+
 /*
  * Santa Sleigh Delivery — interface styles.
  *
@@ -25,11 +43,12 @@
 
   color: var(--cream);
   background: var(--night);
-  font-family:
-    "Avenir Next",
-    Avenir,
-    "Segoe UI",
-    sans-serif;
+  /* Festive display face for short, large text only (titles, labels, banners); it
+     turns illegible small, so numbers, hints and key caps stay on the clean UI face. */
+  --font-festive: "Mountains of Christmas", "Avenir Next", Avenir, "Segoe UI", sans-serif;
+  --font-ui: "Avenir Next", Avenir, "Segoe UI", sans-serif;
+
+  font-family: var(--font-ui);
   font-synthesis: none;
   text-rendering: geometricPrecision;
 }
@@ -902,7 +921,7 @@ kbd {
 
 .gauge-ticks text {
   fill: var(--ink);
-  font: 800 8px "Avenir Next", "Segoe UI", sans-serif;
+  font: 800 8px var(--font-ui);
   text-anchor: middle;
   dominant-baseline: middle;
 }
@@ -945,14 +964,14 @@ kbd {
 
 .odometer-text {
   fill: var(--gold-bright);
-  font: 900 11px "Avenir Next", "Segoe UI", sans-serif;
+  font: 900 11px var(--font-ui);
   text-anchor: middle;
   font-variant-numeric: tabular-nums;
 }
 
 .gauge-unit {
   fill: var(--ink);
-  font: 800 7px "Avenir Next", "Segoe UI", sans-serif;
+  font: 800 7px var(--font-ui);
   text-anchor: middle;
 }
 
@@ -996,5 +1015,51 @@ kbd {
 
   .spirit-meter .plate-label {
     font-size: 0.55rem;
+  }
+}
+
+/* ---- Festive lettering (Mountains of Christmas) on large, short display text.
+   Script letterforms need size and no tracking: these rules bump the size and drop
+   letter-spacing where the UI face had small tracked caps. */
+.title-card h1,
+.title-card h2,
+#result-grade,
+.result-stats dt,
+.new-high,
+#stunt-live,
+#stunt-banked,
+.street-name,
+.plate-label {
+  font-family: var(--font-festive);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.title-card h2 {
+  text-transform: none;
+}
+
+.result-stats dt {
+  font-size: 1.08rem;
+}
+
+.street-name {
+  font-size: 1.05rem;
+}
+
+.plate-label {
+  font-size: 0.92rem;
+  text-transform: none;
+}
+
+
+@media (pointer: coarse), (max-width: 760px) {
+  /* The phone layout shrinks these labels; script lettering needs more room than tracked caps did. */
+  .spirit-meter .plate-label {
+    font-size: 0.82rem;
+  }
+
+  .street-name {
+    font-size: 0.92rem;
   }
 }
