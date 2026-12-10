@@ -17,11 +17,16 @@ import { toonifyScene } from '../render/ToonMaterials';
  */
 
 /** Models to show, in display order; ids match assets/models.manifest.json. */
-const MODEL_IDS = ['santa', 'sleigh', 'rudolph', 'gift', 'coal'];
+const MODEL_IDS = [
+  'santa', 'sleigh', 'rudolph', 'kid', 'sack', 'gift',
+  'coal', 'lamp-post', 'string-lights', 'xmas-tree', 'pine', 'snowman',
+  'mailbox', 'market-stall', 'snow-drift', 'snow-plow', 'ice-star', 'rink',
+];
 /** Every model is normalized to this height (m) so they read side by side. */
 const DISPLAY_HEIGHT = 2;
-/** Horizontal spacing between models (m). */
-const SPACING = 3;
+/** Grid spacing between models (m) and models per row. */
+const SPACING = 3.4;
+const PER_ROW = 6;
 
 interface ModelSummary {
   id: string;
@@ -54,7 +59,7 @@ async function main(): Promise<void> {
   key.castShadow = true;
   scene.add(key);
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(40, 20),
+    new THREE.PlaneGeometry(60, 40),
     new THREE.MeshStandardMaterial({ color: 0xe9e4da }),
   );
   ground.rotation.x = -Math.PI / 2;
@@ -76,12 +81,19 @@ async function main(): Promise<void> {
     // Normalize height, centre on X/Z, sit on the ground.
     const scale = DISPLAY_HEIGHT / Math.max(size.y, 1e-3);
     root.scale.setScalar(scale);
+    // Very wide models (the rink) are scaled to fit their grid cell instead.
+    const scaledSize = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3());
+    const footprint = Math.max(scaledSize.x, scaledSize.z);
+    if (footprint > SPACING * 0.9) root.scale.multiplyScalar((SPACING * 0.9) / footprint);
+
     const scaledBox = new THREE.Box3().setFromObject(root);
     const center = scaledBox.getCenter(new THREE.Vector3());
+    const column = index % PER_ROW;
+    const row = Math.floor(index / PER_ROW);
     root.position.set(
-      (index - (MODEL_IDS.length - 1) / 2) * SPACING - center.x,
+      (column - (PER_ROW - 1) / 2) * SPACING - center.x,
       -scaledBox.min.y,
-      -center.z,
+      row * SPACING * 1.1 - center.z,
     );
 
     let triangles = 0;
@@ -119,8 +131,8 @@ async function main(): Promise<void> {
   window.addEventListener('resize', resize);
 
   // Three-quarter view framing the whole lineup.
-  camera.position.set(4, 4.2, 11);
-  camera.lookAt(0, 1, 0);
+  camera.position.set(0, 12, 18);
+  camera.lookAt(0, 0.5, 3.5);
 
   const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => pipeline.render(clock.getElapsedTime()));
