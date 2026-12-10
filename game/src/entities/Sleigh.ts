@@ -187,6 +187,17 @@ export interface SleighTuning {
   highDescentSpeed: number;
   /** How quickly the gentle descent takes over after letting go (1/s). */
   descentResponse: number;
+  /**
+   * Dive (playtest: "when flying high we need a quick way to come back down"):
+   * pressing the slide button in the air dives at up to `diveSpeed` (m/s),
+   * flaring near the ground to `diveFlareBase + diveFlarePerMetre · altitude`
+   * so it ends in a soft landing, not a crash. Cancels the climb; no Spirit cost.
+   */
+  diveSpeed: number;
+  diveFlareBase: number;
+  diveFlarePerMetre: number;
+  /** How quickly vertical speed eases into the dive (1/s). */
+  diveResponse: number;
   /** Magic recharged per second while grounded (gauge units/s). */
   magicRechargePerSecond: number;
   /** Recharge multiplier while the sleigh is sliding (style reward). */
@@ -336,6 +347,10 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   highFlightHeight: 4, // well above a hop's 1.9 m apex: hops are unchanged
   highDescentSpeed: 5, // 60 m -> street in ~12 s of free flight
   descentResponse: 2.5, // ~0.4 s to turn a climb into the float-down
+  diveSpeed: 40, // 85 m ceiling -> street in ~3 s
+  diveFlareBase: 4, // touchdown at ~5 m/s
+  diveFlarePerMetre: 2.5, // flare starts ~14 m up
+  diveResponse: 5,
   magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
   slideRechargeMultiplier: 2.5, // 5 s to refill while sliding
 
@@ -622,6 +637,10 @@ export class Sleigh {
   private highFlight = false;
   private grounded = true;
   private gliding = false;
+  /** Diving this substep (slide button pressed fresh in the air). */
+  private diving = false;
+  /** Airborne with the slide button released since takeoff: a press now dives. */
+  private diveArmed = false;
   private magicLevel = 1;
 
   // --- Camera ---
@@ -751,6 +770,11 @@ export class Sleigh {
     return this.gliding;
   }
 
+  /** True while diving down out of high flight (slide button in the air). */
+  get isDiving(): boolean {
+    return this.diving;
+  }
+
   /** Magic gauge (0..1) spent by gliding. */
   get magic(): number {
     return this.magicLevel;
@@ -862,6 +886,8 @@ export class Sleigh {
     this.vy = 0;
     this.groundY = 0;
     this.highFlight = false;
+    this.diving = false;
+    this.diveArmed = false;
     this.grounded = true;
     this.gliding = false;
     this.magicLevel = 1;
@@ -1084,7 +1110,7 @@ export class Sleigh {
     if (!this.grounded) this.alignSleighBehindRudolph(h);
 
     // Stage D: vertical motion — hop/ramp ballistics or the magic glide.
-    this.stepVertical(h, jumpHeld);
+    this.stepVertical(h, jumpHeld, handbrake);
 
     // Stage E: magic recharges on the ground, faster while sliding (style reward).
     if (this.grounded) {
@@ -1313,8 +1339,11 @@ export class Sleigh {
    * The ground is `groundY` (a roof or the snow), so he lands on rooftops; a
    * grounded rig whose surface falls away (driving off a roof) goes airborne.
    */
-  private stepVertical(h: number, jumpHeld: boolean): void {
+  private stepVertical(h: number, jumpHeld: boolean, diveHeld: boolean): void {
     const t = this.tuning;
+    // A dive needs a fresh press in the air: a slide held through a ramp
+    // launch (to land drifting) must not cut the jump short.
+    if (this.grounded || !diveHeld) this.diveArmed = !this.grounded;
     if (this.grounded) {
       if (this.height > this.groundY + ROOF_EDGE_DROP) {
         // Drove off a roof edge: airborne, starting level.
@@ -1327,14 +1356,21 @@ export class Sleigh {
     }
 
     // Flight state machine: start on held + at/after the apex + enough magic; stop on release or empty gauge.
+    // Diving overrides the climb.
+    this.diving = this.diveArmed && diveHeld;
     if (this.gliding) {
-      if (!jumpHeld || this.magicLevel <= 0) this.gliding = false;
-    } else if (jumpHeld && this.vy <= 0 && this.magicLevel >= t.glideMinMagicToStart) {
+      if (!jumpHeld || this.magicLevel <= 0 || this.diving) this.gliding = false;
+    } else if (jumpHeld && !this.diving && this.vy <= 0 && this.magicLevel >= t.glideMinMagicToStart) {
       this.gliding = true;
     }
-    if (this.height - this.groundY > t.highFlightHeight) this.highFlight = true;
+    const altitude = this.height - this.groundY;
+    if (altitude > t.highFlightHeight) this.highFlight = true;
 
-    if (this.gliding) {
+    if (this.diving) {
+      // Swoop down, flaring near the ground into a soft touchdown.
+      const sink = Math.min(t.diveSpeed, t.diveFlareBase + t.diveFlarePerMetre * Math.max(0, altitude));
+      this.vy += (-sink - this.vy) * smoothingFactor(t.diveResponse, h);
+    } else if (this.gliding) {
       this.magicLevel = Math.max(0, this.magicLevel - t.glideDrainPerSecond * h);
       // Climb, fading to a hover in the band under the ceiling.
       const headroom = THREE.MathUtils.clamp((t.maxAltitude - this.height) / t.climbCeilingBand, 0, 1);
@@ -1360,6 +1396,7 @@ export class Sleigh {
     this.grounded = true;
     this.gliding = false;
     this.highFlight = false;
+    this.diving = false;
     this.squashAmount = Math.min(t.maxSquash, impactSpeed * t.squashPerImpactSpeed);
     this.squashTime = 0;
   }

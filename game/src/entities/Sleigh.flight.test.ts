@@ -88,4 +88,46 @@ describe('Ramp launch', () => {
     expect(peak).toBeGreaterThan(10);
     expect(Math.hypot(sleigh.position.x - start.x, sleigh.position.z - start.z)).toBeGreaterThan(90);
   });
+
+  it('pressing slide up high dives back to the street in a few seconds and touches down softly', () => {
+    const sleigh = new Sleigh();
+    sleigh.reset(0, 0, 0);
+    hop(sleigh);
+    run(sleigh, 7, { jumpHeld: true });
+    expect(sleigh.position.y).toBeGreaterThan(55);
+    let seconds = 0;
+    let lastVy = 0;
+    let previousY = sleigh.position.y;
+    // Still holding the climb button too: the dive wins.
+    while (sleigh.isAirborne && seconds < 6) {
+      sleigh.update(DT, { ...idle, drift: true, jumpHeld: true });
+      lastVy = (sleigh.position.y - previousY) / DT;
+      previousY = sleigh.position.y;
+      seconds += DT;
+    }
+    expect(sleigh.isAirborne).toBe(false);
+    expect(seconds).toBeLessThan(3.5);
+    // Flared: the last airborne step was slow, not a 40 m/s slam.
+    expect(lastVy).toBeGreaterThan(-8);
+  });
+
+  it('a slide held through a ramp launch does not dive (needs a fresh press in the air)', () => {
+    const held = new Sleigh();
+    const free = new Sleigh();
+    for (const sleigh of [held, free]) {
+      sleigh.reset(0, 0, 0);
+      sleigh.applyLift(25);
+    }
+    let heldPeak = 0;
+    let freePeak = 0;
+    for (let i = 0; i < 90; i++) {
+      held.update(DT, { ...idle, drift: true });
+      free.update(DT, idle);
+      heldPeak = Math.max(heldPeak, held.position.y);
+      freePeak = Math.max(freePeak, free.position.y);
+    }
+    expect(held.isDiving).toBe(false);
+    expect(heldPeak).toBeCloseTo(freePeak, 1);
+  });
 });
+
