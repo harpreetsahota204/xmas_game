@@ -63,7 +63,21 @@ const SHAKE_MAX_OFFSET = 0.6;
 /** Shake noise frequency (rad/s base); ~25 reads as a sharp jolt, not a sway. */
 const SHAKE_FREQUENCY = 25;
 
+/**
+ * Sphere sweep used for camera occlusion: returns the 0..1 fraction along
+ * from→to where a sphere of `radius` first hits the world, or null if clear.
+ */
+export type OcclusionTest = (from: THREE.Vector3, to: THREE.Vector3, radius: number) => number | null;
+
+/** Camera "thickness" for occlusion sweeps (m): keeps the near plane off walls. */
+const OCCLUSION_RADIUS = 0.45;
+/** Extra lift of the occlusion pivot above the look height (m). */
+const OCCLUSION_PIVOT_LIFT = 0.5;
+/** Shortest spring arm allowed when pulled in by a wall (m). */
+const MIN_ARM_LENGTH = 2.5;
+
 // Module-scoped scratch vectors: update() runs every frame and must not allocate.
+const scratchPivot = new THREE.Vector3();
 const scratchIdealPosition = new THREE.Vector3();
 const scratchIdealLook = new THREE.Vector3();
 
@@ -108,6 +122,8 @@ export class ChaseCamera {
   private shakeTime = 0;
   /** Shake offset applied last frame; removed before smoothing so it never feeds back. */
   private readonly shakeOffset = new THREE.Vector3();
+  /** World occlusion query for the spring arm (null = no occlusion handling). */
+  private occlusionTest: OcclusionTest | null = null;
 
   /**
    * @param camera Camera to drive. Its position, orientation and FOV are owned by this rig while in use.
@@ -168,6 +184,12 @@ export class ChaseCamera {
       this.camera.position.lerp(scratchIdealPosition, smoothingAlpha(t.positionSmoothing, dt));
       this.lookPoint.lerp(scratchIdealLook, smoothingAlpha(t.lookSmoothing, dt));
     }
+
+    // Stage 3b: spring-arm occlusion. If a building sits between the target
+    // and the camera, pull the camera in front of it immediately (a hard
+    // clamp on the smoothed position); once clear, the Stage 3 lerp eases it
+    // back out, so pull-in is instant and release is smooth.
+    this.resolveOcclusion(targetPosition);
     this.camera.lookAt(this.lookPoint);
 
     // Stage 4: FOV kick with speed.
@@ -176,6 +198,31 @@ export class ChaseCamera {
     // Stage 5: impact shake, layered on after aiming so the jolt reads as
     // the camera being knocked, not the target moving.
     this.applyShake(dt);
+  }
+
+  /**
+   * Installs the world occlusion test used by the spring arm. Kept as a
+   * callback so the camera stays physics-agnostic (the Game passes a Rapier
+   * sphere sweep).
+   *
+   * @param test - Sweeps a sphere of `radius` from `from` to `to`; returns
+   *   the 0..1 fraction of the path where it first hits, or null if clear.
+   */
+  setOcclusionTest(test: OcclusionTest | null): void {
+    this.occlusionTest = test;
+  }
+
+  /** Pulls the camera in front of anything blocking its view of the target. */
+  private resolveOcclusion(target: THREE.Vector3): void {
+    if (!this.occlusionTest) return;
+    // Pivot: just above the sleigh, the point the camera must always see.
+    scratchPivot.set(target.x, target.y + this.tuning.lookHeight + OCCLUSION_PIVOT_LIFT, target.z);
+    const fraction = this.occlusionTest(scratchPivot, this.camera.position, OCCLUSION_RADIUS);
+    if (fraction === null) return;
+    // Keep a minimum arm so the camera never ends up inside the rig itself.
+    const distance = this.camera.position.distanceTo(scratchPivot);
+    const safeFraction = Math.max(fraction, Math.min(1, MIN_ARM_LENGTH / Math.max(distance, 1e-3)));
+    this.camera.position.sub(scratchPivot).multiplyScalar(safeFraction).add(scratchPivot);
   }
 
   /**
