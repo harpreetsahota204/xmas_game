@@ -72,7 +72,8 @@ export type PropId =
   | 'snowmobile'
   | 'hay-bale'
   | 'snow-plow'
-  | 'sack';
+  | 'sack'
+  | 'hex-tile';
 
 /** Every prop id, in load order. */
 export const PROP_IDS: readonly PropId[] = [
@@ -98,6 +99,7 @@ export const PROP_IDS: readonly PropId[] = [
   'hay-bale',
   'snow-plow',
   'sack',
+  'hex-tile',
 ];
 
 /** Props that ship a coarser `<id>-lod1.glb` for the mid-distance ring. */
@@ -184,6 +186,12 @@ export interface PropKit {
   readonly yeti: RiggedModel;
   /** The yeti posed astride a snowmobile, baked once at load. */
   readonly riderYeti: RiderModel;
+  /** The rigged kid in a snowsuit (`kid.glb`: walk, run), waiting on delivery doorsteps. */
+  readonly kid: RiggedModel;
+  /** The rigged workshop Santa (`workshop-santa.glb`: walk), the Old Market Square mall Santa. */
+  readonly workshopSanta: RiggedModel;
+  /** The workshop Santa posed astride a snowmobile like the yeti riders: Bad Santa. */
+  readonly badSanta: RiderModel;
 }
 
 /** Proxy (far LOD) settings per prop; props without an entry draw full detail everywhere. */
@@ -235,6 +243,8 @@ const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
     percentile: 0.95,
     colors: [0x2a5e4f, 0x2a5e4f, 0xdfe7ec, 0x2e6655, 0xdfe7ec, 0xf1f5f7],
   },
+  // Hex ice tile: a hexagonal lathe (6 sides) is the tile itself.
+  'hex-tile': { segments: 6, bands: 2 },
   // Snowman: stacked balls read well with 5 bands.
   snowman: { segments: 6, bands: 5 },
   // Mailbox: boxy, so a 4-sided lathe (a box) on 3 bands.
@@ -335,12 +345,14 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
   const shared = createSharedMaterials();
   // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
   const load = (file: string): Promise<GLTF> => loadModelVerified(loader, `${baseUrl}models/${file}.glb`);
-  const [loaded, lods, yeti, yetiLod] = await Promise.all([
+  const [loaded, lods, yeti, yetiLod, kid, workshopSanta] = await Promise.all([
     Promise.all(PROP_IDS.map((id) => load(id))),
     Promise.all(LOD1_IDS.map((id) => load(`${id}-lod1`))),
     load('yeti'),
     // 4k-tri copy of the rig for the riders: up to five are on screen at once.
     load('yeti-lod1'),
+    load('kid'),
+    load('workshop-santa'),
   ]);
 
   const models = {} as Record<PropId, PropModel>;
@@ -349,13 +361,59 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
     models[id] = flattenModel(id, loaded[index].scene, shared, lodIndex >= 0 ? lods[lodIndex].scene : null);
   });
   models['elf-cottage'] = withWallTint(models['elf-cottage']);
+  models['hex-tile'] = flattenY(models['hex-tile'], HEX_TILE_THICKNESS / models['hex-tile'].size.y);
   const cottage = models['elf-cottage'].size;
   return {
     models,
     houseFrame: { width: cottage.x, depth: cottage.z, ridgeHeight: cottage.y * COTTAGE_RIDGE_FRACTION, height: cottage.y },
     yeti: { scene: yeti.scene, animations: yeti.animations },
     riderYeti: bakeRiderYeti(yetiLod.scene),
+    kid: { scene: kid.scene, animations: kid.animations },
+    workshopSanta: { scene: workshopSanta.scene, animations: workshopSanta.animations },
+    // Same Meshy rig (bone names) as the yeti; the bake clones, so the mall Santa keeps the scene.
+    badSanta: bakeRiderYeti(workshopSanta.scene),
   };
+}
+
+/**
+ * Hex ice tile thickness (m): the source is a 1.2 m deep board-game block;
+ * squashed to a 6 cm snow crust it lies on the river ice as a patch.
+ */
+const HEX_TILE_THICKNESS = 0.06;
+
+/**
+ * Squashes a flattened model vertically by `factor` (every part, LOD and
+ * proxy; normals corrected for the non-uniform scale), so instancing can
+ * keep uniform scales.
+ */
+function flattenY(model: PropModel, factor: number): PropModel {
+  const squash = (geometry: THREE.BufferGeometry): void => {
+    geometry.scale(1, factor, 1);
+    const normal = geometry.getAttribute('normal');
+    if (!normal) return;
+    // Inverse-transpose of diag(1, f, 1) is diag(1, 1/f, 1).
+    for (let i = 0; i < normal.count; i++) {
+      const nx = normal.getX(i);
+      const ny = normal.getY(i) / factor;
+      const nz = normal.getZ(i);
+      const length = Math.hypot(nx, ny, nz) || 1;
+      normal.setXYZ(i, nx / length, ny / length, nz / length);
+    }
+    normal.needsUpdate = true;
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+  };
+  const geometries = new Set<THREE.BufferGeometry>();
+  for (const part of [...model.parts, ...(model.lod ?? []), ...(model.proxy ? [model.proxy] : [])]) geometries.add(part.geometry);
+  for (const geometry of geometries) squash(geometry);
+  const size = model.size.clone();
+  size.y *= factor;
+  const glowBounds = model.glowBounds ? model.glowBounds.clone() : null;
+  if (glowBounds) {
+    glowBounds.min.y *= factor;
+    glowBounds.max.y *= factor;
+  }
+  return { ...model, size, glowBounds };
 }
 
 // =============================================================================

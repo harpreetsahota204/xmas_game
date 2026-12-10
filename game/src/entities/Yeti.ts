@@ -16,6 +16,9 @@ import type { RiggedModel } from '../world/PropKit';
  * sleigh is within {@link YetiOptions.viewDistance}; beyond that the yeti
  * is hidden and frozen (it is a few pixels and fogged out there anyway).
  * Only the yetis near the sleigh animate (a few at most).
+ *
+ * The same entity walks the Old Market Square mall Santa (another rig with
+ * a walk clip; see {@link YetiOptions.stride}).
  */
 
 /** A closed circular walking path on the ground. */
@@ -35,6 +38,12 @@ export interface YetiOptions {
   scale: number;
   /** Sleigh distance (m) beyond which the yeti hides and its mixer pauses. */
   viewDistance: number;
+  /**
+   * Ground distance (m) one walk cycle covers at scale 1 (default: the
+   * yeti's {@link STRIDE_PER_CYCLE}). Other rigs on this entity (the mall
+   * Santa) pass their own so the feet stay planted.
+   */
+  stride?: number;
 }
 
 /**
@@ -88,7 +97,7 @@ export class Yeti {
     const walk = model.animations.find((clip) => clip.name === 'walk') ?? model.animations[0];
     const cycle = walk ? walk.duration : 1;
     if (walk) this.mixer.clipAction(walk).play();
-    this.speed = (STRIDE_PER_CYCLE * options.scale) / Math.max(cycle, 1e-3);
+    this.speed = ((options.stride ?? STRIDE_PER_CYCLE) * options.scale) / Math.max(cycle, 1e-3);
     this.angle = path.phase;
     this.place();
   }

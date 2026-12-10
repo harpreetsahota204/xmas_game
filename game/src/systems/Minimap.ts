@@ -67,6 +67,8 @@ export interface MinimapMarker {
   x: number;
   z: number;
   household: Household;
+  /** A pursuer (Bad Santa): drawn as a bigger solid red pin, ignoring `household`. */
+  threat?: boolean;
 }
 
 export class Minimap {
@@ -162,7 +164,7 @@ export class Minimap {
         mx = (mx / distance) * rim;
         my = (my / distance) * rim;
       }
-      this.drawMarker(radius + mx, radius + my, marker.household, pinned);
+      this.drawMarker(radius + mx, radius + my, marker.household, pinned, marker.threat === true);
     }
 
     this.drawPlayer(radius, radius);
@@ -326,17 +328,20 @@ export class Minimap {
     return name;
   }
 
-  /** Delivery pin: gold disc with a white ring for nice, dark coal disc with a red ring for naughty. */
-  private drawMarker(x: number, y: number, household: Household, pinned: boolean): void {
+  /**
+   * Delivery pin: gold disc with a white ring for nice, dark coal disc with a
+   * red ring for naughty; a threat (Bad Santa) is a bigger red disc with a dark ring.
+   */
+  private drawMarker(x: number, y: number, household: Household, pinned: boolean, threat = false): void {
     const ctx = this.context;
     const dpr = this.sizePx / (this.canvas.clientWidth || 180);
-    const r = (pinned ? 5 : 7) * dpr;
+    const r = (pinned ? 5 : 7) * (threat ? 1.3 : 1) * dpr;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = household === 'nice' ? '#f6b400' : '#2a2420';
+    ctx.fillStyle = threat ? '#e0261b' : household === 'nice' ? '#f6b400' : '#2a2420';
     ctx.fill();
     ctx.lineWidth = 2 * dpr;
-    ctx.strokeStyle = household === 'nice' ? '#ffffff' : '#d0352b';
+    ctx.strokeStyle = threat ? '#2a0a08' : household === 'nice' ? '#ffffff' : '#d0352b';
     ctx.stroke();
   }
 

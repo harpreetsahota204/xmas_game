@@ -84,6 +84,20 @@ const SEAT_Y = 0.6;
 /** Scarf colour: festive red. */
 const SCARF_COLOR = 0xb3302b;
 
+/**
+ * Local frames of a seated rider on a snowmobile (origin on the ground under
+ * the sled's centre, +Z forward): the sled (upscaled by SLED_SCALE) and the
+ * rider (hips on the seat, scaled by `riderScale`). Shared with Bad Santa.
+ */
+export function riderSeatFrames(rider: RiderModel, sled: PropModel, riderScale: number): { sledFrame: THREE.Matrix4; riderFrame: THREE.Matrix4 } {
+  const sledFrame = new THREE.Matrix4().makeScale(SLED_SCALE, SLED_SCALE, SLED_SCALE);
+  const seat = new THREE.Vector3(0, sled.size.y * SEAT_Y * SLED_SCALE, sled.size.z * SEAT_Z * SLED_SCALE);
+  const riderFrame = new THREE.Matrix4()
+    .makeTranslation(seat.x - rider.hips.x * riderScale, seat.y - rider.hips.y * riderScale, seat.z - rider.hips.z * riderScale)
+    .multiply(new THREE.Matrix4().makeScale(riderScale, riderScale, riderScale));
+  return { sledFrame, riderFrame };
+}
+
 /** One rider's simulation state. */
 interface Rider {
   lane: Lane;
@@ -150,12 +164,7 @@ export class YetiRiders {
     [this.spawnX, this.spawnZ] = map.meta.spawn;
     this.positions = new Float32Array(options.count * 2);
 
-    // Rider frame: origin on the ground under the sled's centre, +Z forward.
-    const sledFrame = new THREE.Matrix4().makeScale(SLED_SCALE, SLED_SCALE, SLED_SCALE);
-    const seat = new THREE.Vector3(0, sled.size.y * SEAT_Y * SLED_SCALE, sled.size.z * SEAT_Z * SLED_SCALE);
-    const yetiFrame = new THREE.Matrix4()
-      .makeTranslation(seat.x - yeti.hips.x * YETI_SCALE, seat.y - yeti.hips.y * YETI_SCALE, seat.z - yeti.hips.z * YETI_SCALE)
-      .multiply(new THREE.Matrix4().makeScale(YETI_SCALE, YETI_SCALE, YETI_SCALE));
+    const { sledFrame, riderFrame: yetiFrame } = riderSeatFrames(yeti, sled, YETI_SCALE);
     const add = (part: PropPart, local: THREE.Matrix4, castShadow: boolean, name: string): void => {
       const mesh = new THREE.InstancedMesh(part.geometry, part.material, options.count);
       mesh.name = name;
