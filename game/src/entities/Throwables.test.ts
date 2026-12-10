@@ -44,8 +44,9 @@ describe('Throwables (Rapier, real map)', () => {
     }
     // Some window hits (the throw is fair)...
     expect(hits.length).toBeGreaterThan(0);
-    // ...but it is a window, not 'anywhere ahead' (the throw is a skill).
-    expect(hits.length).toBeLessThan(10);
+    // ...but it is a window, not 'anywhere ahead' (the throw is a skill). Playtest r5 widened it
+    // (rangeAssist 0.75): ~26 m of the 6-60 m sweep at 15 m/s.
+    expect(hits.length).toBeLessThan(16);
     // At 15 m/s the window sits well ahead of the house: the player must lead.
     expect(Math.min(...hits)).toBeGreaterThan(15);
   });

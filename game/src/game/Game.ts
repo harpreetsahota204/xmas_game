@@ -31,6 +31,7 @@ declare global {
   interface Window {
     /** QA only: teleport the sleigh to (x, z) facing `heading` (rad, clockwise from north). */
     __THREE_GAME_TELEPORT__?: (x: number, z: number, heading: number) => void;
+    __THREE_GAME_ROUTE__?: () => unknown;
     /** QA only: dressing prop counts and set-piece anchor points. */
     __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks };
   }
@@ -226,7 +227,7 @@ export class Game {
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;
-    this.route = new DeliveryRoute(map, this.routeSeed);
+    this.route = new DeliveryRoute(map, this.routeSeed, {}, this.world.houseSites);
     this.scene.add(this.route.group);
     toonifyScene(models.gift); // the gift template is cloned per throw, never in the scene itself
     this.throwables = new Throwables(physics, models.gift, this.route);
@@ -307,6 +308,14 @@ export class Game {
         this.dressing.update(this.sleigh.position);
       };
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks });
+      // QA: the shift's delivery list (doorstep targets, home boxes, delivered flags) for scripted throw tests.
+      window.__THREE_GAME_ROUTE__ = () =>
+        this.route.houses.map((house) => ({
+          household: house.household,
+          delivered: house.delivered,
+          target: [house.target.x, house.target.z],
+          lot: house.lot,
+        }));
     }
     this.publishDiagnostics();
   }
@@ -756,7 +765,7 @@ export class Game {
     this.scene.remove(this.route.group);
     this.route.dispose();
     this.routeSeed += 1;
-    this.route = new DeliveryRoute(this.map, this.routeSeed);
+    this.route = new DeliveryRoute(this.map, this.routeSeed, {}, this.world.houseSites);
     toonifyScene(this.route.group);
     this.scene.add(this.route.group);
     for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
