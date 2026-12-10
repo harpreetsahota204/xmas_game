@@ -1,0 +1,55 @@
+{
+  "$comment": "Source assets for the game, fetched and optimized by scripts/build-models.mjs. All sources are CC0 1.0 from Grab3D (https://grab3d.com). Budgets are target triangle counts after simplification and the max texture edge in pixels.",
+  "models": [
+    {
+      "id": "sleigh",
+      "source": "https://grab3d.com/dl/sleigh/sleigh.glb",
+      "page": "https://grab3d.com/models/sleigh/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 12000,
+      "textureSize": 1024
+    },
+    {
+      "id": "rudolph",
+      "source": "https://grab3d.com/dl/low-poly-deer/low-poly-deer.glb",
+      "page": "https://grab3d.com/models/low-poly-deer/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted",
+      "aiContent": true,
+      "targetTriangles": 3000,
+      "textureSize": 512
+    },
+    {
+      "id": "santa",
+      "source": "https://grab3d.com/dl/santa-claus-rigged/santa-claus-rigged.glb",
+      "page": "https://grab3d.com/models/santa-claus/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D + Meshy Auto-Rig, cleaned in Blender)",
+      "aiContent": true,
+      "targetTriangles": 20000,
+      "textureSize": 1024
+    },
+    {
+      "id": "gift",
+      "source": "https://grab3d.com/dl/gift-box/gift-box.glb",
+      "page": "https://grab3d.com/models/gift-box/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1500,
+      "textureSize": 512
+    },
+    {
+      "id": "coal",
+      "source": "https://grab3d.com/dl/coal-pile/coal-pile.glb",
+      "page": "https://grab3d.com/models/coal-pile/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1000,
+      "textureSize": 512
+    }
+  ]
+}
