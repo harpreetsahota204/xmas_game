@@ -3,7 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { getToonGradient } from '../render/ToonMaterials';
+import { getToonGradient, ignorePointLights } from '../render/ToonMaterials';
 import { loadModelVerified } from '../utils/loadModel';
 import type { HouseModelFrame } from './HouseSites';
 
@@ -701,13 +701,23 @@ function bakeRiderYeti(source: THREE.Object3D): RiderModel {
 /** Materials shared by every prop's merged parts (one program, fewer state changes). */
 interface SharedMaterials {
   flat: THREE.MeshStandardMaterial;
+  /** `flat` for the lamp post, blind to the lamps' own PointLights (see ignorePointLights). */
+  lampFlat: THREE.MeshStandardMaterial;
   glow: THREE.MeshBasicMaterial;
   proxy: THREE.MeshStandardMaterial;
+}
+
+/** The lamp post's flat material: its PointLight sits in the glass, so it must not light the post itself. */
+function lampFlat(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  ignorePointLights(material);
+  return material;
 }
 
 function createSharedMaterials(): SharedMaterials {
   return {
     flat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }),
+    lampFlat: lampFlat(),
     // Unlit: glass and bulbs are light sources, not lit surfaces.
     glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
     proxy: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }),
@@ -861,6 +871,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
   const parts: PropPart[] = [];
   const unusedMaterials = new Set(baked.map((mesh) => mesh.material));
   for (const [material, geometries] of texturedGroups) {
+    if (id === 'lamp-post') ignorePointLights(material);
     // Normal/roughness maps are dropped by toonify; free them now.
     material.normalMap?.dispose();
     material.roughnessMap?.dispose();
@@ -871,7 +882,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
     parts.push(makePart(mergeOrSingle(geometries, id), material, 'textured'));
     unusedMaterials.delete(material);
   }
-  if (flatGeometries.length > 0) parts.push(makePart(mergeOrSingle(flatGeometries, id), shared.flat, 'flat'));
+  if (flatGeometries.length > 0) parts.push(makePart(mergeOrSingle(flatGeometries, id), id === 'lamp-post' ? shared.lampFlat : shared.flat, 'flat'));
   let glowBounds: THREE.Box3 | null = null;
   if (glowGeometries.length > 0) {
     const glow = mergeOrSingle(glowGeometries, id);

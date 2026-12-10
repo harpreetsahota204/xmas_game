@@ -47,6 +47,32 @@ export function getToonGradient(): THREE.DataTexture {
   return texture;
 }
 
+/** The point-light block of three's lighting chunk (r184). */
+const POINT_LIGHTS_BLOCK = '#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )';
+
+/**
+ * Makes a lit material ignore every PointLight (moon, hemisphere light and
+ * emissive still apply). For a light's own fixture: a street lamp's
+ * PointLight sits inside its glass, so with inverse-square falloff the
+ * post, cap and frame centimetres away were lit ~100x brighter than the
+ * street, burned to white and set off the bloom. The flag survives
+ * {@link toonifyScene}, which re-applies it to the toon replacement.
+ */
+export function ignorePointLights(material: THREE.Material): void {
+  if (!THREE.ShaderChunk.lights_fragment_begin.includes(POINT_LIGHTS_BLOCK)) {
+    console.warn('ignorePointLights: three.js lighting chunk changed; point lights still apply.');
+    return;
+  }
+  material.userData.ignorePointLights = true;
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_begin>',
+      THREE.ShaderChunk.lights_fragment_begin.replace(POINT_LIGHTS_BLOCK, '#if 0'),
+    );
+  };
+  material.customProgramCacheKey = () => 'ignore-point-lights';
+}
+
 /**
  * Replaces every `MeshStandardMaterial` under `root` with an equivalent
  * cel-shaded `MeshToonMaterial`.
@@ -79,6 +105,7 @@ export function toonifyScene(root: THREE.Object3D): void {
         opacity: material.opacity,
         gradientMap,
       });
+      if (material.userData.ignorePointLights) ignorePointLights(toon);
       converted.set(material.uuid, toon);
       material.dispose();
       return toon;
