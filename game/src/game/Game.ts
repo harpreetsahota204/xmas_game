@@ -20,6 +20,7 @@ import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
 import { SleighVfx } from '../vfx/SleighVfx';
 import { DeliveryRoute, type DeliveryHouse } from '../world/DeliveryRoute';
+import { GUIDE_LIGHTS_ENABLED, GuideLights, MOBILE_GUIDE_LIGHTS_TUNING } from '../world/GuideLights';
 import { RunState, type ThrowItem } from './RunState';
 import type { GameMap } from '../world/MapData';
 import type { PropKit } from '../world/PropKit';
@@ -125,6 +126,8 @@ export class Game {
   private run: RunState;
   private readonly minimap: Minimap;
   private readonly vfx: SleighVfx;
+  /** Christmas-light strand along the streets to the next house (null when disabled). */
+  private readonly guideLights: GuideLights | null;
   /** Game flow: driving a shift, paused, or on the results screen. */
   private state: 'playing' | 'paused' | 'results' = 'playing';
   /** Route seed; advances each shift so every shift has a new list. */
@@ -240,6 +243,13 @@ export class Game {
     this.run = new RunState(this.route.houses.length);
     this.vfx = new SleighVfx(1);
     this.scene.add(this.vfx.group);
+    // Route guidance: Santa always knows the way (a light strand; its small bulbs take no ink).
+    this.guideLights = GUIDE_LIGHTS_ENABLED ? new GuideLights(map, MOBILE_TIER ? MOBILE_GUIDE_LIGHTS_TUNING : {}) : null;
+    if (this.guideLights) {
+      this.guideLights.setRoute(this.route);
+      this.scene.add(this.guideLights.group);
+      for (const object of this.guideLights.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
+    }
     this.minimap = new Minimap(
       this.getElement('#minimap') as HTMLCanvasElement,
       this.getElement('#street-name'),
@@ -342,6 +352,7 @@ export class Game {
     disposeObject3D(this.world.group);
     this.dressing.dispose();
     this.route.dispose();
+    this.guideLights?.dispose();
     this.throwables.dispose();
     this.vfx.dispose();
     window.removeEventListener('keydown', this.onFlowKey);
@@ -434,6 +445,7 @@ export class Game {
       gliding: this.sleigh.isGliding,
     });
     this.route.update(animDelta, this.elapsed);
+    this.guideLights?.update(delta, this.elapsed, this.sleigh, !this.reducedMotion);
     this.updateMinimap(delta);
     // Harness bells jingle with speed while on the ground.
     this.sfx.update(delta, this.sleigh.speed, !this.sleigh.isAirborne);
@@ -535,6 +547,15 @@ export class Game {
         this.nearestHud.bearing = Math.atan2(Math.sin(bearing), Math.cos(bearing));
         this.nearestHud.distance = distance;
       }
+    }
+    // The arrow points where the guide lights lead (nearest house by road).
+    const trailTarget = this.guideLights?.target;
+    if (trailTarget && !trailTarget.delivered) {
+      const dx = trailTarget.target.x - this.sleigh.position.x;
+      const dz = trailTarget.target.z - this.sleigh.position.z;
+      const bearing = Math.atan2(dx, -dz) - this.sleigh.heading;
+      this.nearestHud.bearing = Math.atan2(Math.sin(bearing), Math.cos(bearing));
+      this.nearestHud.distance = Math.hypot(dx, dz);
     }
     hud.nearest = Number.isFinite(nearestDistance) ? this.nearestHud : null;
     return hud;
@@ -786,6 +807,7 @@ export class Game {
     this.scene.add(this.route.group);
     for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
     this.throwables.setRoute(this.route);
+    this.guideLights?.setRoute(this.route);
     this.run = new RunState(this.route.houses.length);
     this.vfx.reset(this.routeSeed);
     this.state = 'playing';
