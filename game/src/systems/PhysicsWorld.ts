@@ -229,6 +229,8 @@ export class PhysicsWorld {
   private accumulator = 0;
   /** Set by {@link dispose}; queries on a disposed world report nothing. */
   private disposed = false;
+  /** Whether the ground slab collider exists (see addGround). */
+  private groundAdded = false;
 
   // ---- Reused query state (zero per-call allocation) -----------------------
 
@@ -552,6 +554,66 @@ export class PhysicsWorld {
       this.world.step();
       this.accumulator -= FIXED_STEP_SECONDS;
     }
+  }
+
+  /**
+   * Adds the snow ground as a fixed half-space-like slab (top face at y = 0)
+   * so dynamic bodies (thrown gifts/coal) land on it. Idempotent.
+   */
+  addGround(): void {
+    if (this.groundAdded) return;
+    this.groundAdded = true;
+    // A 6 km slab covers the whole district; top face at y = 0.
+    this.world.createCollider(RAPIER.ColliderDesc.cuboid(3000, 0.5, 3000).setTranslation(0, -0.5, 0).setFriction(0.9));
+  }
+
+  /**
+   * Spawns a dynamic ball body (thrown gift or coal). CCD is enabled: throws
+   * move ~20 m/s and would otherwise tunnel through thin walls.
+   *
+   * @param position - Start centre (m).
+   * @param velocity - Initial velocity (m/s).
+   * @param radius - Ball radius (m).
+   * @param restitution - Bounciness 0..1 (gifts bounce a little, coal thuds).
+   * @returns An opaque body handle for {@link readBody} / {@link removeBody}.
+   */
+  addDynamicBall(position: THREE.Vector3, velocity: THREE.Vector3, radius: number, restitution: number): number {
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(position.x, position.y, position.z)
+        .setLinvel(velocity.x, velocity.y, velocity.z)
+        .setAngvel({ x: velocity.z * 0.6, y: 2, z: -velocity.x * 0.6 }) // tumble along the throw
+        .setLinearDamping(0.05)
+        .setAngularDamping(0.4)
+        .setCcdEnabled(true),
+    );
+    this.world.createCollider(
+      RAPIER.ColliderDesc.ball(radius).setRestitution(restitution).setFriction(0.7).setDensity(400),
+      body,
+    );
+    return body.handle;
+  }
+
+  /**
+   * Copies a dynamic body's pose and speed into the given outputs.
+   *
+   * @returns The body's linear speed (m/s), or -1 if the handle is gone.
+   */
+  readBody(handle: number, outPosition: THREE.Vector3, outQuaternion: THREE.Quaternion): number {
+    const body = this.world.getRigidBody(handle);
+    if (!body) return -1;
+    const t = body.translation();
+    const r = body.rotation();
+    outPosition.set(t.x, t.y, t.z);
+    outQuaternion.set(r.x, r.y, r.z, r.w);
+    const v = body.linvel();
+    return Math.hypot(v.x, v.y, v.z);
+  }
+
+  /** Removes a dynamic body and its colliders. */
+  removeBody(handle: number): void {
+    const body = this.world.getRigidBody(handle);
+    if (body) this.world.removeRigidBody(body);
   }
 
   /** Counts for diagnostics: static colliders and their triangles. */
