@@ -23,6 +23,8 @@ export class InputController {
   private dashDown = false;
   /** Key codes pressed since the last frame — drives rising edges (jump). */
   private readonly pressEdges = new Set<string>();
+  /** Cleanup callbacks for touch buttons bound with bindTouchKey. */
+  private readonly touchUnbinders: (() => void)[] = [];
 
   // Space is the handbrake ("dash" in the template's naming). Shift is jump
   // and must NOT also drive dashDown, or every jump would pull the handbrake.
@@ -73,6 +75,11 @@ export class InputController {
     this.updateKnob();
   };
 
+  private readonly onBlur = () => {
+    this.keys.clear();
+    this.dashDown = false;
+  };
+
   private readonly onDashDown = (event: PointerEvent) => {
     event.preventDefault();
     this.dashDown = true;
@@ -98,6 +105,9 @@ export class InputController {
     this.dashButton.addEventListener('pointerup', this.onDashUp);
     this.dashButton.addEventListener('pointercancel', this.onDashUp);
     this.dashButton.addEventListener('pointerleave', this.onDashUp);
+    // Releasing every key on window blur stops controls sticking down after
+    // alt-tab or a system dialog (a classic 'drives forever' bug).
+    window.addEventListener('blur', this.onBlur);
   }
 
   readMovement(target: THREE.Vector2): THREE.Vector2 {
@@ -114,6 +124,40 @@ export class InputController {
 
   isDashHeld(): boolean {
     return this.dashDown;
+  }
+
+  /**
+   * Binds an on-screen touch button to a keyboard code, so touch emits the
+   * same intents as the keyboard (press edge on down, held until up/cancel).
+   * Pointer capture plus cancel/leave/lostpointercapture handling keeps a
+   * button from sticking down (threejs-game-ui-designer touch rules).
+   *
+   * @param button - The touch control element.
+   * @param code - The `KeyboardEvent.code` it stands in for (e.g. 'KeyJ').
+   */
+  bindTouchKey(button: HTMLElement, code: string): void {
+    const down = (event: PointerEvent): void => {
+      event.preventDefault();
+      try {
+        button.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic test events do not always have a capturable pointer id.
+      }
+      if (!this.keys.has(code)) this.pressEdges.add(code);
+      this.keys.add(code);
+      button.classList.add('pressed');
+    };
+    const up = (event: PointerEvent): void => {
+      event.preventDefault();
+      this.keys.delete(code);
+      button.classList.remove('pressed');
+    };
+    button.addEventListener('pointerdown', down);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(type, up);
+    this.touchUnbinders.push(() => {
+      button.removeEventListener('pointerdown', down);
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.removeEventListener(type, up);
+    });
   }
 
   /** Whether a key (by `KeyboardEvent.code`) is currently held down. */
@@ -147,6 +191,9 @@ export class InputController {
     this.dashButton.removeEventListener('pointerup', this.onDashUp);
     this.dashButton.removeEventListener('pointercancel', this.onDashUp);
     this.dashButton.removeEventListener('pointerleave', this.onDashUp);
+    for (const unbind of this.touchUnbinders) unbind();
+    this.touchUnbinders.length = 0;
+    window.removeEventListener('blur', this.onBlur);
   }
 
   private updatePointer(clientX: number, clientY: number): void {

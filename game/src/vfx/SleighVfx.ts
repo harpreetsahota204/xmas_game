@@ -259,6 +259,16 @@ export class SleighVfx {
     for (const pool of this.pools) this.group.add(pool.mesh);
   }
 
+  /**
+   * Particle meshes that must NOT be inked: snow clumps, confetti and stars
+   * are only a few pixels wide, and a 2–3 px ink outline on every side turns
+   * them into black specks (seen in the motion capture as 'dark rocks').
+   * Clouds and soot stay inked — at their size the outline reads as cartoon.
+   */
+  get inkExcluded(): readonly THREE.Object3D[] {
+    return [this.snow.mesh, this.confetti.mesh, this.stars.mesh];
+  }
+
   /** Live particles across all pools (diagnostics). */
   get particleCount(): number {
     return this.pools.reduce((sum, pool) => sum + pool.count, 0);

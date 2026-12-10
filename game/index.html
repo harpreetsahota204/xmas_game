@@ -180,7 +180,16 @@
 
       <div id="touch-controls" aria-hidden="true">
         <div id="touch-stick"><div id="touch-knob"></div></div>
-        <button id="dash-button" type="button">Slide</button>
+        <div class="touch-actions">
+          <button id="touch-gift" class="touch-key gift" type="button" aria-label="Throw gift">
+            <svg><use href="#i-gift" /></svg>
+          </button>
+          <button id="touch-coal" class="touch-key coal" type="button" aria-label="Throw coal">
+            <svg><use href="#i-coal" /></svg>
+          </button>
+          <button id="touch-hop" class="touch-key hop" type="button" aria-label="Hop, hold to glide">Hop</button>
+          <button id="dash-button" type="button">Slide</button>
+        </div>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>

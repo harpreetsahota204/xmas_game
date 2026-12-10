@@ -3,19 +3,20 @@
  * what happened — throws, deliveries, score, Spirit, pause/results/restart.
  * Drives toward the nearest beacon using the HUD's nearest-house arrow
  * (steering by its bearing) and throws gift/coal when close, so it exercises
- * the actual delivery loop end to end. Usage: node scripts/playtest-bot.mjs [outDir]
+ * the actual delivery loop end to end. Usage: node scripts/playtest-bot.mjs [outDir] [url]
  */
 import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
 const outDir = process.argv[2] ?? 'artifacts/captures/bot';
+const url = process.argv[3] ?? 'http://127.0.0.1:5188/?qa';
 await mkdir(outDir, { recursive: true });
 const browser = await chromium.launch({ channel: 'chromium' });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await page.goto('http://127.0.0.1:5188/');
+await page.goto(url);
 await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 30);
 
 const banners = [];

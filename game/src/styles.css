@@ -646,6 +646,67 @@ kbd {
   touch-action: none;
 }
 
+/* Right-thumb action cluster: gift / coal / hop / slide, 52 px targets. */
+.touch-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 56px);
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.touch-key {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  box-shadow: var(--ink-shadow);
+  color: var(--cream);
+  font-weight: 900;
+  text-shadow: 1px 1px 0 var(--ink);
+  touch-action: none;
+}
+
+.touch-key svg {
+  width: 28px;
+  height: 28px;
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+
+.touch-key.gift {
+  background: var(--holly);
+}
+
+.touch-key.gift svg {
+  fill: var(--ribbon);
+}
+
+.touch-key.coal {
+  background: #3a2622;
+}
+
+.touch-key.coal svg {
+  fill: var(--coal);
+}
+
+.touch-key.hop {
+  background: var(--ribbon);
+  font-size: 0.8rem;
+}
+
+.touch-key.pressed,
+#dash-button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.touch-actions #dash-button {
+  width: 56px;
+  height: 56px;
+}
+
 /* ===== Narrow / touch layouts ===== */
 @media (pointer: coarse), (max-width: 760px) {
   .clock-badge {
@@ -653,9 +714,32 @@ kbd {
     height: 52px;
   }
 
+  /* Phone top bar: clock + compact list on the left, score on the right,
+     never overlapping. The nearest-house distance text hides; its arrow stays. */
+  .hud-tl {
+    gap: 6px;
+  }
+
   .list-plate {
-    gap: 8px;
-    padding: 5px 8px;
+    gap: 7px;
+    padding: 4px 7px;
+  }
+
+  .list-item,
+  .nearest {
+    font-size: 0.95rem;
+  }
+
+  .nearest {
+    padding-left: 6px;
+  }
+
+  .nearest b {
+    display: none;
+  }
+
+  .score-plate {
+    padding: 4px 9px;
   }
 
   #score-value {
@@ -684,7 +768,7 @@ kbd {
   }
 
   .minimap {
-    width: 120px;
+    width: 104px;
   }
 
   .street-name {
@@ -885,6 +969,10 @@ kbd {
   }
 
   .candy-cane {
-    width: 160px;
+    width: 140px;
+  }
+
+  .spirit-meter .plate-label {
+    font-size: 0.55rem;
   }
 }
