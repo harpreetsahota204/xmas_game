@@ -12,7 +12,12 @@ redistribute, no attribution required. We credit them anyway. Most come from
 
 Optimized copies live in `game/public/models/` and are regenerated with
 `node game/scripts/build-models.mjs` (simplify → resize textures → WebP →
-meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored).
+meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored); a
+pre-seeded copy there (e.g. from the repo-root `glbs/` folder) is used instead
+of downloading. Per-model manifest options: `simplifyError` (meshopt error
+budget), `simplifyFlags` (`Permissive`/`Prune`: UV-weighted simplification
+that can cross texture seams), `dropNodes` (strip interior/glass nodes) and
+`lods` (extra `<id>-<suffix>.glb` levels of detail).
 
 | Game id | Source model | Game triangles | Use | Origin |
 |---|---|---|---|---|
@@ -31,9 +36,21 @@ meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored).
 | `mailbox` | [Christmas Mailbox](https://grab3d.com/models/props/christmas-mailbox/) | ≤ 3,000 | Street furniture / possible delivery target | Procedural |
 | `market-stall` | [Christmas Market Stall](https://grab3d.com/models/buildings/christmas-market-stall/) | ≤ 8,000 | Old Market Square Christmas market | Procedural |
 | `snow-drift` | [Snow Drift](https://grab3d.com/models/nature/snow-drift/) | ≤ 2,000 | Bounceable obstacles and dressing | Procedural |
-| `snow-plow` | [Snow Plow](https://grab3d.com/models/vehicles/snow-plow/) | ≤ 6,000 | Moving traffic hazard | Procedural |
+| `snow-plow` | [Snow Plow](https://grab3d.com/models/vehicles/snow-plow/) | ≤ 6,000 | Parked plows at residential kerbs (moving hazard later) | Procedural |
 | `ice-star` | [Ice Sculpture Star](https://grab3d.com/models/props/ice-sculpture-star/) | ≤ 3,000 | Landmark ice sculpture | Procedural |
 | `sack` | [Santa Sack Presents](https://grab3d.com/models/props/santa-sack-presents/) | ≤ 5,000 | Santa's gift sack (throw source) | AI-assisted |
+| `elf-cottage` (+ `elf-cottage-lod1`) | [Elf Cottage](https://grab3d.com/models/buildings/elf-cottage/) | ≤ 4,600 (LOD1 ≤ 1,400) | Houses on small OSM residential lots (replace the extruded boxes) | Procedural |
+| `igloo-house` | [Igloo House](https://grab3d.com/models/buildings/igloo-house/) | ≤ 3,200 | Park igloos | Procedural |
+| `reindeer-stable` | [Reindeer Stable](https://grab3d.com/models/buildings/reindeer-stable/) | ≤ 7,400 | Santa's stable corner at The Forks | Procedural |
+| `north-pole-signpost` | [North Pole Signpost](https://grab3d.com/models/props/north-pole-signpost/) | ≤ 2,500 | Signpost on the spawn street | Procedural |
+| `ice-block` | [Ice Block](https://grab3d.com/models/nature/ice-block/) | ≤ 500 | Cut ice beside the river fishing holes | Procedural |
+| `ice-fishing-hole-kit` | [Ice Fishing Hole Kit](https://grab3d.com/models/sports/ice-fishing-hole-kit/) | ≤ 1,500 | Ice-fishing spots on the frozen river | Procedural |
+| `hay-bale` | [Snowy Hay Bale](https://grab3d.com/models/props/snowy-hay-bale/) | ≤ 1,500 | Hay at the reindeer stable | Procedural |
+| `snowmobile` | [Snowmobile](https://grab3d.com/models/vehicles/snowmobile/) | ≤ 2,700 | Parked at residential kerbs | Procedural |
+| `nutcracker` | [Realistic Nutcracker](https://grab3d.com/models/toys/realistic-nutcracker/) | ≤ 6,000 | Guards flanking the Old Market Square tree | AI-assisted |
+| `realistic-snowman` | [Realistic Snowman](https://grab3d.com/models/props/realistic-snowman/) | ≤ 5,000 | Park snowmen | AI-assisted |
+| `display-sleigh` | [Realistic Santa Sleigh](https://grab3d.com/models/vehicles/realistic-santa-sleigh/) | ≤ 10,000 | Display sleigh at the stable | AI-assisted |
+| `yeti` | [Yeti (rigged)](https://grab3d.com/models/creatures/yeti/) | ≤ 10,000 | Animated yeti walking a downtown park loop (walk clip) | AI-assisted (Meshy auto-rig) |
 
 ### AI-content disclosure
 
