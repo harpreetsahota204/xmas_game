@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import type { RiggedModel } from '../world/PropKit';
 
 /**
- * The park yeti: one rigged, animated `yeti.glb` (a SkinnedMesh, not
- * instanced) that walks a slow loop around a clearing in a downtown park.
+ * A park yeti: one rigged, animated `yeti.glb` (a SkinnedMesh, not
+ * instanced) that walks a slow loop around a clearing in a park. Several
+ * walk the map (StreetDressing clones the rig per yeti). Bumping one with
+ * the sleigh is harmless: it hops and spins round, then walks on.
  *
  * Source facts (measured): faces +Z, feet at y = 0, 2.4 m tall; the
  * Meshy Auto-Rig `walk` clip is in place (hips drift < 2 cm) with a 1.0 s
@@ -13,7 +15,7 @@ import type { RiggedModel } from '../world/PropKit';
  * Cost control: the mixer only runs, and the mesh only draws, while the
  * sleigh is within {@link YetiOptions.viewDistance}; beyond that the yeti
  * is hidden and frozen (it is a few pixels and fogged out there anyway).
- * There is exactly one yeti, so at most one is ever at full detail.
+ * Only the yetis near the sleigh animate (a few at most).
  */
 
 /** A closed circular walking path on the ground. */
@@ -47,12 +49,22 @@ const STRIDE_PER_CYCLE = 1.45;
  */
 export const DEFAULT_YETI_OPTIONS: YetiOptions = { scale: 1.2, viewDistance: 180 };
 
+/** Collision radius (m) of a walking yeti at scale 1.2. */
+const YETI_RADIUS = 0.9;
+/** Bump reaction: duration (s), spin (rad), hop height (m). */
+const BUMP_SECONDS = 1.1;
+const BUMP_SPIN = Math.PI * 2;
+const BUMP_HOP = 0.7;
+
 export class Yeti {
   /** Root to add to the scene (positioned and turned along the path). */
   readonly object = new THREE.Group();
   private readonly mixer: THREE.AnimationMixer;
   private readonly speed: number;
   private angle: number;
+  /** Seconds left in a bump reaction (0 = walking). */
+  private bumpTime = 0;
+  private bumpDirection = 1;
 
   /**
    * @param model - Loaded rigged yeti; the entity takes ownership of its scene.
@@ -92,9 +104,54 @@ export class Yeti {
     const near = Math.hypot(viewerX - this.path.x, viewerZ - this.path.z) < this.options.viewDistance;
     this.object.visible = near;
     if (!near || delta <= 0) return;
+    if (this.bumpTime > 0) {
+      // Startled: stop walking, hop and spin once round.
+      this.bumpTime = Math.max(0, this.bumpTime - delta);
+      this.place();
+      const t = 1 - this.bumpTime / BUMP_SECONDS;
+      this.object.position.y = BUMP_HOP * Math.sin(Math.PI * Math.min(1, t * 1.6));
+      this.object.rotation.y += this.bumpDirection * BUMP_SPIN * (1 - Math.cos(Math.PI * t)) * 0.5;
+      this.mixer.update(delta * 2.5); // flailing legs
+      return;
+    }
     this.angle += (this.speed / this.path.radius) * delta;
     this.place();
     this.mixer.update(delta);
+  }
+
+  /** Current ground position x/z (m). */
+  get x(): number {
+    return this.object.position.x;
+  }
+
+  get z(): number {
+    return this.object.position.z;
+  }
+
+  /**
+   * Tests a collision sphere against the yeti; a hit startles it (hop and spin).
+   *
+   * @param x - Sphere centre x (m).
+   * @param z - Sphere centre z (m).
+   * @param bottom - Height of the sphere's lowest point (m).
+   * @param radius - Sphere radius (m).
+   * @returns True on a new bump.
+   */
+  collide(x: number, z: number, bottom: number, radius: number): boolean {
+    if (!this.object.visible || this.bumpTime > 0 || bottom > 2.4 * this.options.scale) return false;
+    const reach = radius + YETI_RADIUS * (this.options.scale / 1.2);
+    const dx = x - this.object.position.x;
+    const dz = z - this.object.position.z;
+    if (dx * dx + dz * dz > reach * reach) return false;
+    this.bumpTime = BUMP_SECONDS;
+    this.bumpDirection = (dx * Math.cos(this.angle) + dz * Math.sin(this.angle)) >= 0 ? 1 : -1;
+    return true;
+  }
+
+  /** Clears any bump reaction (new shift). */
+  reset(): void {
+    this.bumpTime = 0;
+    this.place();
   }
 
   /** Stops the animation; geometry and materials are freed with the scene graph. */

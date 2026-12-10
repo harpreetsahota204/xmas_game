@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { getToonGradient } from '../render/ToonMaterials';
 import { loadModelVerified } from '../utils/loadModel';
 import type { HouseModelFrame } from './HouseSites';
 
@@ -69,7 +71,8 @@ export type PropId =
   | 'display-sleigh'
   | 'snowmobile'
   | 'hay-bale'
-  | 'snow-plow';
+  | 'snow-plow'
+  | 'sack';
 
 /** Every prop id, in load order. */
 export const PROP_IDS: readonly PropId[] = [
@@ -94,10 +97,11 @@ export const PROP_IDS: readonly PropId[] = [
   'snowmobile',
   'hay-bale',
   'snow-plow',
+  'sack',
 ];
 
 /** Props that ship a coarser `<id>-lod1.glb` for the mid-distance ring. */
-const LOD1_IDS: readonly PropId[] = ['elf-cottage'];
+const LOD1_IDS: readonly PropId[] = ['elf-cottage', 'pine'];
 
 /** How a part is shaded; drives LOD and ink decisions in StreetDressing. */
 export type PropPartKind =
@@ -120,6 +124,13 @@ export interface PropPart {
   readonly kind: PropPartKind;
   /** Triangle count of one instance (for budgeting and stats). */
   readonly triangles: number;
+  /**
+   * True when the material repaints wall colours from the instance colour
+   * (the cottage's wall tint; see {@link createWallTintMaterial}). Layers set
+   * `instanceColor` only on these parts: on any other part it would tint
+   * the whole mesh (windows, trim, snow).
+   */
+  readonly tintable?: boolean;
 }
 
 /** One prop flattened into instancing parts. */
@@ -149,14 +160,30 @@ export interface RiggedModel {
   readonly animations: readonly THREE.AnimationClip[];
 }
 
+/**
+ * The yeti baked into a seated riding pose (static geometry, instanceable):
+ * the snowmobile riders draw it with one InstancedMesh instead of a
+ * SkinnedMesh each.
+ */
+export interface RiderModel {
+  /** Baked yeti body (textured), in the yeti's model frame at scale 1 (metres, +Z forward, feet frame y = 0). */
+  readonly body: PropPart;
+  /** Pelvis (hips bone) position in that frame: sits on the snowmobile seat. */
+  readonly hips: THREE.Vector3;
+  /** Neck position in that frame: the scarf ring goes here. */
+  readonly neck: THREE.Vector3;
+}
+
 /** The loaded prop kit, consumed by `StreetDressing`. */
 export interface PropKit {
   /** Every prop, keyed by id. */
   readonly models: Readonly<Record<PropId, PropModel>>;
   /** The cottage's footprint at scale 1, for fitting it to OSM house lots. */
   readonly houseFrame: HouseModelFrame;
-  /** The rigged yeti (`yeti.glb`) that wanders a downtown park. */
+  /** The rigged yeti (`yeti.glb`) that wanders the parks (cloned per walker). */
   readonly yeti: RiggedModel;
+  /** The yeti posed astride a snowmobile, baked once at load. */
+  readonly riderYeti: RiderModel;
 }
 
 /** Proxy (far LOD) settings per prop; props without an entry draw full detail everywhere. */
@@ -233,6 +260,23 @@ const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
   // Parked vehicles: boxy, so 4-sided lathes (boxes) on 3 bands.
   snowmobile: { segments: 4, bands: 3 },
   'snow-plow': { segments: 4, bands: 3 },
+  // Market stalls, stables and the display sleigh are now repeated across
+  // the map (market clusters, stable corners), so they need a far stand-in
+  // too: boxes in their banded colours.
+  'market-stall': { segments: 4, bands: 4 },
+  'reindeer-stable': { segments: 4, bands: 4 },
+  'display-sleigh': { segments: 4, bands: 3 },
+  // Decorated tree: a green cone with a gold tip (the star) and a ring of lights.
+  'xmas-tree': {
+    segments: 6,
+    bands: 6,
+    percentile: 0.95,
+    colors: [0x5a3b22, 0x2c5f3f, 0x9c3a30, 0x2e6644, 0x356d4a, 0xe9c25a],
+  },
+  // Signpost: a striped pole with arms; a thin 4-sided column at a distance.
+  'north-pole-signpost': { segments: 4, bands: 4 },
+  'hay-bale': { segments: 6, bands: 2 },
+  sack: { segments: 6, bands: 3 },
 };
 
 /**
@@ -291,10 +335,12 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
   const shared = createSharedMaterials();
   // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
   const load = (file: string): Promise<GLTF> => loadModelVerified(loader, `${baseUrl}models/${file}.glb`);
-  const [loaded, lods, yeti] = await Promise.all([
+  const [loaded, lods, yeti, yetiLod] = await Promise.all([
     Promise.all(PROP_IDS.map((id) => load(id))),
     Promise.all(LOD1_IDS.map((id) => load(`${id}-lod1`))),
     load('yeti'),
+    // 4k-tri copy of the rig for the riders: up to five are on screen at once.
+    load('yeti-lod1'),
   ]);
 
   const models = {} as Record<PropId, PropModel>;
@@ -302,12 +348,296 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
     const lodIndex = LOD1_IDS.indexOf(id);
     models[id] = flattenModel(id, loaded[index].scene, shared, lodIndex >= 0 ? lods[lodIndex].scene : null);
   });
+  models['elf-cottage'] = withWallTint(models['elf-cottage']);
   const cottage = models['elf-cottage'].size;
   return {
     models,
-    houseFrame: { width: cottage.x, depth: cottage.z, ridgeHeight: cottage.y * COTTAGE_RIDGE_FRACTION },
+    houseFrame: { width: cottage.x, depth: cottage.z, ridgeHeight: cottage.y * COTTAGE_RIDGE_FRACTION, height: cottage.y },
     yeti: { scene: yeti.scene, animations: yeti.animations },
+    riderYeti: bakeRiderYeti(yetiLod.scene),
   };
+}
+
+// =============================================================================
+// Cottage wall tint (per-instance colour, walls only)
+// =============================================================================
+
+/**
+ * Reference wall colour of the elf cottage (sRGB hex): the fir green its
+ * texture paints the walls with. The tint shader rescales wall texels so a
+ * texel of exactly this colour becomes the instance colour, keeping the
+ * texture's own light/dark detail (planks, shading) on the new paint.
+ */
+export const COTTAGE_WALL_COLOR = 0x2e5e45;
+
+/**
+ * A cel-shaded material that repaints the cottage's walls with the
+ * per-instance colour (`InstancedMesh.instanceColor`) and leaves everything
+ * else — snow roof, candy-stripe trim, door, windows — as authored.
+ *
+ * Wall texels are found by colour: the walls are the only strongly green
+ * surfaces on the house (green dominance g − max(r, b) in linear RGB; fir
+ * green is ~0.05, white snow and red/cream trim are ≤ 0). With
+ * `useWallAttribute` the mask comes from a per-vertex `aWall` attribute
+ * instead (the 16-triangle gable proxy, whose walls are flat vertex colour).
+ *
+ * Built as a `MeshToonMaterial` directly (with the shared toon gradient) so
+ * `toonifyScene` leaves it alone — it only converts standard materials and
+ * would drop the shader hook. Without an instance colour the shader is a
+ * no-op, so the same material is safe on any mesh.
+ */
+function createWallTintMaterial(map: THREE.Texture | null, useWallAttribute: boolean): THREE.MeshToonMaterial {
+  const material = new THREE.MeshToonMaterial({
+    map,
+    vertexColors: useWallAttribute,
+    gradientMap: getToonGradient(),
+    side: THREE.DoubleSide,
+  });
+  const reference = new THREE.Color(COTTAGE_WALL_COLOR); // sRGB hex → linear
+  const referenceLuma = 0.2126 * reference.r + 0.7152 * reference.g + 0.0722 * reference.b;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallLuma = { value: referenceLuma };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vWallTint;
+        ${useWallAttribute ? 'attribute float aWall;\nvarying float vWall;' : ''}`,
+      )
+      // Own colour handling: vertex colours as usual, but the instance
+      // colour is routed to vWallTint instead of multiplying everything.
+      .replace(
+        '#include <color_vertex>',
+        `#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+          vColor = vec4( 1.0 );
+        #endif
+        #ifdef USE_COLOR
+          vColor.rgb *= color;
+        #endif
+        #ifdef USE_INSTANCING_COLOR
+          vWallTint = instanceColor.rgb;
+        #else
+          vWallTint = vec3( 0.0 );
+        #endif
+        ${useWallAttribute ? 'vWall = aWall;' : ''}`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWallLuma;
+        varying vec3 vWallTint;
+        ${useWallAttribute ? 'varying float vWall;' : ''}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if ( vWallTint.r + vWallTint.g + vWallTint.b > 0.0 ) {
+          ${useWallAttribute
+            ? 'float wall = vWall;'
+            : 'float wall = smoothstep( 0.012, 0.04, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) );'}
+          float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+          vec3 paint = vWallTint * clamp( luma / uWallLuma, 0.35, 1.6 );
+          diffuseColor.rgb = mix( diffuseColor.rgb, paint, wall );
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => (useWallAttribute ? 'wall-tint-attr-v1' : 'wall-tint-tex-v1');
+  return material;
+}
+
+// =============================================================================
+// Cottage windows: lit rooms, some dark
+// =============================================================================
+
+/**
+ * Cottage window panes, drawn as lit (or dark) rooms: glass in the source
+ * (10 % opaque, which instancing can't sort), recoloured here as a glow
+ * panel. The build keeps them unsimplified (a uniform ratio deletes 2-tri
+ * panels) and drops the source's lit panels behind a few of them.
+ */
+const WINDOW_NODES = new Set(['elf-cottage_window_glass']);
+/**
+ * Lamp-lit room colour (sRGB #f59a3c) at a linear peak ~1.3, so the panes
+ * just bloom like the façade windows of the extruded buildings (1.55).
+ */
+const WINDOW_GLOW_COLOR = new THREE.Color(0xf59a3c).multiplyScalar(1.45);
+/** Share of walls (per house, per facing) with the lights on; each lit wall at 75–125 % brightness. */
+const WINDOW_LIT_FRACTION = 0.8;
+/** A dark room behind the glass (linear): reads as a window, not a hole. */
+const WINDOW_DARK_COLOR = new THREE.Color(0x0b1220);
+
+/**
+ * Unlit glow material for the cottage's glow part: bulbs and lanterns as
+ * usual; window panels (`aWindow` = 1) lit or dark per wall, hashed from the
+ * instance position and the panel's model-frame facing, so a street of
+ * identical cottages shows different rooms lit. One material for every
+ * tier (near, mid, far glow), so a house keeps its pattern as it swaps LOD.
+ */
+function createWindowGlowMaterial(): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uDarkWindow = { value: WINDOW_DARK_COLOR };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aWindow;\nuniform vec3 uDarkWindow;')
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        if ( aWindow > 0.5 ) {
+          #ifdef USE_INSTANCING
+            vec2 housePos = instanceMatrix[3].xz;
+          #else
+            vec2 housePos = vec2( 0.0 );
+          #endif
+          vec2 wallSide = floor( normal.xz * 1.4 + 0.5 ); // -1/0/1 per axis: which wall
+          vec3 h3 = fract( vec3( housePos.xyx + wallSide.xyx * 7.13 ) * 0.1031 );
+          h3 += dot( h3, h3.yzx + 33.33 );
+          float wallHash = fract( ( h3.x + h3.y ) * h3.z );
+          vColor.rgb = wallHash < ${WINDOW_LIT_FRACTION.toFixed(3)}
+            ? vColor.rgb * ( 0.75 + 0.5 * fract( wallHash * 37.0 ) )
+            : uDarkWindow;
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => 'cottage-window-glow-v1';
+  return material;
+}
+
+/**
+ * Swaps the cottage's textured parts and gable proxy onto wall-tint
+ * materials, and its glow parts onto the window-glow material.
+ */
+function withWallTint(model: PropModel): PropModel {
+  const windowGlow = createWindowGlowMaterial();
+  const swap = (parts: readonly PropPart[]): PropPart[] =>
+    parts.map((part) => {
+      if (part.kind === 'glow' && part.geometry.getAttribute('aWindow')) return { ...part, material: windowGlow };
+      if (part.kind !== 'textured' || !(part.material instanceof THREE.MeshStandardMaterial)) return part;
+      const material = createWallTintMaterial(part.material.map, false);
+      part.material.dispose(); // the map lives on in the tint material
+      return { ...part, material, tintable: true };
+    });
+  const proxy = model.proxy && model.proxy.geometry.getAttribute('aWall')
+    ? { ...model.proxy, material: createWallTintMaterial(null, true), tintable: true }
+    : model.proxy;
+  return { ...model, parts: swap(model.parts), lod: model.lod ? swap(model.lod) : null, proxy };
+}
+
+// =============================================================================
+// The riding yeti: skinned pose baked to static geometry
+// =============================================================================
+
+/**
+ * Bone aims for the seated pose, as world-space directions (yeti frame:
+ * +Z forward, +X the yeti's left, +Y up): thighs forward along the seat,
+ * shins down to the footrests, arms reaching forward-down to the
+ * handlebars. Each pair is (bone, child bone that sets its direction).
+ */
+const RIDER_POSE: readonly [string, string, [number, number, number]][] = [
+  ['LeftUpLeg', 'LeftLeg', [0.42, -0.18, 1]],
+  ['RightUpLeg', 'RightLeg', [-0.42, -0.18, 1]],
+  ['LeftLeg', 'LeftFoot', [0.12, -1, 0.15]],
+  ['RightLeg', 'RightFoot', [-0.12, -1, 0.15]],
+  ['LeftArm', 'LeftForeArm', [0.55, -0.55, 0.75]],
+  ['RightArm', 'RightForeArm', [-0.55, -0.55, 0.75]],
+  ['LeftForeArm', 'LeftHand', [0.15, -0.35, 1]],
+  ['RightForeArm', 'RightHand', [-0.15, -0.35, 1]],
+];
+
+/**
+ * Poses a clone of the rigged yeti astride a snowmobile and bakes the
+ * skinned result into one static, instanceable geometry (linear blend
+ * skinning on the CPU, once, at load). The source scene is not modified.
+ */
+function bakeRiderYeti(source: THREE.Object3D): RiderModel {
+  const root = cloneSkinned(source);
+  root.updateMatrixWorld(true);
+  let skinned: THREE.SkinnedMesh | null = null;
+  root.traverse((object) => {
+    if (!skinned && object instanceof THREE.SkinnedMesh) skinned = object;
+  });
+  if (!skinned) throw new Error('Yeti has no skinned mesh to bake.');
+  const mesh: THREE.SkinnedMesh = skinned;
+  const bone = (name: string): THREE.Bone => {
+    const found = mesh.skeleton.bones.find((candidate) => candidate.name === name);
+    if (!found) throw new Error(`Yeti rig has no bone ${name}.`);
+    return found;
+  };
+
+  // Aim each bone (parents first) so its child lies along the target direction.
+  const from = new THREE.Vector3();
+  const to = new THREE.Vector3();
+  const head = new THREE.Vector3();
+  const delta = new THREE.Quaternion();
+  const world = new THREE.Quaternion();
+  const parentWorld = new THREE.Quaternion();
+  for (const [name, childName, direction] of RIDER_POSE) {
+    const target = bone(name);
+    root.updateMatrixWorld(true);
+    target.getWorldPosition(head);
+    bone(childName).getWorldPosition(from).sub(head).normalize();
+    to.set(direction[0], direction[1], direction[2]).normalize();
+    delta.setFromUnitVectors(from, to);
+    target.getWorldQuaternion(world);
+    target.parent?.getWorldQuaternion(parentWorld) ?? parentWorld.identity();
+    // local' = parentWorld⁻¹ · delta · world
+    target.quaternion.copy(parentWorld.invert().multiply(delta.multiply(world)));
+  }
+  root.updateMatrixWorld(true);
+  mesh.skeleton.update();
+
+  // Linear blend skinning of positions and normals into the root frame.
+  const geometry = mesh.geometry as THREE.BufferGeometry;
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const uv = geometry.getAttribute('uv');
+  const skinIndex = geometry.getAttribute('skinIndex');
+  const skinWeight = geometry.getAttribute('skinWeight');
+  const count = position.count;
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const boneMatrices = mesh.skeleton.bones.map((b, i) =>
+    new THREE.Matrix4().multiplyMatrices(b.matrixWorld, mesh.skeleton.boneInverses[i]),
+  );
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert().multiply(mesh.matrixWorld).multiply(mesh.bindMatrixInverse);
+  const blend = new THREE.Matrix4();
+  const full = new THREE.Matrix4();
+  const normalMatrix = new THREE.Matrix3();
+  const scratch = new THREE.Matrix4();
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const elements = blend.elements;
+    elements.fill(0); // all 16 (makeScale(0,0,0) would leave w = 1 and halve the result)
+    for (let k = 0; k < 4; k++) {
+      const weight = skinWeight.getComponent(i, k);
+      if (weight === 0) continue;
+      const m = boneMatrices[skinIndex.getComponent(i, k)].elements;
+      for (let e = 0; e < 16; e++) elements[e] += m[e] * weight;
+    }
+    full.multiplyMatrices(toRoot, blend).multiply(scratch.copy(mesh.bindMatrix));
+    p.fromBufferAttribute(position, i).applyMatrix4(full);
+    positions.set([p.x, p.y, p.z], i * 3);
+    normalMatrix.getNormalMatrix(full);
+    n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+    normals.set([n.x, n.y, n.z], i * 3);
+    if (uv) uvs.set([uv.getX(i), uv.getY(i)], i * 2);
+  }
+  const baked = new THREE.BufferGeometry();
+  baked.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  baked.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  if (uv) baked.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (geometry.index) baked.setIndex(new THREE.BufferAttribute(Uint32Array.from(geometry.index.array), 1));
+
+  const hips = new THREE.Vector3();
+  const neck = new THREE.Vector3();
+  bone('Hips').getWorldPosition(hips);
+  bone('neck').getWorldPosition(neck);
+  const sourceMaterial = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+  // Own material copy (same texture): the walking yetis keep the skinned original.
+  const material = new THREE.MeshStandardMaterial({ map: sourceMaterial.map, color: sourceMaterial.color, roughness: 0.9, metalness: 0 });
+  return { body: makePart(baked, material, 'textured'), hips, neck };
 }
 
 /** Materials shared by every prop's merged parts (one program, fewer state changes). */
@@ -330,6 +660,8 @@ function createSharedMaterials(): SharedMaterials {
 interface BakedMesh {
   geometry: THREE.BufferGeometry;
   material: THREE.MeshStandardMaterial;
+  /** Source node name (e.g. one of WINDOW_NODES). */
+  name: string;
 }
 
 /**
@@ -389,7 +721,7 @@ function bakeMeshes(id: PropId, root: THREE.Object3D, clip: ClipSpec | undefined
       geometry.dispose();
       return;
     }
-    baked.push({ geometry, material });
+    baked.push({ geometry, material, name: object.name });
   });
   if (baked.length === 0) throw new Error(`Prop ${id} has no standard-material meshes.`);
   return baked;
@@ -447,14 +779,22 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
   const texturedGroups = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>();
   const flatGeometries: THREE.BufferGeometry[] = [];
   const glowGeometries: THREE.BufferGeometry[] = [];
-  for (const { geometry, material } of baked) {
+  // Cottage: tag the window panels (aWindow = 1) for the window-glow material.
+  const tagWindows = baked.some((mesh) => WINDOW_NODES.has(mesh.name));
+  for (const { geometry, material, name } of baked) {
+    const isWindow = WINDOW_NODES.has(name);
     if (material.map) {
       const list = texturedGroups.get(material) ?? [];
       list.push(geometry);
       texturedGroups.set(material, list);
-    } else if (isEmissive(material)) {
-      const glow = id === 'lamp-post' ? LAMP_GLASS_COLOR : emissiveColor(material);
-      glowGeometries.push(withVertexColor(stripToPositionNormal(geometry), glow));
+    } else if (isWindow || isEmissive(material)) {
+      const glow = id === 'lamp-post' ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : emissiveColor(material);
+      const glowGeometry = withVertexColor(stripToPositionNormal(geometry), glow);
+      if (tagWindows) {
+        const flags = new Float32Array(glowGeometry.getAttribute('position').count).fill(isWindow ? 1 : 0);
+        glowGeometry.setAttribute('aWindow', new THREE.BufferAttribute(flags, 1));
+      }
+      glowGeometries.push(glowGeometry);
     } else {
       flatGeometries.push(withVertexColor(stripToPositionNormal(geometry), material.color));
     }
@@ -501,6 +841,7 @@ function disposeUnmerged(baked: BakedMesh[], parts: readonly PropPart[]): void {
 function buildGableProxy(spec: GableSpec, rebase: THREE.Matrix4): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
+  const walls: number[] = [];
   const color = new THREE.Color();
   const quad = (a: number[], b: number[], c: number[], d: number[], hex: number): void => {
     tri(a, b, c, hex);
@@ -511,6 +852,8 @@ function buildGableProxy(spec: GableSpec, rebase: THREE.Matrix4): THREE.BufferGe
     for (const v of [a, b, c]) {
       positions.push(v[0], v[1], v[2]);
       colors.push(color.r, color.g, color.b);
+      // Wall mask for the per-instance wall tint (see createWallTintMaterial).
+      walls.push(hex === spec.wallColor ? 1 : 0);
     }
   };
   const { halfWidth: w, minZ, maxZ, eave, ridge, overhang: o, wallColor, roofColor, doorColor } = spec;
@@ -532,6 +875,7 @@ function buildGableProxy(spec: GableSpec, rebase: THREE.Matrix4): THREE.BufferGe
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('aWall', new THREE.Float32BufferAttribute(walls, 1));
   geometry.computeVertexNormals();
   geometry.applyMatrix4(rebase);
   return geometry;

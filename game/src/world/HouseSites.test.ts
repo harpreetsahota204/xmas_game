@@ -63,7 +63,29 @@ describe('findHouseSites', () => {
       // A house lot touching the kerb: a fitted cottage would sit on the road.
       { height: 8, type: 'house', footprint: rect(-60, -8.5, 6, 7.5, 0) },
     ]);
-    expect(findHouseSites(map, FRAME)).toHaveLength(0);
+    expect(findHouseSites(map, FRAME, { infill: false })).toHaveLength(0);
+  });
+
+  it('adds infill homes on open frontage, facing the street, off the road', () => {
+    // An empty street far from spawn: infill only (no OSM buildings at all).
+    const map = syntheticMap([]);
+    map.meta.spawn = [0, -1000];
+    const sites = findHouseSites(map, FRAME);
+    expect(sites.length).toBeGreaterThan(10);
+    for (const site of sites) {
+      expect(site.infill).toBe(true);
+      expect(site.buildingIndex).toBe(-1);
+      // Front faces the street: north-side homes face +z, south-side homes face -z.
+      expect(Math.sign(Math.cos(site.yaw))).toBe(site.z < 0 ? 1 : -1);
+      // Porch (front of the box) stays behind the 4.5 m road edge plus the front yard.
+      expect(Math.abs(site.z) - site.collider.halfZ).toBeGreaterThan(4.5 + 3.5);
+    }
+    // No two homes overlap.
+    for (let i = 0; i < sites.length; i++) {
+      for (let j = i + 1; j < sites.length; j++) {
+        expect(Math.hypot(sites[i].x - sites[j].x, sites[i].z - sites[j].z)).toBeGreaterThanOrEqual(13);
+      }
+    }
   });
 });
 
