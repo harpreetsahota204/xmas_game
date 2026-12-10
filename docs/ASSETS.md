@@ -60,6 +60,21 @@ peak-normalize → MP3. Sources are cached in `game/assets/.cache/audio/`
 
 The wall-hit thud is synthesized at runtime (Web Audio), not a recording.
 
+## Music
+
+18 Christmas tracks from **[Pixabay](https://pixabay.com/music/)** under the
+[Pixabay Content License](https://pixabay.com/service/license-summary/): free to use,
+including commercially, no attribution required — credited in-game anyway ("Now playing"
+card and the pause screen's Music credits). One track is picked at random per shift.
+
+- Raw downloads live in the repo-root `music/` folder (gitignored);
+  `node game/scripts/build-music.mjs` re-encodes them to 112 kbps in `game/public/music/`.
+- Credits (title, artist, Pixabay id) are in `game/assets/music.manifest.json`; titles and
+  artists were derived from Pixabay's `artist-title-ID.mp3` file names and corrected by hand.
+- **The encoded MP3s are not committed.** Pixabay forbids redistributing content on a
+  standalone basis, and files in a public repository are individually downloadable.
+  Bundled in a built game they are fine.
+
 ## Map data
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),

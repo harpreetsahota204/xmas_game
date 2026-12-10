@@ -127,7 +127,8 @@
           </div>
         </section>
 
-        <div id="controls-hint">W/S drive · A/D steer · Space slide · Shift hop / hold to glide · J gift · K coal</div>
+        <div id="now-playing" aria-live="polite" hidden><span>Now playing</span><b id="now-playing-title"></b></div>
+        <div id="controls-hint">W/S drive · A/D steer · Space slide · Shift hop / hold to glide · J gift · K coal · M music</div>
         <div id="map-attribution">Map data © OpenStreetMap contributors</div>
       </div>
 
@@ -145,6 +146,12 @@
           <h2>Paused</h2>
           <button id="resume-button" class="ink-button primary" type="button">Resume <kbd>Esc</kbd></button>
           <button id="pause-restart-button" class="ink-button" type="button">Restart shift <kbd>R</kbd></button>
+          <button id="mute-button" class="ink-button" type="button">Music on <kbd>M</kbd></button>
+          <details class="music-credits">
+            <summary>Music credits</summary>
+            <ul id="music-credit-list"></ul>
+            <p>Music from Pixabay (Pixabay Content License).</p>
+          </details>
         </div>
       </div>
 

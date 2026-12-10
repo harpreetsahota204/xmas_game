@@ -1,0 +1,185 @@
+{
+  "$comment": "Background music, one track picked at random per shift. Raw downloads (Pixabay, artist-title-ID.mp3 naming) go in the repo-root music/ folder (gitignored); scripts/build-music.mjs encodes them to public/music/. New files get draft entries (title/artist guessed from the filename) — review and correct them here. Pixabay Content License: free incl. commercial use, no attribution required; credited anyway in-game.",
+  "tracks": [
+    {
+      "id": "alex-morgan-lofi-christmas-music",
+      "file": "alex-morgan-lofi-christmas-music-552764.mp3",
+      "title": "Lofi Christmas Music",
+      "artist": "Alex Morgan",
+      "source": "Pixabay",
+      "sourceId": "552764",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "artmylife-christmas-carols",
+      "file": "artmylife-christmas-carols-647728.mp3",
+      "title": "Christmas Carols",
+      "artist": "Artmylife",
+      "source": "Pixabay",
+      "sourceId": "647728",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "aventure-christmas-lofi-chill-beat",
+      "file": "aventure-christmas-lofi-chill-beat-439850.mp3",
+      "title": "Christmas Lofi Chill Beat",
+      "artist": "Aventure",
+      "source": "Pixabay",
+      "sourceId": "439850",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "danielcarrizalez-deck-the-halls-rock",
+      "file": "danielcarrizalez-deck-the-halls-rock-314724.mp3",
+      "title": "Deck The Halls Rock",
+      "artist": "Danielcarrizalez",
+      "source": "Pixabay",
+      "sourceId": "314724",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "danyvin-christmas-lofi",
+      "file": "danyvin-christmas-lofi-636310.mp3",
+      "title": "Christmas Lofi",
+      "artist": "Danyvin",
+      "source": "Pixabay",
+      "sourceId": "636310",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "mellow_mist-jingle-bells",
+      "file": "mellow_mist-jingle-bells-631272.mp3",
+      "title": "Jingle Bells",
+      "artist": "Mellow Mist",
+      "source": "Pixabay",
+      "sourceId": "631272",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "nastelbom-jingle-bells-438926",
+      "file": "nastelbom-jingle-bells-438926.mp3",
+      "title": "Jingle Bells",
+      "artist": "Nastelbom",
+      "source": "Pixabay",
+      "sourceId": "438926",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "nastelbom-jingle-bells-454754",
+      "file": "nastelbom-jingle-bells-454754.mp3",
+      "title": "Jingle Bells",
+      "artist": "Nastelbom",
+      "source": "Pixabay",
+      "sourceId": "454754",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "openmindaudio-christmas-lofi-study-night",
+      "file": "openmindaudio-christmas-lofi-study-night-620519.mp3",
+      "title": "Christmas Lofi Study Night",
+      "artist": "Openmindaudio",
+      "source": "Pixabay",
+      "sourceId": "620519",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "phantasticbeats-its-christmas-time",
+      "file": "phantasticbeats-its-christmas-time-12904.mp3",
+      "title": "Its Christmas Time",
+      "artist": "Phantasticbeats",
+      "source": "Pixabay",
+      "sourceId": "12904",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "sigmamusicart-christmas-lofi-music",
+      "file": "sigmamusicart-christmas-lofi-music-269177.mp3",
+      "title": "Christmas Lofi Music",
+      "artist": "Sigmamusicart",
+      "source": "Pixabay",
+      "sourceId": "269177",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "the_mountain-jingle-bells",
+      "file": "the_mountain-jingle-bells-449466.mp3",
+      "title": "Jingle Bells",
+      "artist": "The Mountain",
+      "source": "Pixabay",
+      "sourceId": "449466",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "trueartmusicstudio-jingle-bells",
+      "file": "trueartmusicstudio-jingle-bells-173418.mp3",
+      "title": "Jingle Bells",
+      "artist": "Trueartmusicstudio",
+      "source": "Pixabay",
+      "sourceId": "173418",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "twisterium-christmas-tune",
+      "file": "twisterium-christmas-tune-645249.mp3",
+      "title": "Christmas Tune",
+      "artist": "Twisterium",
+      "source": "Pixabay",
+      "sourceId": "645249",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "viacheslavstarostin-christmas-deck-the-halls-christmas-music",
+      "file": "viacheslavstarostin-christmas-deck-the-halls-christmas-music-444585.mp3",
+      "title": "Christmas Deck The Halls Christmas Music",
+      "artist": "Viacheslavstarostin",
+      "source": "Pixabay",
+      "sourceId": "444585",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "viacheslavstarostin-jingle-bells",
+      "file": "viacheslavstarostin-jingle-bells-645440.mp3",
+      "title": "Jingle Bells",
+      "artist": "Viacheslavstarostin",
+      "source": "Pixabay",
+      "sourceId": "645440",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "zephiramusic-christmas-lofi",
+      "file": "zephiramusic-christmas-lofi-599786.mp3",
+      "title": "Christmas Lofi",
+      "artist": "Zephiramusic",
+      "source": "Pixabay",
+      "sourceId": "599786",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "zephiramusic-lofi-christmas",
+      "file": "zephiramusic-lofi-christmas-613825.mp3",
+      "title": "Lofi Christmas",
+      "artist": "Zephiramusic",
+      "source": "Pixabay",
+      "sourceId": "613825",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    }
+  ]
+}
