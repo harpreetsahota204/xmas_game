@@ -91,6 +91,34 @@ Verified on `836dd64`: tsc clean (incl. noUnusedLocals/Parameters), production b
 Evidence frames: `artifacts/captures/noir-full/` (gitignored, regenerate with
 `node game/scripts/capture-drive.mjs`).
 
+## Physics pass (P1) — in flight
+
+User decisions (2026-12-09): articulated rig (Rudolph tractor + sleigh trailer);
+"the sleigh just slides — Santa magic" (low-grip free sliding, handbrake swings it
+wider); weight transfer + lean; one jump button = tap hop + ramps + hold-to-glide
+(drains a magic gauge, later the Christmas Spirit meter); icy wall bounces;
+gameified meters (slide distance, airtime, bounces, session bests).
+Rapier owns the static world for queries now and thrown gifts/coal in M2; the
+sleigh stays a custom kinematic vehicle.
+
+- [x] `entities/Sleigh.ts` articulated rig *(worker D)* — commit `1860c19`
+- [x] `systems/PhysicsWorld.ts` Rapier queries *(worker E)* — commit `d2e70a5`
+- [x] Integration, stunt meters, HUD, camera shake, Shift/handbrake input fix —
+      commit `7f1f0e3`. Verified in-game: 16 m slide, 0.9 s air, 2 bounces, 60 fps.
+- [x] Camera spring-arm occlusion in `ChaseCamera.ts` (uncommitted; one-line Game
+      wiring pending the model worker).
+
+## Hero models
+
+- Tripo: key valid but **0 API credits**; the user's Studio task is not visible to
+  the API key. Not used.
+- Source: **Grab3D (CC0)**. santa (user's rigged download), sleigh (stylized),
+  rudolph (low-poly stag), gift, coal. Pipeline: `game/scripts/build-models.mjs`
+  (60 MB → 1.1 MB). Credits: `docs/ASSETS.md`. Commit `8486e8b`.
+- [ ] Fit models onto the rig (seated Santa, nose, 12 fps stepped gallop)
+      *(worker F, in flight)*.
+- Coal model is a pile; a single throwable lump is needed for M2.
+
 ## Known limitations / next
 
 - Key-jump is a 0.63 s hop; long air comes from ramps. Tune if it feels short.
@@ -114,3 +142,20 @@ Evidence frames: `artifacts/captures/noir-full/` (gitignored, regenerate with
 1. Scaffold `game/` via the gameplay-systems template; commit.
 2. Launch M1-1 and M1-2 workers with file-ownership contracts.
 3. Lead builds world + integration; typecheck; dev-server evidence pass.
+
+## Playtest log (feel locked by the user)
+
+Format: each round asks multiple-choice feel questions (technical term +
+plain English, no recommendation). Locked = user rated it right; do not
+retune without a new playtest.
+
+- **Round 1** — locked: steering (yaw rate), trailer slide, handbrake, wall
+  restitution. Changed: hop, glide, camera distance, stunt meter juice.
+- **Air follow-ups** — sleigh flies in line behind Rudolph (magic tow), air
+  steering at full strength; Rudolph holds a flying pose (no gallop in air).
+- **Round 2** — locked: air control, landing transition, camera framing,
+  Rudolph air pose, Magic economy. Changed: hop (→ 9.6 impulse), glide
+  (→ ~6.7 s), sounds (→ no melody; then real CC0 recordings), fewer notices.
+- **Round 3** — locked: hop (0.8 s, ~1.9 m), glide (~6.7 s), bell timbre,
+  notice frequency, audio mix. Changed: ride jingle 50 → ~30 BPM with ±25 %
+  interval jitter (measured 32 BPM, gaps 1.6–2.3 s).

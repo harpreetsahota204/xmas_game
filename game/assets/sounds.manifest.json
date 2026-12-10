@@ -5,7 +5,7 @@
   "cues": [
     {
       "id": "ride",
-      "use": "Harness bells while driving (50 BPM, quiet)",
+      "use": "Harness bells while driving (~30 BPM, jittered, quiet)",
       "takes": ["sleighbell1_hit_1", "sleighbell1_hit_2", "sleighbell1_hit_3", "sleighbell1_hit_quiet"],
       "maxSeconds": 0.9,
       "peakDb": -3
