@@ -235,6 +235,9 @@ interface StaticEntry {
  * Create with {@link PhysicsWorld.create}; feed it the merged building
  * geometry with {@link PhysicsWorld.addStaticMesh}.
  */
+/** Air drag on thrown items (1/s); Throwables compensates for it when it aims. */
+export const DYNAMIC_BALL_LINEAR_DAMPING = 0.05;
+
 export class PhysicsWorld {
   /** The Rapier world: owns the static colliders and (from M2) dynamic bodies. */
   private readonly world: RAPIER.World;
@@ -657,7 +660,7 @@ export class PhysicsWorld {
         .setTranslation(position.x, position.y, position.z)
         .setLinvel(velocity.x, velocity.y, velocity.z)
         .setAngvel({ x: velocity.z * 0.6, y: 2, z: -velocity.x * 0.6 }) // tumble along the throw
-        .setLinearDamping(0.05)
+        .setLinearDamping(DYNAMIC_BALL_LINEAR_DAMPING)
         .setAngularDamping(0.4)
         .setCcdEnabled(true),
     );

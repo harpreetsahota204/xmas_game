@@ -65,6 +65,8 @@ export interface HudShiftState {
   /** Nearest undelivered house relative to the camera: bearing (rad, 0 = ahead, + = right) and distance (m). */
   nearest: { bearing: number; distance: number } | null;
   throwReady: boolean;
+  /** Aim lock: the item the locked house wants (its key glows), or null when no throw would be guided. */
+  throwLock: ThrowItem | null;
 }
 
 export class Hud {
@@ -88,6 +90,9 @@ export class Hud {
   private readonly comboValue = this.getElement('#combo-value');
   private readonly throwGift = this.getElement('#throw-gift');
   private readonly throwCoal = this.getElement('#throw-coal');
+  /** Phone throw buttons: they glow with the aim lock like the key plates. */
+  private readonly touchGift = this.getElement('#touch-gift');
+  private readonly touchCoal = this.getElement('#touch-coal');
   private readonly loadingScreen = this.getElement('#loading-screen');
   private readonly pauseScreen = this.getElement('#pause-screen');
   private readonly resultsScreen = this.getElement('#results-screen');
@@ -154,6 +159,11 @@ export class Hud {
     } else {
       this.banner('Wasted a gift on a naughty kid', 'delivery-bad');
     }
+  }
+
+  /** Shows an alarm banner (Bad Santa's arrival and theft) in the loud delivery-sin style. */
+  showAlert(text: string): void {
+    this.banner(text, 'delivery-sin');
   }
 
   /** Shows a missed-throw nudge. */
@@ -267,6 +277,10 @@ export class Hud {
 
     this.throwGift.classList.toggle('cooling', !shift.throwReady);
     this.throwCoal.classList.toggle('cooling', !shift.throwReady);
+    this.throwGift.classList.toggle('locked', shift.throwLock === 'gift');
+    this.throwCoal.classList.toggle('locked', shift.throwLock === 'coal');
+    this.touchGift.classList.toggle('locked', shift.throwLock === 'gift');
+    this.touchCoal.classList.toggle('locked', shift.throwLock === 'coal');
   }
 
   /** Needle angle for a speed, clamped to the dial. */

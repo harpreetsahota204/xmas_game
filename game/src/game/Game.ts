@@ -141,7 +141,7 @@ export class Game {
   /** Shift HUD state, reused every frame. */
   private readonly shiftHud: HudShiftState = {
     timeLeft: 0, shiftSeconds: 0, score: 0, comboMultiplier: 1,
-    niceLeft: 0, naughtyLeft: 0, nearest: null, throwReady: true,
+    niceLeft: 0, naughtyLeft: 0, nearest: null, throwReady: true, throwLock: null,
   };
   private readonly nearestHud = { bearing: 0, distance: 0 };
   private readonly loop = new Loop(
@@ -333,6 +333,7 @@ export class Game {
           delivered: house.delivered,
           target: [house.target.x, house.target.z],
           lot: house.lot,
+          locked: house === this.route.lockedHouse,
         }));
     }
     this.publishDiagnostics();
@@ -449,6 +450,9 @@ export class Game {
       gliding: this.sleigh.isGliding,
     });
     this.route.update(animDelta, this.elapsed);
+    // Aim lock: ring the doorstep a throw released now would be guided to.
+    this.scratchVelocity.set(this.sleigh.velocityX, 0, this.sleigh.velocityZ);
+    this.route.setLocked(this.throwables.aimTarget(this.sleigh.position, this.scratchVelocity, this.sleigh.heading));
     this.guideLights?.update(delta, this.elapsed, this.sleigh, !this.reducedMotion);
     this.updateMinimap(delta);
     // Harness bells jingle with speed while on the ground.
@@ -551,6 +555,8 @@ export class Game {
     hud.score = this.run.score;
     hud.comboMultiplier = this.run.comboMultiplier;
     hud.throwReady = this.throwables.ready;
+    const locked = this.route.lockedHouse;
+    hud.throwLock = locked ? (locked.household === 'nice' ? 'gift' : 'coal') : null;
     hud.niceLeft = 0;
     hud.naughtyLeft = 0;
     let nearestDistance = Infinity;

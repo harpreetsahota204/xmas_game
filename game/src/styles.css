@@ -356,6 +356,31 @@ body {
   opacity: 0.5;
 }
 
+/* Aim lock: the key for the item the locked house wants glows and bobs ("throw now, this one"). */
+.throw-key.locked,
+.touch-key.locked {
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 0 3px var(--ink), 0 0 16px 4px rgba(255, 214, 120, 0.85);
+  animation: lock-pulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes lock-pulse {
+  from {
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    transform: translateY(-4px) scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .throw-key.locked,
+  .touch-key.locked {
+    animation: none;
+  }
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
