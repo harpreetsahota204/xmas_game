@@ -40,6 +40,26 @@ Grab3D publishes provenance for each model. Models marked AI-assisted in the
 table above are flagged as AI-generated content by Grab3D. Store fronts that require AI disclosure (e.g. Steam) need
 this noted.
 
+## Sound effects
+
+All bell sounds are studio recordings from **[VSCO 2: Community Edition](https://github.com/sgossner/VSCO-2-CE)**
+by Versilian Studios, **CC0 1.0** (public domain). Processed copies live in
+`game/public/sfx/` and are regenerated with `node game/scripts/build-sounds.mjs`
+(requires ffmpeg): trim lead-in silence → cap length with a fade → mono →
+peak-normalize → MP3. Sources are cached in `game/assets/.cache/audio/`
+(gitignored). Cue ↔ take mapping lives in `game/assets/sounds.manifest.json`.
+
+| Cue | Use | Source takes (VSCO-2-CE `Miscellania Raw/Misc 2/`) |
+|---|---|---|
+| `ride` | Harness bells while driving (50 BPM) | `sleighbell1_hit_1`, `_hit_2`, `_hit_3`, `_hit_quiet` |
+| `stunt1` | Nice stunt | `sleighbell2_hit_1`, `sleighbell2_hit_2` |
+| `stunt2` | Great stunt | `sleighbell2_hit_loud`, `sleighbell1_hit_loud_1` |
+| `stunt3` | Santa-stic stunt | `sleighbell1_shake1` |
+| `best` | Notable new best | `sleighbell2_shake1` |
+| `rattle` | Hard wall hit | `sleighbell1_hit_loud_2` |
+
+The wall-hit thud is synthesized at runtime (Web Audio), not a recording.
+
 ## Map data
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
