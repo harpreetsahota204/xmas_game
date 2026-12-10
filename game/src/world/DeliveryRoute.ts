@@ -57,7 +57,7 @@ export const DEFAULT_DELIVERY_ROUTE_TUNING: DeliveryRouteTuning = {
   maxSetback: 12,
   minSpacing: 60,
   firstHouseMaxDistance: 120,
-  hitRadius: 4.5,
+  hitRadius: 3.5, // playtest round 4: throwing felt too easy
 };
 
 /** Beacon colours (muted Technicolor, see DESIGN art direction). */

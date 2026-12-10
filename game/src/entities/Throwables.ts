@@ -7,12 +7,14 @@ import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
 /**
  * Thrown gifts and coal: Rapier rigid bodies with a light aim assist.
  *
- * A throw is a ballistic lob from Santa's seat. Under light aim assist
- * (user decision, DESIGN.md "Controls") the throw is solved to land on the
- * nearest undelivered house only if that house is roughly ahead of the
- * sleigh; otherwise it is a free lob forward that can miss. Bodies tumble,
- * bounce off walls and land on the snow; on landing (or contact near the
- * ground) the landing point is hit-tested against the route.
+ * A throw is a lob from Santa's seat: the sleigh's momentum plus a fixed
+ * toss (speed and arc). Light aim assist (user decision, DESIGN.md
+ * "Controls") only turns the toss toward the nearest undelivered house if it
+ * is roughly ahead; it does NOT solve the arc. Where the item lands therefore
+ * depends on speed and release timing — the player must lead the target, the
+ * Paperboy skill (playtest round 4: the old perfect ballistic solve made
+ * throwing "too easy"). Bodies tumble, bounce off walls and land on the snow;
+ * the first touchdown point is hit-tested against the route.
  *
  * Owned by Game: `throw()` on J/K, `update()` after `physics.step()`, which
  * returns the landings for the run rules and feedback to consume.
@@ -32,13 +34,10 @@ export interface ThrowTuning {
   assistRange: number;
   /** Assist cone half-angle around the sleigh's travel direction (rad). */
   assistAngle: number;
-  /** Lob flight time per metre to the target (s/m), clamped below. */
-  flightSecondsPerMetre: number;
-  minFlightSeconds: number;
-  maxFlightSeconds: number;
-  /** Free-lob (no target) forward speed added to the sleigh's (m/s) and upward speed (m/s). */
-  freeLobForward: number;
-  freeLobUp: number;
+  /** Horizontal toss speed added to the sleigh's momentum (m/s). */
+  tossSpeed: number;
+  /** Upward toss speed (m/s); with the release height this fixes the flight time (~1.5 s). */
+  tossUp: number;
   /** Height above the sleigh's ground point where throws start (Santa's hands, m). */
   releaseHeight: number;
   /** Seconds between throws. */
@@ -51,20 +50,15 @@ export interface ThrowTuning {
 
 export const DEFAULT_THROW_TUNING: ThrowTuning = {
   assistRange: 45,
-  assistAngle: THREE.MathUtils.degToRad(55),
-  flightSecondsPerMetre: 0.035,
-  minFlightSeconds: 0.45,
-  maxFlightSeconds: 1.1,
-  freeLobForward: 6,
-  freeLobUp: 7,
+  assistAngle: THREE.MathUtils.degToRad(30),
+  tossSpeed: 9,
+  tossUp: 6,
   releaseHeight: 2.4,
   cooldownSeconds: 0.35,
   maxActive: 8,
   lingerSeconds: 1.2,
 };
 
-/** Gravity used by Rapier (PhysicsWorld creates the world with -9.81). */
-const GRAVITY = 9.81;
 /** Item collision radii (m): gift box ~0.6 m, coal lump ~0.45 m — oversized for readability. */
 const GIFT_RADIUS = 0.32;
 const COAL_RADIUS = 0.25;
@@ -94,6 +88,7 @@ interface LiveItem {
 
 const scratchVelocity = new THREE.Vector3();
 const scratchForward = new THREE.Vector3();
+const scratchToss = new THREE.Vector3();
 const scratchQuaternion = new THREE.Quaternion();
 
 export class Throwables {
@@ -158,20 +153,16 @@ export class Throwables {
     else scratchForward.set(Math.sin(heading), 0, -Math.cos(heading));
     const target = this.route.findAssistTarget(origin, scratchForward, t.assistRange, t.assistAngle);
 
+    // Toss direction: toward the assist target if there is one, else forward.
     if (target) {
-      // Ballistic solve: land on the target after T seconds under gravity.
-      const distance = Math.hypot(target.target.x - origin.x, target.target.z - origin.z);
-      const flight = THREE.MathUtils.clamp(distance * t.flightSecondsPerMetre, t.minFlightSeconds, t.maxFlightSeconds);
-      scratchVelocity.set(
-        (target.target.x - origin.x) / flight,
-        (target.target.y + 0.3 - origin.y) / flight + 0.5 * GRAVITY * flight,
-        (target.target.z - origin.z) / flight,
-      );
+      scratchToss.set(target.target.x - origin.x, 0, target.target.z - origin.z).normalize();
     } else {
-      // Free lob: carry the sleigh's momentum plus a forward/up toss.
-      scratchVelocity.copy(sleighVelocity).addScaledVector(scratchForward, t.freeLobForward);
-      scratchVelocity.y = t.freeLobUp;
+      scratchToss.copy(scratchForward);
     }
+    // Momentum + fixed toss: the arc is never solved, so landing depends on
+    // speed and release timing.
+    scratchVelocity.copy(sleighVelocity).addScaledVector(scratchToss, t.tossSpeed);
+    scratchVelocity.y = t.tossUp;
 
     const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;
     const handle = this.physics.addDynamicBall(origin, scratchVelocity, radius, item === 'gift' ? 0.35 : 0.1);
