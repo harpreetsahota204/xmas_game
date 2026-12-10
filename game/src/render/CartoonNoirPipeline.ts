@@ -64,16 +64,18 @@ export interface CartoonNoirOptions {
 export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
   // Near-black warm ink, like the reference's hand-inked borders.
   inkColor: new THREE.Color(0x120d0a),
-  // Wider sample spacing widens the detected edge band, giving the bold
-  // 3–5 px brush lines of the reference (docs/art/cartoon-noir-reference.jpg)
-  // instead of hairlines.
-  inkThickness: 2.4,
+  // Sample spacing sets line weight. 2.4 px read as bold brush lines on
+  // buildings but swallowed small and detailed models into black blobs
+  // (playtest round 4), so lines are thinner and also thin with distance
+  // (see the composite shader).
+  inkThickness: 1.3,
   // A 12 % depth discontinuity reads as a separate object (e.g. a sleigh in
   // front of a wall 1+ m behind it at 8 m distance), while planes give ~0.
   depthEdgeThreshold: 0.12,
-  // |n1 - n2| of 0.28 is roughly a 16 degree change in surface orientation:
-  // inks building corners, cornices and prop creases like the reference.
-  normalEdgeThreshold: 0.28,
+  // |n1 - n2| of 0.45 is roughly a 26 degree change in surface orientation:
+  // still inks building corners and prop creases, but no longer every facet
+  // of dense models (Santa's 20k-tri mesh was inked solid at 0.28).
+  normalEdgeThreshold: 0.45,
   inkFadeStart: 140,
   inkFadeEnd: 480,
   // Tuned by measuring frames against the reference (saturation ~0.27,
@@ -167,11 +169,14 @@ const COMPOSITE_FRAGMENT_SHADER = /* glsl */ `
     vec3 color = texture2D(tColor, vUv).rgb;
 
     // ===== 1. Ink edges (screen-space, from the normal + depth prepass) =====
-    vec2 dx = vec2(texelSize.x * inkOffset, 0.0);
-    vec2 dy = vec2(0.0, texelSize.y * inkOffset);
+    // Lines thin with distance: full weight within ~12 m, half by ~60 m, so
+    // far objects keep their shape instead of turning into ink blobs.
+    float dC  = viewDistance(vUv);
+    float weight = mix(1.0, 0.5, smoothstep(12.0, 60.0, dC));
+    vec2 dx = vec2(texelSize.x * inkOffset * weight, 0.0);
+    vec2 dy = vec2(0.0, texelSize.y * inkOffset * weight);
 
     // 3x3 neighbourhood: centre, 4 axis and 4 diagonal taps.
-    float dC  = viewDistance(vUv);
     float dL  = viewDistance(vUv - dx);
     float dR  = viewDistance(vUv + dx);
     float dD  = viewDistance(vUv - dy);
