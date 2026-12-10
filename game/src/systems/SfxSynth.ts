@@ -2,16 +2,14 @@
  * Procedural Christmas sound effects synthesized with the Web Audio API — no
  * audio files, so they cost nothing to download.
  *
- * Two voices carry the festive read (playtest: generic chimes weren't
- * Christmassy enough):
+ * Two voices carry the festive read (playtest: wanted a short jingle-bell
+ * sound, not a tune, and nothing that gets annoying when repeated):
  *
  * - **Sleigh bells**: a "shake" of several tiny bell strikes, each a burst of
  *   high-passed noise plus a few inharmonic high partials with a fast decay.
- *   Rings softly while the sleigh moves (rate follows speed) and accents
- *   bounces and stunts.
- * - **Jingle Bells melody** (James Lord Pierpont, 1857 — public domain) on a
- *   celesta-like bell voice. Better stunts play longer phrases of the tune;
- *   a new best plays the full "jingle all the way" line.
+ *   Rings gently while the sleigh moves (~50 BPM) and voices stunt cues.
+ * - **Handbell**: a single tuned bell ring layered on bigger stunts, so a
+ *   better stunt sounds richer rather than longer.
  *
  * The Game calls these from gameplay events; recorded or generated audio can
  * replace them later behind the same methods. Browsers block audio until a
@@ -22,49 +20,28 @@
 /** Master volume (0..1); stunts and the ride jingle are frequent, so keep it gentle. */
 const MASTER_GAIN = 0.35;
 
-/** Note frequencies (Hz) used by the Jingle Bells phrases (C major, 5th octave). */
-const NOTE = { C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99 } as const;
-
-/** One melody note: pitch and duration in beats. */
-type MelodyNote = readonly [frequency: number, beats: number];
-
-/** "Jin-gle bells" — the opening three-note motif. */
-const MOTIF: readonly MelodyNote[] = [
-  [NOTE.E5, 0.5],
-  [NOTE.E5, 0.5],
-  [NOTE.E5, 1],
-];
-/** "Jin-gle all the way" — the resolving line. */
-const ALL_THE_WAY: readonly MelodyNote[] = [
-  [NOTE.E5, 0.5],
-  [NOTE.G5, 0.5],
-  [NOTE.C5, 0.75],
-  [NOTE.D5, 0.25],
-  [NOTE.E5, 1.5],
-];
+/** Handbell pitches (Hz): G5 and D6, a perfect fifth — bright but restful. */
+const HANDBELL_LOW_HZ = 783.99;
+const HANDBELL_HIGH_HZ = 1174.66;
 
 /**
- * Phrase per stunt tier: tier 0 is a two-note "jin-gle", tier 1 the motif,
- * tier 2 the motif twice, tier 3 the whole opening line.
+ * Handbell partials: tuned handbells ring a strong fundamental and a
+ * prominent 3rd harmonic (the "twelfth"), with a faint high shimmer.
  */
-const TIER_PHRASES: readonly (readonly MelodyNote[])[] = [
-  MOTIF.slice(0, 2),
-  MOTIF,
-  [...MOTIF, ...MOTIF],
-  [...MOTIF, ...MOTIF, ...ALL_THE_WAY],
+const HANDBELL_PARTIALS: readonly (readonly [ratio: number, level: number, decay: number])[] = [
+  [1, 0.3, 1.4],
+  [3, 0.1, 0.6],
+  [5.4, 0.03, 0.25],
 ];
 
-/** Melody tempo: seconds per beat (~200 bpm — brisk, like a sleigh ride). */
-const BEAT_SECONDS = 0.3;
-
-/** Ride jingle: shakes per second at top speed (roughly one per hoof-fall pair). */
-const RIDE_SHAKES_PER_SECOND = 3.2;
+/** Ride jingle: shakes per second at top speed — 50 BPM, a gentle sway (playtest). */
+const RIDE_SHAKES_PER_SECOND = 50 / 60;
 /** Speed (m/s) below which the harness bells fall silent. */
 const RIDE_MIN_SPEED = 2;
 /** Speed (m/s) at which the ride jingle reaches its full rate and level. */
 const RIDE_FULL_SPEED = 22;
 /** Ride jingle level relative to stunt sounds — ambience, not a cue. */
-const RIDE_LEVEL = 0.22;
+const RIDE_LEVEL = 0.16;
 
 /** Sleigh-bell partial ratios (inharmonic, like small cast bells) and levels. */
 const BELL_PARTIALS: readonly (readonly [ratio: number, level: number])[] = [
@@ -105,36 +82,38 @@ export class SfxSynth {
     const pace = Math.min(speed / RIDE_FULL_SPEED, 1);
     this.rideTimer -= deltaSeconds;
     if (this.rideTimer <= 0) {
-      this.rideTimer = 1 / (RIDE_SHAKES_PER_SECOND * (0.5 + 0.5 * pace));
-      this.shake(0, 2, RIDE_LEVEL * (0.4 + 0.6 * pace));
+      this.rideTimer = 1 / (RIDE_SHAKES_PER_SECOND * (0.7 + 0.3 * pace));
+      this.shake(0, 3, RIDE_LEVEL * (0.4 + 0.6 * pace));
     }
   }
 
   /**
-   * Plays a stunt-banked cue: a Jingle Bells phrase, longer for better
-   * ratings, over a sleigh-bell shake.
+   * Plays a stunt cue: one short sleigh-bell shake; tier 2 adds a handbell,
+   * tier 3 a second handbell a fifth above. Richer, never longer.
    *
-   * @param tier - Stunt rating 0..3.
+   * @param tier - Stunt rating 1..3 (the Game only announces rated stunts).
    */
   stunt(tier: number): void {
-    const phrase = TIER_PHRASES[Math.max(0, Math.min(tier, TIER_PHRASES.length - 1))];
-    this.shake(0, 3 + tier * 2, 0.6);
-    this.melody(phrase);
+    this.shake(0, 5, 0.55);
+    if (tier >= 2) this.handbell(HANDBELL_LOW_HZ, 0.02);
+    if (tier >= 3) this.handbell(HANDBELL_HIGH_HZ, 0.16);
   }
 
-  /** Plays the new-best cue: the full opening line with a long bell flourish. */
+  /** Plays the new-best cue: a fuller shake with both handbells. */
   best(): void {
-    this.shake(0, 10, 0.8);
-    this.melody(TIER_PHRASES[TIER_PHRASES.length - 1]);
+    this.shake(0, 7, 0.65);
+    this.handbell(HANDBELL_LOW_HZ, 0.02);
+    this.handbell(HANDBELL_HIGH_HZ, 0.16);
   }
 
   /**
-   * Plays a wall bounce: a soft snowbank thud plus a rattle of the harness
-   * bells, both scaled by impact strength.
+   * Plays a wall bounce: a soft snowbank thud scaled by impact strength,
+   * plus a rattle of the harness bells for announced (hard) hits.
    *
    * @param strength - 0..1 impact strength.
+   * @param rattle - Whether to add the bell rattle (hard, announced hits).
    */
-  bounce(strength: number): void {
+  bounce(strength: number, rattle: boolean): void {
     const ctx = this.context;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
@@ -149,7 +128,7 @@ export class SfxSynth {
     osc.connect(gain).connect(this.master);
     osc.start(now);
     osc.stop(now + 0.3);
-    this.shake(0.01, 3 + Math.round(strength * 4), 0.35 + 0.5 * strength);
+    if (rattle) this.shake(0.01, 3 + Math.round(strength * 3), 0.3 + 0.4 * strength);
   }
 
   /** Removes listeners and closes the audio context. */
@@ -177,15 +156,6 @@ export class SfxSynth {
       this.noise = buffer;
     }
     if (this.context.state === 'suspended') void this.context.resume();
-  }
-
-  /** Schedules a melody phrase on the celesta voice, starting now. */
-  private melody(phrase: readonly MelodyNote[]): void {
-    let time = 0;
-    for (const [frequency, beats] of phrase) {
-      this.celesta(frequency, time, Math.max(0.25, beats * BEAT_SECONDS * 1.4));
-      time += beats * BEAT_SECONDS;
-    }
   }
 
   /**
@@ -237,19 +207,12 @@ export class SfxSynth {
     }
   }
 
-  /**
-   * One celesta-like note for the melody: a sine fundamental, a soft octave
-   * and a bright 4th-harmonic "ping" that decays faster than the body.
-   */
-  private celesta(frequency: number, delaySeconds: number, decaySeconds: number): void {
+  /** One handbell ring: tuned partials (see HANDBELL_PARTIALS) with long decay. */
+  private handbell(frequency: number, delaySeconds: number): void {
     const ctx = this.context;
     if (!ctx || !this.master) return;
     const start = ctx.currentTime + delaySeconds;
-    for (const [ratio, level, decay] of [
-      [1, 0.32, decaySeconds],
-      [2, 0.1, decaySeconds * 0.6],
-      [4, 0.06, decaySeconds * 0.25],
-    ] as const) {
+    for (const [ratio, level, decay] of HANDBELL_PARTIALS) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';

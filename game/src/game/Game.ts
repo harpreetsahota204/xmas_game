@@ -36,6 +36,10 @@ const MOON_OFFSET = new THREE.Vector3(60, 90, 40);
 
 /** Wall normals steeper than this (|n.y|) are roofs/floors, not walls to bounce off. */
 const MAX_WALL_NORMAL_Y = 0.7;
+/** Minimum seconds between announcements (stunt or bounce popup + sound). */
+const ANNOUNCE_COOLDOWN_SECONDS = 2;
+/** Wall impacts below this speed (m/s) thud quietly with no popup. */
+const BOUNCE_ANNOUNCE_SPEED = 9;
 /** Camera trauma per m/s of impact speed (a 25 m/s hit ≈ full shake). */
 const TRAUMA_PER_IMPACT_SPEED = 1 / 25;
 
@@ -63,6 +67,8 @@ export class Game {
   private readonly hud = new Hud();
   private readonly stunts = new StuntTracker();
   private readonly sfx = new SfxSynth();
+  /** Elapsed time (s) before which no new popup/sound is announced. */
+  private nextAnnounceAt = 0;
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
   private snow: Snowfall;
   private readonly world: WorldBuild;
@@ -216,11 +222,15 @@ export class Game {
       sliding: this.sleigh.isSliding,
       airborne: this.sleigh.isAirborne,
     });
-    // Audio feedback for a stunt that just banked (the HUD reads it too).
+    // Announce only rated stunts (Nice and up), outside the cooldown, so
+    // feedback stays special (playtest: popups and sounds were too frequent).
+    // Unrated stunts still update the live counter and bests panel silently.
     const banked = this.stunts.banked;
-    if (banked) {
+    if (banked && banked.tier >= 1 && this.elapsed >= this.nextAnnounceAt) {
+      this.hud.showBanked(banked);
       if (banked.best) this.sfx.best();
       else this.sfx.stunt(banked.tier);
+      this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
     }
     this.physics.step(delta);
     this.updateMoonLight();
@@ -276,9 +286,15 @@ export class Game {
     const impact = this.sleigh.resolveCollision(index, safeX, safeZ, normal.x / length, normal.z / length);
     if (this.stunts.recordImpact(impact)) {
       const strength = Math.min(0.85, impact * TRAUMA_PER_IMPACT_SPEED);
-      this.hud.showBounce();
+      // Every counted bounce shakes the camera and thuds; only hard hits
+      // outside the cooldown get the popup and bell rattle.
       this.chaseCamera.addTrauma(strength);
-      this.sfx.bounce(strength);
+      const announce = impact >= BOUNCE_ANNOUNCE_SPEED && this.elapsed >= this.nextAnnounceAt;
+      this.sfx.bounce(strength, announce);
+      if (announce) {
+        this.hud.showBounce();
+        this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
+      }
     }
   }
 
@@ -410,6 +426,7 @@ export class Game {
   /** Restores the starting state: spawn, camera, clock, ramp cooldowns. */
   private resetRun(): void {
     this.elapsed = 0;
+    this.nextAnnounceAt = 0;
     this.complete = false;
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
