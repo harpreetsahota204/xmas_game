@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadModelVerified } from '../utils/loadModel';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 /**
@@ -40,7 +41,8 @@ export async function loadSleighModels(baseUrl: string): Promise<SleighModels> {
   // The optimized GLBs use EXT_meshopt_compression + KHR_mesh_quantization.
   loader.setMeshoptDecoder(MeshoptDecoder);
   const [sleigh, rudolph, santa] = await Promise.all(
-    ['sleigh', 'rudolph', 'santa'].map((id) => loader.loadAsync(`${baseUrl}models/${id}.glb`)),
+    // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
+    ['sleigh', 'rudolph', 'santa'].map((id) => loadModelVerified(loader, `${baseUrl}models/${id}.glb`)),
   );
   return { sleigh: sleigh.scene, rudolph: rudolph.scene, santa: santa.scene };
 }
