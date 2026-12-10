@@ -14,9 +14,11 @@
  * - **Pitch/level variation**: each play nudges playback rate (±4%) and
  *   level, so even a single take never sounds machine-identical.
  *
- * Browsers block audio until a user gesture: files are fetched immediately,
- * but the AudioContext is created and the files decoded on the first key or
- * pointer press (see unlock()).
+ * Browsers block audio until a user gesture. The AudioContext is created
+ * (suspended) and every take decoded while the page loads, off the input
+ * path: creating it inside the first key press stalled that frame ~150 ms
+ * (the round-5 "hitches"). The first key or pointer press only resumes it
+ * (see unlock()); nothing is scheduled until it is running.
  *
  * Called by: Game (gameplay events + per-frame ride jingle).
  */
@@ -64,6 +66,8 @@ export class SoundEffects {
   /** @param baseUrl - Vite BASE_URL, so the game works under any hosting path. */
   constructor(private readonly baseUrl: string) {
     this.fetchCues();
+    // After first paint, while the world finishes loading.
+    window.setTimeout(() => this.createContext(), 0);
     window.addEventListener('keydown', this.unlockHandler);
     window.addEventListener('pointerdown', this.unlockHandler);
   }
@@ -77,7 +81,7 @@ export class SoundEffects {
    * @param grounded - Whether the sleigh is on the ground.
    */
   update(deltaSeconds: number, speed: number, grounded: boolean): void {
-    if (!this.context || !grounded || speed < RIDE_MIN_SPEED) {
+    if (!this.running || !grounded || speed < RIDE_MIN_SPEED) {
       this.rideTimer = 0;
       return;
     }
@@ -113,7 +117,7 @@ export class SoundEffects {
    * @param rattle - Whether to add the bell rattle.
    */
   bounce(strength: number, rattle: boolean): void {
-    const ctx = this.context;
+    const ctx = this.running;
     if (!ctx || !this.master) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -159,8 +163,19 @@ export class SoundEffects {
     }
   }
 
-  /** Creates/resumes the audio context inside a user gesture, then decodes. */
+  /** The context, only once a gesture has let it run (sounds scheduled on a suspended context would all fire at once on resume). */
+  private get running(): AudioContext | null {
+    return this.context?.state === 'running' ? this.context : null;
+  }
+
+  /** Resumes the audio context inside a user gesture. */
   private unlock(): void {
+    this.createContext();
+    if (this.context?.state === 'suspended') void this.context.resume();
+  }
+
+  /** Creates the (suspended) audio context once and decodes every take into it. */
+  private createContext(): void {
     if (!this.context) {
       this.context = new AudioContext();
       this.master = this.context.createGain();
@@ -174,7 +189,6 @@ export class SoundEffects {
           .catch((error: unknown) => console.warn(`Sound cue "${cue}" failed to load:`, error));
       }
     }
-    if (this.context.state === 'suspended') void this.context.resume();
   }
 
   /**
@@ -182,7 +196,7 @@ export class SoundEffects {
    * Silently skips cues that are not decoded yet (first moments after unlock).
    */
   private play(cue: CueId, level: number): void {
-    const ctx = this.context;
+    const ctx = this.running;
     const takes = this.buffers.get(cue);
     if (!ctx || !this.master || !takes || takes.length === 0) return;
     const index = this.nextTake.get(cue) ?? 0;
