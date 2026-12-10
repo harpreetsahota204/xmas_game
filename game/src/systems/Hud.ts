@@ -1,4 +1,5 @@
 import type { DeliveryResult, Household, RunSummary, ThrowItem } from '../game/RunState';
+import { CandyCane } from '../ui/CandyCane';
 import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './StuntTracker';
 
 /**
@@ -71,7 +72,7 @@ export class Hud {
   private readonly speedValue = this.getElement('#speed-value');
   private readonly gaugeNeedle = this.getElement('#gauge-needle');
   private readonly gaugeCog = this.getElement('#gauge-cog');
-  private readonly spiritFill = this.getElement('#spirit-fill');
+  private readonly candyCane = new CandyCane(this.getElement('#spirit-cane') as HTMLCanvasElement);
   private readonly spiritMeter = this.getElement('#spirit-meter');
   private readonly stuntLive = this.getElement('#stunt-live');
   private readonly stuntBanked = this.getElement('#stunt-banked');
@@ -119,8 +120,7 @@ export class Hud {
     const kmh = vehicle.speed * MS_TO_KMH;
     this.setText(this.speedValue, String(Math.round(kmh)));
     this.updateGauge(kmh);
-    // Candy cane: the path has pathLength 100, so the dash offset is the empty share.
-    this.spiritFill.style.strokeDashoffset = (100 * (1 - Math.min(1, Math.max(0, vehicle.magic)))).toFixed(2);
+    this.candyCane.setLevel(vehicle.magic);
     this.spiritMeter.classList.toggle('gliding', vehicle.gliding);
     this.spiritMeter.classList.toggle('low', vehicle.magic < 0.15);
     this.updateLiveStunt(stunts);

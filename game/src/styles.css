@@ -795,52 +795,16 @@ kbd {
 .candy-cane {
   display: block;
   width: clamp(190px, 20vw, 250px);
-  height: auto;
+  aspect-ratio: 240 / 66;
 }
 
-.candy-cane path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.spirit-meter.low .candy-cane {
+  animation: low-pulse 0.6s ease-in-out infinite;
 }
 
-/* Ink outline, then an empty 'glass' tube, then the striped fill on top. */
-.cane-ink {
-  stroke: var(--ink);
-  stroke-width: 20;
-}
-
-.cane-glass {
-  stroke: rgba(255, 243, 214, 0.18);
-  stroke-width: 14;
-}
-
-.cane-fill {
-  stroke: url(#cane-stripes);
-  stroke-width: 14;
-  stroke-dasharray: 100;
-  stroke-dashoffset: 0;
-  transition: stroke-dashoffset 0.12s linear;
-}
-
-/* A thin highlight sells the glossy sugar. */
-.cane-shine {
-  stroke: rgba(255, 255, 255, 0.45);
-  stroke-width: 2.5;
-}
-
-.spirit-meter.gliding .candy-cane {
-  filter: drop-shadow(0 0 6px rgba(255, 210, 122, 0.9));
-}
-
-.spirit-meter.low .cane-glass {
-  stroke: rgba(210, 47, 47, 0.35);
-  animation: low-blink 0.6s steps(2) infinite;
-}
-
-@keyframes low-blink {
+@keyframes low-pulse {
   50% {
-    stroke: rgba(210, 47, 47, 0.1);
+    filter: drop-shadow(0 0 6px rgba(214, 47, 47, 0.95));
   }
 }
 
