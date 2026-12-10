@@ -11,11 +11,17 @@
  */
 
 /** Minimum slide length (m) worth banking; shorter wiggles are ignored. */
-const MIN_BANKED_SLIDE_METRES = 4;
+const MIN_BANKED_SLIDE_METRES = 8;
 /** Minimum airtime (s) worth banking; filters out bumps and tiny hops. */
-const MIN_BANKED_AIR_SECONDS = 0.35;
+const MIN_BANKED_AIR_SECONDS = 0.9;
 /** Wall impacts below this speed (m/s) are scrapes, not bounces. */
 const MIN_BOUNCE_SPEED = 3;
+/**
+ * A stunt is announced as a "New best!" only when it beats the record by
+ * this factor; smaller record bumps update the bests panel silently (playtest:
+ * early in a session every slide edged out the last and spammed "New best").
+ */
+const NOTABLE_BEST_FACTOR = 1.2;
 
 /** What the tracker needs from the vehicle each frame. */
 export interface StuntInput {
@@ -45,7 +51,7 @@ export interface BankedStunt {
   kind: 'slide' | 'air';
   /** Metres for slides, seconds for air. */
   value: number;
-  /** True when this stunt set a new session best. */
+  /** True when this stunt beat the session best by a notable margin (see NOTABLE_BEST_FACTOR). */
   best: boolean;
   /** Rating 0..3 (see TIER_THRESHOLDS); drives popup styling and sound. */
   tier: number;
@@ -120,8 +126,8 @@ export class StuntTracker {
     const value = this.slideMetres;
     this.slideMetres = 0;
     if (value < MIN_BANKED_SLIDE_METRES) return;
-    const best = value > this.bestSlideMetres;
-    if (best) this.bestSlideMetres = value;
+    const best = value > this.bestSlideMetres * NOTABLE_BEST_FACTOR;
+    this.bestSlideMetres = Math.max(this.bestSlideMetres, value);
     this.banked = { kind: 'slide', value, best, tier: stuntTier('slide', value) };
   }
 
@@ -129,8 +135,8 @@ export class StuntTracker {
     const value = this.airSeconds;
     this.airSeconds = 0;
     if (value < MIN_BANKED_AIR_SECONDS) return;
-    const best = value > this.bestAirSeconds;
-    if (best) this.bestAirSeconds = value;
+    const best = value > this.bestAirSeconds * NOTABLE_BEST_FACTOR;
+    this.bestAirSeconds = Math.max(this.bestAirSeconds, value);
     // Air outranks a slide banked the same frame (landing out of a slide).
     this.banked = { kind: 'air', value, best, tier: stuntTier('air', value) };
   }

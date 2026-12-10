@@ -93,7 +93,6 @@ export class Hud {
     this.setText(this.bestAir, `${stunts.bestAirSeconds.toFixed(1)} s`);
     this.setText(this.bounceCount, String(stunts.bounces));
 
-    if (stunts.banked) this.showBanked(stunts.banked);
   }
 
   /** Flashes a "Bounce!" popup for a counted wall impact. */
@@ -101,7 +100,11 @@ export class Hud {
     this.popup('Bounce!', false);
   }
 
-  private showBanked(stunt: BankedStunt): void {
+  /**
+   * Shows the end-of-stunt popup. Called by the Game only for stunts it
+   * decides to announce (rated, and outside the announcement cooldown).
+   */
+  showBanked(stunt: BankedStunt): void {
     const label =
       stunt.kind === 'slide'
         ? `${Math.round(stunt.value)} m slide`
