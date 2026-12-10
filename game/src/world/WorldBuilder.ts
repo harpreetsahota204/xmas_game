@@ -40,16 +40,16 @@ const WATER_Y = 0.03;
  * still reads against the snow ground in a muted palette.
  */
 const ROAD_COLORS: Record<string, number> = {
-  motorway: 0x9a948b,
-  trunk: 0x9a948b,
-  primary: 0xa39d93,
-  secondary: 0xaba59b,
-  tertiary: 0xb2ada3,
-  residential: 0xb9b4aa,
-  unclassified: 0xb9b4aa,
-  living_street: 0xb9b4aa,
+  motorway: 0xb7b0a4,
+  trunk: 0xb7b0a4,
+  primary: 0xc0b9ad,
+  secondary: 0xc7c1b5,
+  tertiary: 0xcec8bd,
+  residential: 0xd5d0c5,
+  unclassified: 0xd5d0c5,
+  living_street: 0xd5d0c5,
 };
-const DEFAULT_ROAD_COLOR = 0xb9b4aa;
+const DEFAULT_ROAD_COLOR = 0xd5d0c5;
 
 /**
  * Muted Technicolor façade palettes. The Exchange District is a district of
@@ -64,8 +64,8 @@ const STONE_TYPES = new Set(['office', 'commercial', 'hotel', 'civic', 'public',
 const HOUSE_TYPES = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'garage', 'shed']);
 
 /** Twilight-noir sky: deep teal-navy zenith, dusty blue horizon (see reference art). */
-const SKY_TOP_COLOR = 0x16213d;
-const SKY_BOTTOM_COLOR = 0x56688a;
+const SKY_TOP_COLOR = 0x1b2a4a;
+const SKY_BOTTOM_COLOR = 0x45597c;
 
 /**
  * A jump pad: a visual ramp plus the trigger the Game polls each frame.
@@ -181,7 +181,7 @@ function createGround(): THREE.Mesh {
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(4000, 4000),
     // Warm off-white snow: vintage film stock never renders pure blue-white.
-    new THREE.MeshStandardMaterial({ color: 0xe9e4da, roughness: 0.92, metalness: 0 }),
+    new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.92, metalness: 0 }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -391,7 +391,7 @@ function createIceMaterial(): THREE.MeshStandardMaterial {
  * open snowy squares rather than the dark holes a green lawn makes at night.
  */
 function createParkMaterial(): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color: 0xd2d8c8, roughness: 1, metalness: 0 });
+  return new THREE.MeshStandardMaterial({ color: 0xebe8da, roughness: 1, metalness: 0 });
 }
 
 /** A position and facing on a street: `[x, z]` plus heading in radians. */
@@ -505,15 +505,17 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
 }
 
 /**
- * Creates the twilight lighting rig: a generous cool hemisphere fill (cel
- * shading needs real light in the scene for its bands to read — a dark
- * night collapses every surface into the shadow band) plus a moon
- * directional light whose shadow camera the Game keeps local to the sleigh.
+ * Creates the twilight lighting rig: a generous hemisphere fill — cool sky
+ * above, warm bounce from below (cel shading needs real light for its bands
+ * to read) — plus a neutral moonlight key whose shadow camera the Game keeps
+ * local to the sleigh. Global light stays neutral so snow reads cream with
+ * cool shadows, as in the reference; warmth is local (lamps, lit windows,
+ * brick). A warm global key turns the snow into desert sand.
  */
 function createLights(): { hemisphere: THREE.HemisphereLight; moon: THREE.DirectionalLight } {
-  const hemisphere = new THREE.HemisphereLight(0xb8c8e8, 0x5a4a44, 0.9);
+  const hemisphere = new THREE.HemisphereLight(0xb4c2de, 0x6e5a4c, 0.9);
 
-  const moon = new THREE.DirectionalLight(0xdfe6ff, 1.6);
+  const moon = new THREE.DirectionalLight(0xeef0ff, 1.7);
   moon.position.set(60, 90, 40);
   moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);

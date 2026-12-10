@@ -62,20 +62,27 @@ export interface CartoonNoirOptions {
  * changes this object.
  */
 export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
-  inkColor: new THREE.Color(0x1a1410),
-  inkThickness: 1.25,
+  // Near-black warm ink, like the reference's hand-inked borders.
+  inkColor: new THREE.Color(0x120d0a),
+  // Wider sample spacing widens the detected edge band, giving the bold
+  // 3–5 px brush lines of the reference (docs/art/cartoon-noir-reference.jpg)
+  // instead of hairlines.
+  inkThickness: 2.4,
   // A 12 % depth discontinuity reads as a separate object (e.g. a sleigh in
   // front of a wall 1+ m behind it at 8 m distance), while planes give ~0.
   depthEdgeThreshold: 0.12,
-  // |n1 - n2| of 0.35 is roughly a 20 degree change in surface orientation:
-  // catches box creases and toon-shaded facets, ignores smooth sphere shading.
-  normalEdgeThreshold: 0.35,
-  inkFadeStart: 120,
-  inkFadeEnd: 420,
-  saturation: 0.8,
-  warmth: 0.06,
-  grainAmount: 0.05,
-  vignetteStrength: 0.35,
+  // |n1 - n2| of 0.28 is roughly a 16 degree change in surface orientation:
+  // inks building corners, cornices and prop creases like the reference.
+  normalEdgeThreshold: 0.28,
+  inkFadeStart: 140,
+  inkFadeEnd: 480,
+  // Tuned by measuring frames against the reference (saturation ~0.27,
+  // ~40 % warm pixels): a light chroma push compensates ACES desaturation;
+  // warmth stays gentle because the scene's warm lights carry most of it.
+  saturation: 1.05,
+  warmth: 0.08,
+  grainAmount: 0.045,
+  vignetteStrength: 0.4,
 };
 
 /** Shared vertex shader for the full-screen triangle (positions are already in clip space). */
@@ -211,7 +218,7 @@ const COMPOSITE_FRAGMENT_SHADER = /* glsl */ `
 
     // ===== 2. Grade (linear light) ==========================================
     float luma = dot(color, LUMA);
-    // Muted Technicolor: pull chroma towards luma.
+    // Technicolor chroma: saturation > 1 pushes colour away from luma.
     color = mix(vec3(luma), color, saturation);
     // Warm/sepia lift: ramps in from deep shadow (0.05) to mid-grey (0.6) so
     // night shadows keep their cool blue. Channel weights approximate a
