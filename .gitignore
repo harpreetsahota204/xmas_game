@@ -20,3 +20,8 @@ artifacts/captures/
 # Raw style-reference drops (curated copies live in docs/art/)
 image_*.jpg
 image_*.md
+
+# Secrets (API keys for asset generation) — never commit
+.env
+.env.*
+!.env.example
