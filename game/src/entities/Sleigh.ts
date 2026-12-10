@@ -104,8 +104,26 @@ export interface SleighTuning {
   rudolphGrip: number;
   /** Fraction (0..1) of the speed Rudolph's grip scrubs that is redirected along his nose instead of lost. */
   rudolphSlideSpeedRetention: number;
-  /** Steering authority multiplier while airborne without gliding (0..1). */
+  /**
+   * Steering authority multiplier while airborne without gliding. Santa's
+   * magic makes the air *easier* to steer than the ground (playtest), so
+   * this is ~1, not a penalty.
+   */
   airSteerFactor: number;
+  /**
+   * Airborne "magic flight" grip (1/s): how quickly Rudolph's travel
+   * direction swings to follow his nose in the air. Speed is fully kept, so
+   * steering in the air changes the flight path instead of just spinning him.
+   */
+  airLateralGrip: number;
+  /** Throttle authority in the air, as a fraction of ground acceleration (0..1). */
+  airThrottleFactor: number;
+  /**
+   * Airborne "magic tow" rate (1/s): how fast the sleigh is pulled into line
+   * directly behind Rudolph while airborne. High = no trailing swing in the
+   * air (playtest: the sleigh lagging the deer mid-air felt wrong).
+   */
+  airAlignRate: number;
 
   // --- Sleigh: runners --------------------------------------------------------------
   /** Sleigh runner lateral grip with no handbrake (1/s). Low = icy swing. */
@@ -143,7 +161,7 @@ export interface SleighTuning {
   glideMinMagicToStart: number;
   /** Magic drained per second of gliding (gauge units/s). Full-gauge glide = 1 / this. */
   glideDrainPerSecond: number;
-  /** Steering authority multiplier while gliding (0..1). */
+  /** Steering authority multiplier while gliding (≥ 1 = magic makes gliding nimble). */
   glideSteerFactor: number;
   /** Magic recharged per second while grounded (gauge units/s). */
   magicRechargePerSecond: number;
@@ -267,7 +285,10 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   highSpeedSteerScale: 0.6, // 1.26 rad/s at top speed → ~17 m turn radius
   rudolphGrip: 7,
   rudolphSlideSpeedRetention: 0.9,
-  airSteerFactor: 0.3,
+  airSteerFactor: 1.0, // playtest: magic makes the air easier to steer, not harder
+  airLateralGrip: 6, // ~0.17 s for the flight path to follow Rudolph's nose
+  airThrottleFactor: 0.5,
+  airAlignRate: 40, // sleigh locks in line behind Rudolph within ~0.1 s of takeoff and tracks his turns
 
   sleighGrip: 2.6,
   sleighHandbrakeGrip: 0.7,
@@ -285,7 +306,7 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   glideLiftResponse: 2.5, // ~0.4 s ease-in; settles at 0.2 + 24·0.02/2.5 ≈ 0.39 m/s sink (playtest: glide felt heavy)
   glideMinMagicToStart: 0.05,
   glideDrainPerSecond: 0.25, // 4 s glide from a full gauge (playtest: 2.5 s felt short)
-  glideSteerFactor: 0.55,
+  glideSteerFactor: 1.15,
   magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
   slideRechargeMultiplier: 2.5, // 5 s to refill while sliding
 
@@ -921,6 +942,12 @@ export class Sleigh {
     this.svz = (this.sz - s0z) / h;
     this.refreshSleighFrame();
 
+    // Stage C2: airborne "magic tow". In the air the sleigh flies in line
+    // directly behind Rudolph instead of trailing on its own momentum: pull it
+    // onto the line behind the hitch and give it Rudolph's velocity. Landing
+    // therefore starts straight, and normal articulation resumes on the ground.
+    if (!this.grounded) this.alignSleighBehindRudolph(h);
+
     // Stage D: vertical motion — hop/ramp ballistics or the magic glide.
     this.stepVertical(h, jumpHeld);
 
@@ -969,6 +996,23 @@ export class Sleigh {
         const scale = kept / after;
         vF *= scale;
         vL *= scale;
+      }
+      this.rvx = vF * sinH + vL * cosH;
+      this.rvz = -vF * cosH + vL * sinH;
+    } else {
+      // Airborne "magic flight": the flight path swings to follow Rudolph's
+      // nose with ALL speed kept (no scrub), so steering in the air actually
+      // changes where you go; throttle keeps partial authority.
+      const before = Math.hypot(vF, vL);
+      vL *= Math.exp(-t.airLateralGrip * h);
+      const after = Math.hypot(vF, vL);
+      if (after > EPSILON && vF > 0) {
+        const scale = before / after;
+        vF *= scale;
+        vL *= scale;
+      }
+      if (throttle > 0 && vF < t.maxSpeed) {
+        vF = Math.min(t.maxSpeed, vF + t.acceleration * t.airThrottleFactor * throttle * h);
       }
       this.rvx = vF * sinH + vL * cosH;
       this.rvz = -vF * cosH + vL * sinH;
@@ -1075,6 +1119,24 @@ export class Sleigh {
       this.sx = hx + rx * dist;
       this.sz = hz + rz * dist;
     }
+  }
+
+  /**
+   * Airborne tow: blends the sleigh toward the point `hitchLength` straight
+   * behind the hitch (frame-rate independent) and matches Rudolph's velocity.
+   */
+  private alignSleighBehindRudolph(h: number): void {
+    const t = this.tuning;
+    const bx = -Math.sin(this.rHeading); // Rudolph's backward axis
+    const bz = Math.cos(this.rHeading);
+    const targetX = this.rx + bx * (t.hitchOffset + t.hitchLength);
+    const targetZ = this.rz + bz * (t.hitchOffset + t.hitchLength);
+    const alpha = 1 - Math.exp(-t.airAlignRate * h);
+    this.sx += (targetX - this.sx) * alpha;
+    this.sz += (targetZ - this.sz) * alpha;
+    this.svx = this.rvx;
+    this.svz = this.rvz;
+    this.refreshSleighFrame();
   }
 
   /** Recompute sleigh facing (toward the hitch), lateral speed and slide angle. */
