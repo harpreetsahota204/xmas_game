@@ -24,9 +24,10 @@ import { pointInPolygon, polygonCentroid } from './MapSpatial';
  *
  * Draw calls: one opaque mesh per landmark (all sharing a single cel-shaded
  * material whose fragment shader paints windows, curtain walls, glowing glass
- * and snow on up-facing surfaces), plus ONE mesh for every festive bulb
- * (unlit, HDR vertex colours, marquee chase in the shader) and ONE for every
- * sign. The meshes are in world space (identity transforms).
+ * and snow on up-facing surfaces), plus ONE mesh for the thin stay cables
+ * (same material, no ink outline), ONE for every festive bulb (unlit, HDR
+ * vertex colours, marquee chase in the shader) and ONE for every sign. The
+ * meshes are in world space (identity transforms).
  *
  * Integration: WorldBuilder leaves out the generic OSM extrusions returned by
  * {@link landmarkSuppressedBuildings}; the Game adds `group`, registers
@@ -637,13 +638,12 @@ class GeoBuilder {
       const a = pts[i];
       const b = pts[j];
       const c = pts[k];
+      const up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0;
       if (caps.top !== false) {
-        const up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0;
         const [p, q, r] = up ? [a, b, c] : [a, c, b];
         this.tri(v3(p[0], y1, p[1]), v3(q[0], y1, q[1]), v3(r[0], y1, r[1]), 0, 0, 0, this.plainStyle());
       }
       if (caps.bottom) {
-        const up = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0;
         const [p, q, r] = up ? [a, c, b] : [a, b, c];
         this.tri(v3(p[0], y0, p[1]), v3(q[0], y0, q[1]), v3(r[0], y0, r[1]), 0, 0, 0, this.plainStyle());
       }
@@ -812,7 +812,7 @@ class GeoBuilder {
         us.push([along, along]);
       });
       // Transpose to rows along the sweep: grid wants rows of equal length.
-      this.grid(rows.length > 1 ? transposePairs(rows) : rows, outward, transposeU(us), along);
+      this.grid(rows.length > 1 ? transposePairs(rows) : rows, outward, transposePairs(us), along);
     }
     return this;
   }
@@ -867,11 +867,8 @@ class GeoBuilder {
 }
 
 /** rows[k] = [p_i, p_j] → two rows (one per edge endpoint) running along k. */
-function transposePairs(rows: V3[][]): V3[][] {
+function transposePairs<T>(rows: T[][]): T[][] {
   return [rows.map((r) => r[0]), rows.map((r) => r[1])];
-}
-function transposeU(us: number[][]): number[][] {
-  return [us.map((u) => u[0]), us.map((u) => u[1])];
 }
 
 /** Unlit festive bulbs: octahedra with HDR vertex colours and a chase phase. */
@@ -1607,6 +1604,7 @@ function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, num
   const length = Math.hypot(ex - wx, ez - wz);
   const dx = (ex - wx) / length;
   const dz = (ez - wz) / length;
+  const deckYaw = Math.atan2(dx, dz);
   // Lateral axis pointing to the south (downstream) side, where the pod is.
   let lx = -dz;
   let lz = dx;
@@ -1653,8 +1651,7 @@ function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, num
   geo.use({ color: C.tyndall });
   for (const s of [0, length]) {
     const p = at(s, 0, 0);
-    const yaw = Math.atan2(dx, dz);
-    kit.xf.with(placeMatrix(p.x, 0, p.z, yaw), () => {
+    kit.xf.with(placeMatrix(p.x, 0, p.z, deckYaw), () => {
       geo.box(0, 0, 0, 10, 1.4, 3.2);
       if (s === 0) kit.signs.quad(v3(0, 0.75, -1.63), 8.4, 0.95, Math.PI, 'esplanade', 0.85);
     });
@@ -1722,9 +1719,8 @@ function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, num
   }
 
   // Colliders: pylon, pod column, low ramp ends (the deck itself floats).
-  collider(kit, base.x, base.z, 2.6, 2.6, pylonTop, Math.atan2(dx, dz));
+  collider(kit, base.x, base.z, 2.6, 2.6, pylonTop, deckYaw);
   collider(kit, pc.x, pc.z, 2.2, 2.2, floor + 12);
-  const deckYaw = Math.atan2(dx, dz);
   for (const s of [6, length - 6]) {
     const p = at(s, 0, 0);
     collider(kit, p.x, p.z, half, 6, 1.6, deckYaw);
@@ -1739,7 +1735,7 @@ function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, num
 // Materials
 // =============================================================================
 
-/** Uniforms shared by the landmark surface shader. */
+/** Varyings, uniforms and the hash helper for the landmark surface shader. */
 const LANDMARK_FRAGMENT_HEADER = /* glsl */ `
 varying vec2 vLmUv;
 varying vec4 vLmWin;
@@ -2119,13 +2115,13 @@ export function buildLandmarks(map: GameMap, options: LandmarkOptions = {}): Lan
     perLandmark[placement.id] = geo.triangleCount;
     triangles += geo.triangleCount;
     // Model-frame colliders → world.
-    const cos = Math.cos(worldAuthored ? 0 : placement.yaw);
-    const sin = Math.sin(worldAuthored ? 0 : placement.yaw);
+    if (worldAuthored) {
+      colliders.push(...kit.colliders);
+      continue;
+    }
+    const cos = Math.cos(placement.yaw);
+    const sin = Math.sin(placement.yaw);
     for (const c of kit.colliders) {
-      if (worldAuthored) {
-        colliders.push(c);
-        continue;
-      }
       colliders.push({
         x: placement.x + c.x * cos + c.z * sin,
         z: placement.z - c.x * sin + c.z * cos,

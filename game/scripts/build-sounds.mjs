@@ -53,7 +53,7 @@ async function main() {
   for (const cue of manifest.cues) {
     index[cue.id] = [];
     for (const [n, take] of cue.takes.entries()) {
-      // Stage 1: fetch the lossless source once.
+      // Fetch the lossless source once.
       const source = path.join(cacheDir, `${take}.wav`);
       if (!existsSync(source)) {
         const response = await fetch(`${manifest.sourceBase}${take}.wav`);
@@ -61,7 +61,7 @@ async function main() {
         await writeFile(source, Buffer.from(await response.arrayBuffer()));
       }
 
-      // Stage 2: trim lead-in silence, cap length with a fade, downmix to mono.
+      // Stages 1-3a: trim lead-in silence, cap length with a fade, downmix to mono.
       // The silence threshold is relative to the take's own peak (30 dB
       // below it): source levels span ~28 dB, so a fixed threshold would
       // either keep dead air on loud takes or delete quiet takes entirely.
@@ -79,7 +79,7 @@ async function main() {
         '-ac', '1', trimmed,
       ]);
 
-      // Stage 3: peak-normalize to the cue's level (sources vary by ~28 dB).
+      // Stage 3b: peak-normalize to the cue's level (sources vary by ~28 dB).
       const measured = peakDb(trimmed);
       const gain = cue.peakDb - measured;
 

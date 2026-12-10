@@ -4,16 +4,16 @@ import { createFacadeMaterial, FacadeStyle } from '../render/ToonMaterials';
 import { buildGroundDressing, type GroundDressing } from './GroundDressing';
 import { buildLandmarks, landmarkSuppressedBuildings, type Landmarks } from './Landmarks';
 import { findHouseSites, type HouseModelFrame, type HouseSite } from './HouseSites';
-import type { AreaRecord, BuildingRecord, GameMap } from './MapData';
+import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData';
 
 /**
  * Builds the playable Winnipeg world from the processed OSM slice.
  *
  * Input is the typed {@link GameMap} document (local metres: +x east, +z
- * south). Output is a single scene subtree — gradient twilight sky, the
+ * south). Output is a single scene subtree — gradient night sky, the
  * ground dressing (snow, rutted roads, sidewalks, snowbanks; GroundDressing.ts),
- * merged extruded buildings with procedural
- * 1930s façades, river/park flats, jump ramps, and the lighting rig — plus
+ * merged extruded buildings with procedural 1930s façades, the hand-built
+ * landmarks (Landmarks.ts), river/park flats, jump ramps, and the lighting rig — plus
  * the handles the Game class needs at runtime: the moon light (repositioned
  * every frame so its shadow camera stays local to the sleigh) and the ramp
  * pads.
@@ -24,8 +24,8 @@ import type { AreaRecord, BuildingRecord, GameMap } from './MapData';
  * Builders here emit standard materials; Game toonifies the scene once.
  *
  * Everything static is merged into a handful of draw calls: one mesh each for
- * ground + roads, buildings, water, and parks, which is what keeps 2,600+ buildings
- * cheap on mid-range GPUs.
+ * buildings, water and parks (plus GroundDressing's ground and road meshes),
+ * which is what keeps 2,600+ buildings cheap on mid-range GPUs.
  *
  * The district geometry is derived from OpenStreetMap data (see MapData.ts
  * for the attribution requirement).
@@ -170,19 +170,20 @@ const RAMP_PLANK_WIDTH = 5;
  * @param map - The processed OSM slice (see `map/build_game_map.py`).
  * @param houseFrame - Footprint of the cottage model that replaces small
  *   houses (from the loaded prop kit); omit to extrude every building.
- * @param options.viewScale - Detail scale for the ground dressing (mobile passes < 1).
- * @returns The world group, the moon light, the ramp pads, the house sites and the ground dressing.
+ * @param options.viewScale - Detail scale for the ground dressing and landmarks (mobile passes < 1).
+ * @returns The world group plus the runtime handles listed on {@link WorldBuild}.
  */
 export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: { viewScale?: number } = {}): WorldBuild {
+  const viewScale = options.viewScale ?? 1;
   const group = new THREE.Group();
   const sky = createSkyDome();
   group.add(sky);
   // Snow ground, rutted roads, sidewalks and snowbanks (one cel-shaded system).
-  const groundDressing = buildGroundDressing(map, { viewScale: options.viewScale ?? 1 });
+  const groundDressing = buildGroundDressing(map, { viewScale });
   group.add(groundDressing.group);
   const houseSites = houseFrame ? findHouseSites(map, houseFrame) : [];
   // Hand-built landmarks replace their generic OSM extrusions (and so drop out of the building collider too).
-  const landmarks = buildLandmarks(map, { viewScale: options.viewScale ?? 1 });
+  const landmarks = buildLandmarks(map, { viewScale });
   group.add(landmarks.group);
   const replaced = landmarkSuppressedBuildings(map);
   for (const site of houseSites) replaced.add(site.buildingIndex);
@@ -310,8 +311,6 @@ function createSkyDome(): THREE.Mesh {
   return sky;
 }
 
-
-
 /**
  * Deterministic per-building seed in [0, 1) from its index (integer hash), so
  * palette picks and lit windows never change between loads.
@@ -357,11 +356,11 @@ function buildingStyle(building: BuildingRecord, pick: number): FacadeStyle {
   if (UTILITY_TYPES.has(type)) return FacadeStyle.Utility;
   if (HOUSE_TYPES.has(type)) return FacadeStyle.House;
   if (WAREHOUSE_TYPES.has(type)) return FacadeStyle.Warehouse;
-  const area = footprintArea(building.footprint);
   if (STONE_TYPES.has(type)) {
     return pick < WAREHOUSE_SHARE_STONE ? FacadeStyle.Warehouse : FacadeStyle.Commercial;
   }
   if (type === 'yes' || type === 'residential') {
+    const area = footprintArea(building.footprint);
     if (area < 45 && height <= 5) return FacadeStyle.Utility;
     if (area < 160 && height <= 7.5) return FacadeStyle.House;
   }
@@ -470,6 +469,21 @@ function fitWallUvs(geometry: THREE.BufferGeometry): Float32Array {
 }
 
 /**
+ * Converts a ground ring (`[x, z]` metres) to a shape in shape space (x, -z),
+ * so a `rotateX(-PI/2)` puts it back on the ground plane (and turns an
+ * extrusion's depth into world-up height).
+ */
+function ringToShape(ring: [number, number][]): THREE.Shape {
+  const shape = new THREE.Shape();
+  shape.moveTo(ring[0][0], -ring[0][1]);
+  for (let i = 1; i < ring.length; i++) {
+    shape.lineTo(ring[i][0], -ring[i][1]);
+  }
+  shape.closePath();
+  return shape;
+}
+
+/**
  * Extrudes every building footprint to its resolved height and merges the
  * blocks into a single mesh (one draw call for the district) using the
  * procedural façade material.
@@ -496,16 +510,7 @@ function createBuildingsMesh(buildings: BuildingRecord[], skip: ReadonlySet<numb
     const footprint = building.footprint;
     if (footprint.length < 3 || building.height <= 0 || skip.has(index)) continue;
 
-    // Shape space maps (x, -z) so the rotateX(-PI/2) below puts the ring back
-    // on the ground plane and turns the extrusion depth into world-up height.
-    const shape = new THREE.Shape();
-    shape.moveTo(footprint[0][0], -footprint[0][1]);
-    for (let i = 1; i < footprint.length; i++) {
-      shape.lineTo(footprint[i][0], -footprint[i][1]);
-    }
-    shape.closePath();
-
-    const geometry = new THREE.ExtrudeGeometry(shape, {
+    const geometry = new THREE.ExtrudeGeometry(ringToShape(footprint), {
       depth: building.height,
       bevelEnabled: false,
       steps: 1,
@@ -559,13 +564,7 @@ function createAreaMesh(areas: AreaRecord[], y: number, material: THREE.Material
   const geometries: THREE.BufferGeometry[] = [];
   for (const area of areas) {
     if (area.points.length < 3) continue;
-    const shape = new THREE.Shape();
-    shape.moveTo(area.points[0][0], -area.points[0][1]);
-    for (let i = 1; i < area.points.length; i++) {
-      shape.lineTo(area.points[i][0], -area.points[i][1]);
-    }
-    shape.closePath();
-    const geometry = new THREE.ShapeGeometry(shape);
+    const geometry = new THREE.ShapeGeometry(ringToShape(area.points));
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(0, y, 0);
     geometries.push(geometry);
@@ -624,7 +623,7 @@ function poseAlongSpawnStreet(map: GameMap, distance: number): StreetPose {
   // walk the piece (and direction) that best matches the spawn heading.
   const hx = Math.sin(map.meta.spawnHeading);
   const hz = -Math.cos(map.meta.spawnHeading);
-  let best: { road: GameMap['roads'][number]; index: number; step: 1 | -1 } | null = null;
+  let best: { road: RoadSegment; index: number; step: 1 | -1 } | null = null;
   let bestDot = 0.5;
   for (const road of map.roads) {
     const index = road.points.findIndex(([x, z]) => x === spawnX && z === spawnZ);

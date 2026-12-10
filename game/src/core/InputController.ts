@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** Pointer events that release a bound touch button (bound and unbound as one set). */
+const TOUCH_RELEASE_EVENTS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
+
 type PointerState = {
   active: boolean;
   id: number | null;
@@ -153,10 +156,10 @@ export class InputController {
       button.classList.remove('pressed');
     };
     button.addEventListener('pointerdown', down);
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(type, up);
+    for (const type of TOUCH_RELEASE_EVENTS) button.addEventListener(type, up);
     this.touchUnbinders.push(() => {
       button.removeEventListener('pointerdown', down);
-      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.removeEventListener(type, up);
+      for (const type of TOUCH_RELEASE_EVENTS) button.removeEventListener(type, up);
     });
   }
 

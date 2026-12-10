@@ -45,9 +45,9 @@ declare global {
  * threshold as it passes, so the strand reads "this way" without shouting.
  * No halos, no pickups: it is guidance, not a collectible.
  *
- * **Cost.** Two instanced draws (bulbs, wire), no ink (both are excluded
- * from the outline prepass), fixed pools, matrices written into
- * preallocated buffers: zero per-frame allocation, deterministic.
+ * **Cost.** Three instanced draws (bulbs, wire, snow pools), no ink (all
+ * are excluded from the outline prepass), fixed-size instance pools,
+ * matrices written into preallocated buffers: zero per-frame allocation, deterministic.
  */
 
 /** Master switch for the guide lights (Game skips them entirely when false). */
@@ -70,7 +70,7 @@ export interface GuideLightsTuning {
   /** Clamp on the bulbs' distance from the centreline (m). */
   minOffset: number;
   maxOffset: number;
-  /** Bulb size multiplier (1 ≈ 0.3 m tall C9 bulb). */
+  /** Bulb size multiplier (1 ≈ 0.24 m tall C9 bulb). */
   bulbScale: number;
   /** Brightness between chase pulses (multiplier on the bulb colour). */
   baseGlow: number;
@@ -160,8 +160,9 @@ const MAX_CORNER_TRIM = 14;
 /** Below this speed (m/s) the route is planned from the sleigh's facing, not its velocity. */
 const HEADING_FROM_VELOCITY_SPEED = 3;
 /**
- * Heights above y = 0 (m). Street surfaces sit at 0.05-0.07 and lamp light
- * pools at 0.08 (GroundDressing), so the strand lies just above them all.
+ * Heights above y = 0 (m). Street surfaces sit at 0.05-0.07 (GroundDressing)
+ * and lamp light pools at 0.08 (StreetDressing): bulbs stand on the road,
+ * and the wire and snow pools lie just above them all.
  */
 const BULB_BASE_Y = 0.06;
 const WIRE_HEIGHT = 0.1;
@@ -180,7 +181,7 @@ export class GuideLights {
   readonly tuning: GuideLightsTuning;
   /** Scene root. */
   readonly group = new THREE.Group();
-  /** Small glowing bulbs and a hair-thin wire take no ink (Game excludes these). */
+  /** Small glowing bulbs, a hair-thin wire and snow pools take no ink (Game excludes these). */
   readonly inkExcluded: THREE.Object3D[] = [];
 
   private readonly graph: RoadGraph;
@@ -563,7 +564,7 @@ export class GuideLights {
       previousZ = z;
     }
 
-    // Hide the rest of the pools.
+    // Hide the unused bulb, pool and wire instances.
     for (let i = drawn; i < this.capacity; i++) {
       this.bulbMesh.setMatrixAt(i, zeroMatrix);
       this.poolMesh.setMatrixAt(i, zeroMatrix);

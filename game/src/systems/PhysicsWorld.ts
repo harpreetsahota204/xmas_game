@@ -14,9 +14,9 @@ import * as THREE from 'three';
  *   sphere is entirely inside a building (teleport, spawn, a missed sweep),
  *   which a plain sphere-vs-surface contact cannot do on a hollow trimesh.
  *
- * Rapier also owns gravity and a fixed-step accumulator so that M2 can add
- * thrown gifts/coal as dynamic bodies through {@link PhysicsWorld.rapierWorld}
- * without touching the sleigh code.
+ * Rapier also owns gravity and a fixed-step accumulator for the thrown
+ * gifts/coal, which are dynamic bodies added through
+ * {@link PhysicsWorld.addDynamicBall} without touching the sleigh code.
  *
  * Query strategy: all static geometry arrives as a handful of big trimesh
  * colliders (one per {@link PhysicsWorld.addStaticMesh} call; in practice one
@@ -228,19 +228,9 @@ interface StaticEntry {
   bounds: THREE.Box3;
 }
 
-/** Mutable implementation of {@link SweepHit}. */
-interface MutableSweepHit extends SweepHit {
-  fraction: number;
-}
-
-/** Mutable implementation of {@link Penetration}. */
-interface MutablePenetration extends Penetration {
-  depth: number;
-}
-
 /**
  * Static collision world (Rapier) for sphere sweeps and push-out queries,
- * plus a fixed-step simulation clock for future dynamic bodies.
+ * plus a fixed-step simulation of the thrown gifts/coal (dynamic balls).
  *
  * Create with {@link PhysicsWorld.create}; feed it the merged building
  * geometry with {@link PhysicsWorld.addStaticMesh}.
@@ -250,8 +240,6 @@ export class PhysicsWorld {
   private readonly world: RAPIER.World;
   /** Static colliders added via {@link addStaticMesh}, with their bounds. */
   private readonly statics: StaticEntry[] = [];
-  /** Running triangle count across all static meshes. */
-  private triangleCount = 0;
   /** Unconsumed simulation time, in seconds (always < one fixed step after {@link step}). */
   private accumulator = 0;
   /** Set by {@link dispose}; queries on a disposed world report nothing. */
@@ -310,13 +298,13 @@ export class PhysicsWorld {
   /** Scratch AABB of the current query volume. */
   private readonly queryBounds = new THREE.Box3();
   /** Shared result of {@link sweepSphere}. */
-  private readonly sweepResult: MutableSweepHit = {
+  private readonly sweepResult: SweepHit = {
     fraction: 0,
     safePosition: new THREE.Vector3(),
     normal: new THREE.Vector3(),
   };
   /** Shared result of {@link penetration}. */
-  private readonly penetrationResult: MutablePenetration = {
+  private readonly penetrationResult: Penetration = {
     depth: 0,
     normal: new THREE.Vector3(),
   };
@@ -336,15 +324,6 @@ export class PhysicsWorld {
   static async create(): Promise<PhysicsWorld> {
     await ensureRapier();
     return new PhysicsWorld();
-  }
-
-  /**
-   * The underlying Rapier world, for M2 systems that add dynamic bodies
-   * (thrown gifts/coal). Static colliders should still go through
-   * {@link addStaticMesh} so queries see them.
-   */
-  get rapierWorld(): RAPIER.World {
-    return this.world;
   }
 
   /**
@@ -395,7 +374,6 @@ export class PhysicsWorld {
     // Bounds from the packed copy (works for interleaved sources too).
     const bounds = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(vertices, 3));
     this.statics.push({ collider, bounds });
-    this.triangleCount += indices.length / 3;
   }
 
   /**
@@ -629,8 +607,9 @@ export class PhysicsWorld {
    * Advances dynamic simulation with a fixed 1/60 s step and a clamped
    * accumulator (at most 0.1 s of frame time per call).
    *
-   * With no rigid bodies in the world (M1) this returns immediately without
-   * stepping, so static-only worlds pay nothing for broad/narrow phase.
+   * With no rigid bodies in the world (nothing thrown in flight) this
+   * returns immediately without stepping, so static-only worlds pay nothing
+   * for broad/narrow phase.
    *
    * @param deltaSeconds - Frame time since the previous call, in seconds.
    */
@@ -711,17 +690,11 @@ export class PhysicsWorld {
     if (body) this.world.removeRigidBody(body);
   }
 
-  /** Counts for diagnostics: static colliders and their triangles. */
-  get stats(): { colliders: number; triangles: number } {
-    return { colliders: this.statics.length, triangles: this.triangleCount };
-  }
-
   /** Frees the Rapier world (WASM memory). The instance is inert afterwards. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.statics.length = 0;
-    this.triangleCount = 0;
     this.world.free();
   }
 

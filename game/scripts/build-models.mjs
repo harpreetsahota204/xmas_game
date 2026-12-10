@@ -16,7 +16,9 @@
  *      "Prune"]`) switches to a per-primitive meshoptimizer pass with those
  *      flags: procedural kit models are hundreds of UV islands, and the
  *      default simplifier will not collapse across their seams (the elf
- *      cottage stalls at 11.7k of a 4k target; Permissive reaches it)
+ *      cottage stalls at 11.7k of a 4k target; Permissive reaches it);
+ *      `simplifyKeepNodes` lists nodes that pass through unsimplified
+ *      (tiny emissive panels a uniform ratio would delete)
  *   2. resize textures to `textureSize`, re-encode as WebP
  *   3. prune/dedup, then meshopt-compress geometry (the game's GLTFLoader
  *      registers MeshoptDecoder)
@@ -112,12 +114,18 @@ const NORMAL_ERROR_WEIGHT = 0.5;
  * UVs, normals and skin weights stay valid; unused vertices are compacted
  * away afterwards.
  */
-async function simplifyWithFlags(input, output, ratio, error, flags) {
+async function simplifyWithFlags(input, output, ratio, error, flags, keepNodes = []) {
   await MeshoptSimplifier.ready;
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
   const document = await io.read(input);
   await document.transform(weld());
+  // Meshes of `keepNodes` stay at full detail (a uniform ratio would
+  // decimate a cottage's 2-tri window glow panels out of existence).
+  const keep = new Set(
+    document.getRoot().listNodes().filter((node) => keepNodes.includes(node.getName())).map((node) => node.getMesh()),
+  );
   for (const mesh of document.getRoot().listMeshes()) {
+    if (keep.has(mesh)) continue;
     for (const primitive of mesh.listPrimitives()) {
       const indexAccessor = primitive.getIndices();
       const position = primitive.getAttribute('POSITION');
@@ -159,7 +167,7 @@ async function simplifyWithFlags(input, output, ratio, error, flags) {
 async function optimize(
   source,
   output,
-  { targetTriangles, textureSize, simplifyError, simplifyFlags, dropNodes: names, keepAnimations },
+  { targetTriangles, textureSize, simplifyError, simplifyFlags, simplifyKeepNodes, dropNodes: names, keepAnimations },
 ) {
   let input = source;
   if ((names && names.length > 0) || keepAnimations) {
@@ -175,7 +183,7 @@ async function optimize(
   const simplified = path.join(cacheDir, `${path.basename(output, '.glb')}.simplified.glb`);
   const error = simplifyError ?? DEFAULT_SIMPLIFY_ERROR;
   if (simplifyFlags && ratio < 1) {
-    await simplifyWithFlags(input, simplified, ratio, error, simplifyFlags);
+    await simplifyWithFlags(input, simplified, ratio, error, simplifyFlags, simplifyKeepNodes);
   } else {
     gltf(['weld', input, simplified]);
     if (ratio < 1) gltf(['simplify', simplified, simplified, '--ratio', ratio.toFixed(5), '--error', String(error)]);
@@ -213,11 +221,12 @@ async function main() {
       await writeFile(source, Buffer.from(await response.arrayBuffer()));
     }
 
-    // Stages 1-3, then any coarser LOD copies (their drop lists add to the model's).
+    // Stages 0-3, then any coarser LOD copies (their drop lists add to the model's).
     await optimize(source, path.join(outDir, `${model.id}.glb`), model);
     for (const lod of model.lods ?? []) {
       await optimize(source, path.join(outDir, `${model.id}-${lod.suffix}.glb`), {
         simplifyFlags: model.simplifyFlags,
+        simplifyKeepNodes: model.simplifyKeepNodes,
         ...lod,
         dropNodes: [...(model.dropNodes ?? []), ...(lod.dropNodes ?? [])],
       });

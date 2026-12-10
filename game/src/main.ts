@@ -38,9 +38,8 @@ if (QA_ENABLED) {
 
 /**
  * Boots the game: fetch the processed OSM slice, initialise physics and load
- * the rig's hero models (sleigh, Rudolph, Santa) and the street-prop kit in
- * parallel, then construct
- * and start the Game.
+ * the rig's hero models (sleigh, Rudolph, Santa, plus the gift) and the
+ * street-prop kit in parallel, then construct and start the Game.
  *
  * PhysicsWorld is loaded with a dynamic import so Rapier (~1.6 MB gzipped,
  * WASM inlined) lands in its own chunk and downloads alongside map.json

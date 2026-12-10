@@ -18,7 +18,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
  * `toonifyScene` converts them to cel shading with everything else.
  */
 
-/** The three hero models of Santa's rig, as loaded (raw GLTF scenes, unfitted). */
+/** The three hero models of Santa's rig plus the gift box, as loaded (raw GLTF scenes; only the gift is fitted). */
 export interface SleighModels {
   /** Stylized sleigh with gifts and lantern (`sleigh.glb`). */
   sleigh: THREE.Object3D;
@@ -33,7 +33,7 @@ export interface SleighModels {
 }
 
 /**
- * Load the rig's three models in parallel.
+ * Load the rig's three hero models and the gift box in parallel.
  *
  * Each call loads fresh copies, so the receiver (the `Sleigh`) owns every
  * geometry, material and texture and disposes them with the rig.

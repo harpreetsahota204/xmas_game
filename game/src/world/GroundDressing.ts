@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getToonGradient } from '../render/ToonMaterials';
 import type { GameMap, RoadSegment } from './MapData';
+import { CellGrid, hash01 } from './MapSpatial';
 
 /**
  * Ground dressing: the snowy street surface of the reference art
@@ -31,8 +32,7 @@ import type { GameMap, RoadSegment } from './MapData';
  *   runs with gaps, downtown only; chunks beyond view distance are hidden.
  * - **Snow ground** (1 mesh, replaces WorldBuilder's `createGround`): warm
  *   cream snow with soft drift shading, hand-drawn drift contour strokes,
- *   wind streaks and view-dependent
- *   sparkle (kept below the bloom threshold).
+ *   wind streaks and view-dependent sparkle (kept below the bloom threshold).
  *
  * Determinism: placement uses {@link hash01} of stable ids, never
  * `Math.random`. Coordinates: local metres, +x east, +z south, ground y = 0.
@@ -462,7 +462,7 @@ function sampleRoad(road: PreparedRoad, s: number, out: RoadSample): RoadSample 
 
 /** Spatial hash of every road segment, for "is this point on another road?" queries. */
 class SegmentGrid {
-  private readonly cells = new Map<string, { road: number; ax: number; az: number; bx: number; bz: number; halfWidth: number }[]>();
+  private readonly grid = new CellGrid<{ road: number; ax: number; az: number; bx: number; bz: number; halfWidth: number }>(GRID_CELL);
 
   constructor(roads: PreparedRoad[]) {
     for (const road of roads) {
@@ -472,25 +472,14 @@ class SegmentGrid {
         const [bx, bz] = p[i];
         const entry = { road: road.id, ax, az, bx, bz, halfWidth: road.halfWidth };
         const reach = road.halfWidth + OVERLAP_PAD;
-        const x0 = Math.floor((Math.min(ax, bx) - reach) / GRID_CELL);
-        const x1 = Math.floor((Math.max(ax, bx) + reach) / GRID_CELL);
-        const z0 = Math.floor((Math.min(az, bz) - reach) / GRID_CELL);
-        const z1 = Math.floor((Math.max(az, bz) + reach) / GRID_CELL);
-        for (let cx = x0; cx <= x1; cx++) {
-          for (let cz = z0; cz <= z1; cz++) {
-            const key = `${cx},${cz}`;
-            const list = this.cells.get(key) ?? [];
-            list.push(entry);
-            this.cells.set(key, list);
-          }
-        }
+        this.grid.insertBox(Math.min(ax, bx) - reach, Math.min(az, bz) - reach, Math.max(ax, bx) + reach, Math.max(az, bz) + reach, entry);
       }
     }
   }
 
   /** True when (x, z) lies on the surface of any road other than `exceptRoad`. */
   onOtherRoad(x: number, z: number, exceptRoad: number): boolean {
-    const list = this.cells.get(`${Math.floor(x / GRID_CELL)},${Math.floor(z / GRID_CELL)}`);
+    const list = this.grid.cellOf(x, z);
     if (!list) return false;
     for (const s of list) {
       if (s.road === exceptRoad) continue;
@@ -707,15 +696,6 @@ interface BankChunk {
   centerZ: number;
 }
 
-/** Deterministic hash of up to three integers to [0, 1) (no Math.random). */
-function hash01(a: number, b: number, c: number): number {
-  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-
 /** Per-chunk accumulation arrays. */
 interface BankAccumulator { positions: number[]; colors: number[]; indices: number[]; sumX: number; sumZ: number; runs: number }
 
@@ -764,7 +744,7 @@ function buildSnowbanks(strips: Strip[], grid: SegmentGrid, spawnX: number, spaw
   function addBankRun(road: PreparedRoad, side: 1 | -1, from: number, to: number, seedA: number, seedB: number): void {
     const rings = Math.max(3, Math.round((to - from) / BANK_RING_SPACING) + 1);
     // Collect ring samples first so a run touching another road is dropped whole.
-    const ringData: { x: number; z: number; nx: number; nz: number }[] = [];
+    const ringData: RoadSample[] = [];
     for (let r = 0; r < rings; r++) {
       const p = sampleRoad(road, from + ((to - from) * r) / (rings - 1), sample);
       const nx = p.nx * side;
@@ -819,21 +799,21 @@ function buildSnowbanks(strips: Strip[], grid: SegmentGrid, spawnX: number, spaw
       });
     });
     // Quads between consecutive rings; winding picked so faces point outward/up.
+    const pushTri = (i0: number, i1: number, i2: number): void => {
+      const P = acc.positions;
+      const ax = P[i1 * 3] - P[i0 * 3];
+      const az = P[i1 * 3 + 2] - P[i0 * 3 + 2];
+      const bx = P[i2 * 3] - P[i0 * 3];
+      const bz = P[i2 * 3 + 2] - P[i0 * 3 + 2];
+      // y of the face normal (a x b) must be positive: bank surfaces all face the sky.
+      const ny = az * bx - ax * bz;
+      if (ny >= 0) acc.indices.push(i0, i1, i2);
+      else acc.indices.push(i0, i2, i1);
+    };
     for (let r = 0; r < rings - 1; r++) {
       for (let v = 0; v < 4; v++) {
         const a = base + r * 5 + v;
         const b = a + 5;
-        const pushTri = (i0: number, i1: number, i2: number): void => {
-          const P = acc.positions;
-          const ax = P[i1 * 3] - P[i0 * 3];
-          const az = P[i1 * 3 + 2] - P[i0 * 3 + 2];
-          const bx = P[i2 * 3] - P[i0 * 3];
-          const bz = P[i2 * 3 + 2] - P[i0 * 3 + 2];
-          // y of the face normal (a x b) must be positive: bank surfaces all face the sky.
-          const ny = az * bx - ax * bz;
-          if (ny >= 0) acc.indices.push(i0, i1, i2);
-          else acc.indices.push(i0, i2, i1);
-        };
         pushTri(a, b, a + 1);
         pushTri(a + 1, b, b + 1);
       }

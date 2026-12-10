@@ -13,7 +13,7 @@ import {
 
 /**
  * Santa's rig: Rudolph (the steered "tractor") pulling a free-sliding sleigh
- * (the "trailer") through a hitch, plus both procedural placeholder models.
+ * (the "trailer") through a hitch, plus the models of both (see "Models" below).
  *
  * Simulation overview (all on flat ground, no physics engine):
  *
@@ -408,7 +408,10 @@ export interface DriveIntent {
   throttle: number;
   /** -1..1, positive = right. */
   steer: number;
-  /** Handbrake held: drops the sleigh's runner grip so it whips out wide. */
+  /**
+   * Handbrake held: drops the sleigh's runner grip so it whips out wide. In
+   * the air, a fresh press (released since takeoff) dives instead.
+   */
   drift: boolean;
   /** Rising edge of the jump button this frame (the caller debounces). Hops when grounded. */
   jumpPressed: boolean;
@@ -540,6 +543,11 @@ function wrapAngle(angle: number): number {
   return THREE.MathUtils.euclideanModulo(angle + Math.PI, TWO_PI) - Math.PI;
 }
 
+/** Clamp `value` to [-limit, limit]. */
+function clampMagnitude(value: number, limit: number): number {
+  return THREE.MathUtils.clamp(value, -limit, limit);
+}
+
 /** Frame-rate-independent exponential smoothing factor for `rate` (1/s) over `dt` (s). */
 function smoothingFactor(rate: number, dt: number): number {
   return 1 - Math.exp(-rate * dt);
@@ -561,7 +569,7 @@ function headingOf(x: number, z: number): number {
 
 /**
  * The player's rig: Rudolph steering, the sleigh sliding behind on a rigid
- * hitch, a shared jump/glide state, and the procedural models of both.
+ * hitch, a shared jump/glide state, and the models of both (hero GLBs or procedural placeholders).
  */
 export class Sleigh {
   /** Live-tunable constants. Mutate fields directly to tune at runtime. */
@@ -710,7 +718,7 @@ export class Sleigh {
     this.usesHeroModels = models !== undefined;
     this.sleighModel = models ? buildHeroSleighModel(kit, models.sleigh, models.santa) : buildSleighModel(kit);
     this.rudolphModel = models ? buildHeroRudolphModel(kit, models.rudolph, models.rudolphClips) : buildRudolphModel(kit);
-    this.harness = buildHarness(kit);
+    this.harness = buildHarness(kit, this.sleighModel, this.rudolphModel);
     this.sleighRoot = this.sleighModel.root;
     this.rudolphRoot = this.rudolphModel.root;
     this.group.add(this.sleighModel.root, this.rudolphModel.root, ...this.harness.straps);
@@ -731,7 +739,6 @@ export class Sleigh {
     return this.cameraHeading;
   }
 
-  /** Sleigh horizontal speed (m/s). */
   /** Sleigh body velocity x (m/s), horizontal. */
   get velocityX(): number {
     return this.svx;
@@ -742,6 +749,7 @@ export class Sleigh {
     return this.svz;
   }
 
+  /** Sleigh horizontal speed (m/s). */
   get speed(): number {
     return Math.hypot(this.svx, this.svz);
   }
@@ -781,13 +789,6 @@ export class Sleigh {
   }
 
   /**
-   * Adds (or removes, if negative) Christmas Spirit — the one meter that is
-   * both the glide fuel and the score multiplier (user decision). Deliveries
-   * call this; recharge and glide drain stay in the simulation.
-   *
-   * @param delta - Change as a fraction of the full meter (-1..1).
-   */
-  /**
    * Height of the solid surface under the rig (a roof, or 0 for the snow),
    * from the physics layer. Call before {@link update} each frame. Driving off
    * a roof edge makes the rig airborne; descending onto a roof lands on it.
@@ -801,6 +802,13 @@ export class Sleigh {
     return this.height - this.groundY;
   }
 
+  /**
+   * Adds (or removes, if negative) Christmas Spirit — the one meter that is
+   * both the glide fuel and the score multiplier (user decision). Deliveries
+   * call this; recharge and glide drain stay in the simulation.
+   *
+   * @param delta - Change as a fraction of the full meter (-1..1).
+   */
   adjustMagic(delta: number): void {
     this.magicLevel = THREE.MathUtils.clamp(this.magicLevel + delta, 0, 1);
   }
@@ -1177,8 +1185,8 @@ export class Sleigh {
       }
       if (throttle > 0) {
         // Gliding is Santa-magic flight: faster than the ground allows. On
-        // landing, the ground drive bleeds the extra speed off at the coast
-        // rate (~3 s), so a glide carries a burst of speed into the street.
+        // landing, the ground drive bleeds the extra speed off at the gentle
+        // `boostCoastDeceleration`, so a glide carries a burst of speed into the street.
         const cap = this.gliding ? t.glideMaxSpeed : t.maxSpeed;
         const accel = this.gliding ? t.glideAcceleration : t.acceleration * t.airThrottleFactor;
         if (vF < cap) vF = Math.min(cap, vF + accel * throttle * h);
@@ -1533,7 +1541,7 @@ export class Sleigh {
     const t = this.tuning;
     const accelK = smoothingFactor(t.accelSmoothing, dt);
     const poseK = smoothingFactor(t.poseSmoothing, dt);
-    const clampA = (value: number): number => THREE.MathUtils.clamp(value, -t.maxVisualAccel, t.maxVisualAccel);
+    const maxA = t.maxVisualAccel;
 
     // Measured accelerations from this frame's velocity change (zeroed in the air), split in each actor's
     // *travel* frame: F = speed change (pitch), L = centripetal, + = toward the right (roll/lean).
@@ -1550,11 +1558,11 @@ export class Sleigh {
     this.prevSvz = this.svz;
     const g = this.grounded ? 1 : 0;
     travelFrame(this.rvx, this.rvz, Math.sin(this.rHeading), -Math.cos(this.rHeading));
-    this.rAccF += (clampA((rax * frameFX + raz * frameFZ) * g) - this.rAccF) * accelK;
-    this.rAccL += (clampA((rax * -frameFZ + raz * frameFX) * g) - this.rAccL) * accelK;
+    this.rAccF += (clampMagnitude((rax * frameFX + raz * frameFZ) * g, maxA) - this.rAccF) * accelK;
+    this.rAccL += (clampMagnitude((rax * -frameFZ + raz * frameFX) * g, maxA) - this.rAccL) * accelK;
     travelFrame(this.svx, this.svz, this.sfx, this.sfz);
-    this.sAccF += (clampA((sax * frameFX + saz * frameFZ) * g) - this.sAccF) * accelK;
-    this.sAccL += (clampA((sax * -frameFZ + saz * frameFX) * g) - this.sAccL) * accelK;
+    this.sAccF += (clampMagnitude((sax * frameFX + saz * frameFZ) * g, maxA) - this.sAccF) * accelK;
+    this.sAccL += (clampMagnitude((sax * -frameFZ + saz * frameFX) * g, maxA) - this.sAccL) * accelK;
 
     // Sleigh body rolls outward (+aL = accelerating right → top tips left = +Z rotation) and pitches nose-up on accel.
     const bodyRollTarget = THREE.MathUtils.clamp(this.sAccL * t.sleighRollPerLateralAccel, -t.maxSleighBodyRoll, t.maxSleighBodyRoll);
@@ -1613,14 +1621,13 @@ export class Sleigh {
    */
   private updateSteppedPoses(dt: number, rudolphSpeed: number): void {
     const t = this.tuning;
-    // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ); frozen in the air.
+    // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ); a steady
+    // MODEL_AIR_GALLOP_HZ in the air. The walk phase only advances on the ground.
     if (this.grounded) {
       this.modelGallopPhase += Math.min(rudolphSpeed * t.gallopCyclesPerMetre, MODEL_GALLOP_MAX_HZ) * TWO_PI * dt;
+      this.modelWalkPhase = THREE.MathUtils.euclideanModulo(this.modelWalkPhase + rudolphSpeed * MODEL_WALK_CYCLES_PER_METRE * dt, 1);
     } else {
       this.modelGallopPhase += MODEL_AIR_GALLOP_HZ * TWO_PI * dt;
-    }
-    if (this.grounded) {
-      this.modelWalkPhase = THREE.MathUtils.euclideanModulo(this.modelWalkPhase + rudolphSpeed * MODEL_WALK_CYCLES_PER_METRE * dt, 1);
     }
     this.modelGallopPhase = THREE.MathUtils.euclideanModulo(this.modelGallopPhase, TWO_PI);
     this.modelIdleTime = THREE.MathUtils.euclideanModulo(this.modelIdleTime + dt, 1000);
@@ -1730,7 +1737,7 @@ export class Sleigh {
 
     // --- Harness: straps stretched between world-space anchors ---
     for (let i = 0; i < this.harness.straps.length; i++) {
-      const pair = this.harness.anchors(i, sm, rm);
+      const pair = this.harness.anchors[i];
       pair[0].getWorldPosition(scratchA);
       pair[1].getWorldPosition(scratchB);
       stretchStrap(this.harness.straps[i], scratchA, scratchB);
@@ -1742,10 +1749,8 @@ export class Sleigh {
 // Procedural placeholder models (one function per actor; hero models replace these)
 // =============================================================================
 
-/** Tracks every geometry/material created so the rig can dispose them, and counts meshes. */
+/** Tracks every geometry/material created so the rig can dispose them. */
 class ModelKit {
-  meshCount = 0;
-
   constructor(
     private readonly geometries: THREE.BufferGeometry[],
     private readonly materials: THREE.Material[],
@@ -1780,7 +1785,6 @@ class ModelKit {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
-    this.meshCount++;
     return mesh;
   }
 
@@ -2089,12 +2093,12 @@ function buildHeroRudolphModel(kit: ModelKit, source: THREE.Object3D, clips: rea
 interface HarnessModel {
   /** [traceL, traceR, reinL, reinR], direct children of the identity rig group. */
   straps: readonly THREE.Mesh[];
-  /** The (from, to) anchor pair for strap `i`. */
-  anchors(i: number, sleigh: SleighModel, rudolph: RudolphModel): readonly [THREE.Object3D, THREE.Object3D];
+  /** The (from, to) anchor pair for each strap, in `straps` order (built once: no per-frame allocation). */
+  anchors: readonly (readonly [THREE.Object3D, THREE.Object3D])[];
 }
 
 /** Build the harness: two leather traces (sleigh tub → Rudolph's flanks) and two reins (Santa's hands → Rudolph's head), 4 meshes. */
-function buildHarness(kit: ModelKit): HarnessModel {
+function buildHarness(kit: ModelKit, sleigh: SleighModel, rudolph: RudolphModel): HarnessModel {
   const leather = kit.material({ color: '#3b2414', roughness: 0.7 });
   const rein = kit.material({ color: '#6b1a14', roughness: 0.6 });
   // Unit-length along +Z; stretched by scale.z and aimed with lookAt each frame.
@@ -2110,10 +2114,12 @@ function buildHarness(kit: ModelKit): HarnessModel {
   for (const strap of straps) group.remove(strap);
   return {
     straps,
-    anchors(i, sleigh, rudolph) {
-      if (i < 2) return [sleigh.traceAnchors[i], rudolph.traceAnchors[i]];
-      return [sleigh.reinAnchors[i - 2], rudolph.reinAnchors[i - 2]];
-    },
+    anchors: [
+      [sleigh.traceAnchors[0], rudolph.traceAnchors[0]],
+      [sleigh.traceAnchors[1], rudolph.traceAnchors[1]],
+      [sleigh.reinAnchors[0], rudolph.reinAnchors[0]],
+      [sleigh.reinAnchors[1], rudolph.reinAnchors[1]],
+    ],
   };
 }
 

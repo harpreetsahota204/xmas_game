@@ -21,6 +21,10 @@
 /** Logical canvas size (CSS px at 1x); the meter scales with CSS width. */
 const WIDTH = 250;
 const HEIGHT = 40;
+/** The bar's straight centreline, inset so the holly sprig and caps fit. */
+const BAR_START_X = 30;
+const BAR_END_X = WIDTH - 12;
+const BAR_Y = 24;
 /** Tube radius and ink outline width (logical px). */
 const RADIUS = 8;
 const INK = 2.6;
@@ -244,11 +248,6 @@ export class SpiritBar {
     this.samples.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
   }
 }
-
-/** The bar's straight centreline, inset so the holly sprig and caps fit. */
-const BAR_START_X = 30;
-const BAR_END_X = WIDTH - 12;
-const BAR_Y = 24;
 
 /** Samples the straight centreline with arc length and (upward) normals. */
 function sampleCentreline(): Sample[] {

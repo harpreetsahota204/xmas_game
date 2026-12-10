@@ -14,7 +14,7 @@ import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './St
  * nothing shifts as values change.
  *
  * Reads game state passed in by Game each frame (single source of truth);
- * owns no game rules. DOM writes are skipped when a value is unchanged.
+ * owns no game rules. Text writes are skipped when a value is unchanged.
  */
 
 /** km/h conversion for display. */
@@ -54,7 +54,7 @@ export interface HudVehicleState {
   magic: number;
 }
 
-/** Per-frame shift state (absent before the delivery loop is wired in). */
+/** Per-frame shift state (optional: without it the HUD hides the shift readouts). */
 export interface HudShiftState {
   timeLeft: number;
   shiftSeconds: number;
