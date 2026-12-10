@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createFacadeMaterial } from '../render/ToonMaterials';
+import { createFacadeMaterial, FacadeStyle } from '../render/ToonMaterials';
 import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData';
 
 /**
@@ -52,17 +52,41 @@ const ROAD_COLORS: Record<string, number> = {
 const DEFAULT_ROAD_COLOR = 0xd5d0c5;
 
 /**
- * Muted Technicolor façade palettes. The Exchange District is a district of
- * brick warehouses, which is a gift for the 1930s cartoon-noir style: most
- * blocks draw from the brick palette; offices and civic buildings lean to
- * stone and cast-iron greys. Each building picks a swatch by its seed.
+ * Muted Technicolor façade palettes, one per façade style. The Exchange
+ * District is a district of red-brick warehouses, which is a gift for the
+ * 1930s cartoon-noir style; commercial blocks get Tyndall-stone creams and
+ * buff terracotta; houses get painted siding; utility sheds get plain brick.
  */
-const BRICK_PALETTE = [0x9a4f3c, 0x8a4434, 0xa65d43, 0x7c4a38, 0x93573f];
-const STONE_PALETTE = [0xb5a585, 0xa8987c, 0x8f8a7c, 0x9c8e74];
-const HOUSE_PALETTE = [0x7f8b6a, 0x9a6a4a, 0xb59a6e, 0x6f6a78];
-const STONE_TYPES = new Set(['office', 'commercial', 'hotel', 'civic', 'public', 'church', 'cathedral']);
-const HOUSE_TYPES = new Set(['house', 'detached', 'semidetached_house', 'terrace', 'garage', 'shed']);
+const BRICK_PALETTE = [0x9a4f3c, 0x8a4434, 0xa65d43, 0x7c4a38, 0x93573f, 0x84503e];
+const STONE_PALETTE = [0xb5a585, 0xa8987c, 0x8f8a7c, 0x9c8e74, 0xb8865e, 0xa9785a];
+const HOUSE_PALETTE = [0x7f8b6a, 0x9a6a4a, 0xb59a6e, 0x6f6a78, 0x8a5a4c];
+const UTILITY_PALETTE = [0x7d5a48, 0x8a7a68, 0x6e5f55];
 
+/** OSM types that read as stone/terracotta commercial blocks first. */
+const STONE_TYPES = new Set([
+  'office', 'commercial', 'hotel', 'civic', 'public', 'church', 'cathedral', 'government',
+  'bank', 'train_station', 'university', 'college', 'school', 'hospital', 'synagogue', 'chapel',
+]);
+/** OSM types that are timber-frame houses with siding. */
+const HOUSE_TYPES = new Set(['house', 'detached', 'semidetached_house', 'semidetached', 'terrace', 'bungalow']);
+/** OSM types that are sheds, garages and canopies: plain walls, no windows. */
+const UTILITY_TYPES = new Set([
+  'garage', 'garages', 'shed', 'roof', 'parking', 'container', 'carport', 'service',
+  'greenhouse', 'construction', 'proposed', 'ruins', 'counterweight', 'steps', 'stage', 'bridge',
+]);
+/** OSM types that are the Exchange District's bread and butter: warehouses. */
+const WAREHOUSE_TYPES = new Set(['warehouse', 'industrial', 'manufacture', 'disused']);
+/** Brick walk-ups and mixed-use blocks: split between warehouse and commercial looks. */
+const MIXED_TYPES = new Set(['apartments', 'residential', 'dormitory', 'retail', 'market', 'yes']);
+
+/**
+ * Style weights (warehouse share) per type family. The remainder is
+ * commercial. Tuned so a typical Exchange District street is roughly 70/30
+ * brick warehouse to stone commercial, which matches the historic district
+ * (about 150 heritage buildings, mostly brick warehouses, 1880s–1920s).
+ */
+const WAREHOUSE_SHARE_MIXED = 0.7;
+const WAREHOUSE_SHARE_STONE = 0.25;
 /** Twilight-noir sky: deep teal-navy zenith, dusty blue horizon (see reference art). */
 const SKY_TOP_COLOR = 0x1b2a4a;
 const SKY_BOTTOM_COLOR = 0x45597c;
@@ -270,14 +294,149 @@ function buildingSeed(index: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-/** Picks a palette swatch for a building from its OSM type and seed. */
-function buildingColor(type: string, seed: number): number {
-  const palette = STONE_TYPES.has(type)
-    ? STONE_PALETTE
-    : HOUSE_TYPES.has(type)
-      ? HOUSE_PALETTE
-      : BRICK_PALETTE;
+/** Second independent hash stream for the same building (style pick). */
+function buildingSeed2(seed: number): number {
+  return buildingSeed(Math.floor(seed * 4294967296) ^ 0x2545f491);
+}
+
+/** Shoelace area of a footprint ring in square metres. */
+function footprintArea(footprint: [number, number][]): number {
+  let area = 0;
+  for (let i = 0; i < footprint.length; i++) {
+    const [x0, z0] = footprint[i];
+    const [x1, z1] = footprint[(i + 1) % footprint.length];
+    area += x0 * z1 - x1 * z0;
+  }
+  return Math.abs(area) * 0.5;
+}
+
+/**
+ * Chooses a façade style from the OSM type, height and footprint.
+ *
+ * Generic `building=yes` records dominate OSM; small low ones are almost
+ * always sheds/garages (< 45 m², ≤ 5 m) or houses (< 160 m², ≤ 7.5 m;
+ * Winnipeg houses are ~80–120 m²), the rest are the district's brick and
+ * terracotta blocks.
+ *
+ * @param building - The OSM building record.
+ * @param pick - Uniform random in [0, 1) for weighted choices.
+ * @returns A {@link FacadeStyle} id.
+ */
+function buildingStyle(building: BuildingRecord, pick: number): FacadeStyle {
+  const { type, height } = building;
+  if (UTILITY_TYPES.has(type)) return FacadeStyle.Utility;
+  if (HOUSE_TYPES.has(type)) return FacadeStyle.House;
+  if (WAREHOUSE_TYPES.has(type)) return FacadeStyle.Warehouse;
+  const area = footprintArea(building.footprint);
+  if (STONE_TYPES.has(type)) {
+    return pick < WAREHOUSE_SHARE_STONE ? FacadeStyle.Warehouse : FacadeStyle.Commercial;
+  }
+  if (type === 'yes' || type === 'residential') {
+    if (area < 45 && height <= 5) return FacadeStyle.Utility;
+    if (area < 160 && height <= 7.5) return FacadeStyle.House;
+  }
+  if (MIXED_TYPES.has(type)) {
+    return pick < WAREHOUSE_SHARE_MIXED ? FacadeStyle.Warehouse : FacadeStyle.Commercial;
+  }
+  return pick < 0.5 ? FacadeStyle.Warehouse : FacadeStyle.Commercial;
+}
+
+/** Picks a palette swatch for a building from its façade style and seed. */
+function buildingColor(style: FacadeStyle, seed: number): number {
+  const palette =
+    style === FacadeStyle.Commercial
+      ? STONE_PALETTE
+      : style === FacadeStyle.House
+        ? HOUSE_PALETTE
+        : style === FacadeStyle.Utility
+          ? UTILITY_PALETTE
+          : BRICK_PALETTE;
   return palette[Math.floor(seed * palette.length) % palette.length];
+}
+
+/** Vertices per side-wall quad in ExtrudeGeometry (two triangles, non-indexed). */
+const WALL_QUAD_VERTICES = 6;
+
+/**
+ * Wall segments meeting at less than this turn (radians, ~30°) are treated as
+ * one continuous façade, so curved OSM footprints (rotundas, rounded corners
+ * drawn as many 1–2 m segments) still get a window rhythm instead of blank
+ * slivers, and collinear splits do not reset the bay layout.
+ */
+const FACADE_RUN_MAX_TURN = Math.PI / 6;
+
+/**
+ * Rewrites ExtrudeGeometry's side-wall UVs so `u` is the true distance in
+ * metres along each façade run from its own corner (the default generator
+ * projects onto world x or z, so windows never line up with corners), and
+ * returns the per-vertex run length so the shader can fit a whole number of
+ * window bays between the corners.
+ *
+ * Relies on ExtrudeGeometry's layout: group 1 holds the side walls, emitted
+ * in contour order as 6-vertex quads (a, b, d, b, c, d) where a/d share one
+ * footprint corner and b/c the next; each quad's b corner is the following
+ * quad's a corner.
+ *
+ * @param geometry - Rotated extrusion (y up), non-indexed.
+ * @returns Façade run length per vertex (0 for roof/floor caps).
+ */
+function fitWallUvs(geometry: THREE.BufferGeometry): Float32Array {
+  const position = geometry.attributes.position;
+  const uv = geometry.attributes.uv;
+  const wallLength = new Float32Array(position.count);
+  const sides = geometry.groups.find((group) => group.materialIndex === 1);
+  if (!sides) return wallLength;
+
+  // Per-quad horizontal start, direction and length.
+  const quadCount = Math.floor(sides.count / WALL_QUAD_VERTICES);
+  if (quadCount === 0) return wallLength;
+  const starts: number[] = [];
+  const lengths: number[] = [];
+  const angles: number[] = [];
+  for (let qi = 0; qi < quadCount; qi++) {
+    const q = sides.start + qi * WALL_QUAD_VERTICES;
+    const dx = position.getX(q + 1) - position.getX(q);
+    const dz = position.getZ(q + 1) - position.getZ(q);
+    starts.push(q);
+    lengths.push(Math.hypot(dx, dz));
+    angles.push(Math.atan2(dz, dx));
+  }
+  const isCorner = (qi: number): boolean => {
+    const prev = angles[(qi + quadCount - 1) % quadCount];
+    const turn = Math.abs(Math.atan2(Math.sin(angles[qi] - prev), Math.cos(angles[qi] - prev)));
+    return turn > FACADE_RUN_MAX_TURN;
+  };
+
+  // Start at a real corner so runs never straddle the contour's seam (a
+  // smooth closed footprint simply becomes one run around the perimeter).
+  let first = 0;
+  while (first < quadCount && !isCorner(first)) first++;
+  if (first === quadCount) first = 0;
+
+  let runStart = 0;
+  while (runStart < quadCount) {
+    let runEnd = runStart + 1;
+    while (runEnd < quadCount && !isCorner((first + runEnd) % quadCount)) runEnd++;
+    let runLength = 0;
+    for (let r = runStart; r < runEnd; r++) runLength += lengths[(first + r) % quadCount];
+
+    let along = 0;
+    for (let r = runStart; r < runEnd; r++) {
+      const qi = (first + r) % quadCount;
+      const q = starts[qi];
+      const ax = position.getX(q);
+      const az = position.getZ(q);
+      for (let i = q; i < q + WALL_QUAD_VERTICES; i++) {
+        const offset = Math.hypot(position.getX(i) - ax, position.getZ(i) - az);
+        uv.setXY(i, along + offset, 1 - position.getY(i));
+        wallLength[i] = runLength;
+      }
+      along += lengths[qi];
+    }
+    runStart = runEnd;
+  }
+  uv.needsUpdate = true;
+  return wallLength;
 }
 
 /**
@@ -286,9 +445,10 @@ function buildingColor(type: string, seed: number): number {
  * procedural façade material.
  *
  * Per-vertex data feeds the façade shader: `color` (palette swatch) and
- * `aFacade` = (building height in metres, seed). ExtrudeGeometry's default
- * UV generator already produces metre-scaled wall UVs, which the shader uses
- * to lay out storeys and windows.
+ * `aFacade` = (building height m, seed, {@link FacadeStyle} id, façade run
+ * length m). Wall UVs are rewritten by {@link fitWallUvs} to metres along the wall
+ * and `1 - height above ground`, which the shader uses to lay out bays,
+ * storeys, storefronts and cornices.
  *
  * @param buildings - Building records from the map document.
  * @returns One shadow-casting mesh containing all buildings.
@@ -316,21 +476,25 @@ function createBuildingsMesh(buildings: BuildingRecord[]): THREE.Mesh {
       steps: 1,
     });
     geometry.rotateX(-Math.PI / 2);
+    const wallLength = fitWallUvs(geometry);
 
     const seed = buildingSeed(index);
-    tint.setHex(buildingColor(building.type, seed));
+    const style = buildingStyle(building, buildingSeed2(seed));
+    tint.setHex(buildingColor(style, seed));
     const vertexCount = geometry.attributes.position.count;
     const vertexColors = new Float32Array(vertexCount * 3);
-    const facade = new Float32Array(vertexCount * 2);
+    const facade = new Float32Array(vertexCount * 4);
     for (let i = 0; i < vertexCount; i++) {
       vertexColors[i * 3] = tint.r;
       vertexColors[i * 3 + 1] = tint.g;
       vertexColors[i * 3 + 2] = tint.b;
-      facade[i * 2] = building.height;
-      facade[i * 2 + 1] = seed;
+      facade[i * 4] = building.height;
+      facade[i * 4 + 1] = seed;
+      facade[i * 4 + 2] = style;
+      facade[i * 4 + 3] = wallLength[i];
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
-    geometry.setAttribute('aFacade', new THREE.Float32BufferAttribute(facade, 2));
+    geometry.setAttribute('aFacade', new THREE.Float32BufferAttribute(facade, 4));
     geometries.push(geometry);
   }
 
