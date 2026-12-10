@@ -59,7 +59,9 @@ export interface ThrowTuning {
 export const DEFAULT_THROW_TUNING: ThrowTuning = {
   assistRange: 45,
   assistRangePerSpeed: 2.2, // 22 m/s -> 93 m, 42 m/s (boost) -> 137 m
-  rangeAssist: 0.5, // playtest r4: timing-only throws became 'too hard' once boost raised speeds
+  // r4: timing-only throws 'too hard' once boost raised speeds (0.5); r5: still 'too hard' (measured
+  // ~10 m / 0.45 s release window at 79 km/h) -> 0.75 roughly doubles the window.
+  rangeAssist: 0.75,
   assistAngle: THREE.MathUtils.degToRad(30),
   tossSpeed: 9,
   tossUp: 6,
@@ -220,9 +222,12 @@ export class Throwables {
       if (live.landedFor < 0) {
         const touchedDown =
           live.age > MIN_FLIGHT_BEFORE_LANDING && live.mesh.position.y < live.radius + TOUCHDOWN_CLEARANCE;
-        if (touchedDown || live.age > MAX_FLIGHT_SECONDS || speed < 0) {
+        // Hitting a delivery home itself (walls, roof) counts at once: cottages are solid and would
+        // otherwise bounce the item away from the doorstep (playtest round 5: "targeting too hard").
+        const struck = live.age > MIN_FLIGHT_BEFORE_LANDING ? this.route.houseStruck(live.mesh.position, live.radius) : null;
+        if (struck || touchedDown || live.age > MAX_FLIGHT_SECONDS || speed < 0) {
           live.landedFor = 0;
-          const house = this.route.houseAt(live.mesh.position);
+          const house = struck ?? this.route.houseAt(live.mesh.position);
           this.landings.push({ item: live.item, house, point: live.mesh.position.clone() });
         }
       } else {

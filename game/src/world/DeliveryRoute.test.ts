@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from './MapData';
 import { DeliveryRoute } from './DeliveryRoute';
+import { findHouseSites } from './HouseSites';
 
 const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
 
@@ -41,5 +42,32 @@ describe('DeliveryRoute on the real Winnipeg map', () => {
     route.markDelivered(house);
     expect(route.houseAt(house.target)).toBeNull();
     expect(route.remaining).toBe(9);
+  });
+});
+
+describe('DeliveryRoute with cottage homes (the in-game path)', () => {
+  const homes = findHouseSites(map, { width: 8.1, depth: 9.6, ridgeHeight: 7.1 });
+  const route = new DeliveryRoute(map, 7, {}, homes);
+  const lots = new Set(homes.map((h) => `${h.collider.x},${h.collider.z}`));
+
+  it('only ever lights up homes', () => {
+    expect(route.houses).toHaveLength(10);
+    for (const house of route.houses) {
+      expect(house.lot).not.toBeNull();
+      expect(lots.has(`${house.lot!.x},${house.lot!.z}`)).toBe(true);
+      // Beacon sits over the home, above its roof.
+      expect(house.beaconPosition.x).toBeCloseTo(house.lot!.x);
+      expect(house.beaconPosition.y).toBeGreaterThan(house.lot!.height);
+    }
+  });
+
+  it('counts an item that hits the house itself (roof or wall), not just the doorstep', () => {
+    const house = route.houses[1];
+    const lot = house.lot!;
+    expect(route.houseStruck(new THREE.Vector3(lot.x, lot.height - 0.5, lot.z), 0.3)).toBe(house);
+    expect(route.houseStruck(new THREE.Vector3(lot.x, lot.height + 5, lot.z), 0.3)).toBeNull();
+    expect(route.houseAt(new THREE.Vector3(lot.x + 40, 0, lot.z + 40))).toBeNull();
+    // The doorstep target lies in front of the box, within hit radius of itself.
+    expect(route.houseAt(house.target)).toBe(house);
   });
 });

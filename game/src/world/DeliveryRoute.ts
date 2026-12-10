@@ -1,14 +1,18 @@
 import * as THREE from 'three';
 import { createSeededRandom } from '../utils/random';
 import type { Household } from '../game/RunState';
+import type { HouseSite } from './HouseSites';
 import type { GameMap } from './MapData';
 
 /**
  * Picks a shift's delivery houses from the real OSM map and draws their
  * beacons (DESIGN.md "Naughty / nice", M2 level plan in game-progress.md).
  *
- * Houses are real buildings fronting drivable streets near the spawn. Each
- * gets a beacon above its street-facing wall:
+ * Houses are homes: the cottage lots from HouseSites.ts (real OSM houses
+ * replaced by the elf-cottage model), so a beacon never lands on an office
+ * block, lamp post or hydrant (playtest round 5). Without house sites
+ * (headless tests) any building fronting a street near spawn qualifies.
+ * Each gets a beacon above its roof:
  * - **nice**: a golden five-point star, steady glow, slow spin and twinkle;
  * - **naughty**: a dark lump of coal with a red, irregular flicker.
  * Shape and motion differ, not just colour, so the read is colour-blind
@@ -30,6 +34,18 @@ export interface DeliveryHouse {
   beaconPosition: THREE.Vector3;
   /** Set once anything has been delivered here (right or wrong). */
   delivered: boolean;
+  /** The home's solid box: hitting it (walls or roof) counts as a delivery. Null for non-cottage fallbacks. */
+  lot: HouseLot | null;
+}
+
+/** Oriented box of a delivery home (same convention as HouseSites' collider). */
+export interface HouseLot {
+  x: number;
+  z: number;
+  halfX: number;
+  halfZ: number;
+  height: number;
+  yaw: number;
 }
 
 /** Selection and look tunables. */
@@ -60,6 +76,17 @@ export const DEFAULT_DELIVERY_ROUTE_TUNING: DeliveryRouteTuning = {
   hitRadius: 3.5, // playtest round 4: throwing felt too easy
 };
 
+/**
+ * Slack (m) around a home's box that still counts as hitting the house:
+ * a gift glancing off the eaves or bouncing on the porch is a delivery.
+ */
+const LOT_MARGIN = 1.0;
+/** Doorstep target distance in front of the home's front wall (m). */
+const DOORSTEP_OFFSET = 1.5;
+/** Too few homes inside the search radius: grow it by this factor until there are this many candidates per house. */
+const SEARCH_GROWTH = 1.5;
+const CANDIDATES_PER_HOUSE = 3;
+
 /** Beacon colours (muted Technicolor, see DESIGN art direction). */
 const NICE_COLOR = 0xffc85a;
 const NAUGHTY_COLOR = 0xd0352b;
@@ -73,6 +100,7 @@ interface Candidate {
   target: THREE.Vector3;
   height: number;
   distanceToSpawn: number;
+  lot: HouseLot | null;
 }
 
 /** Visual handles for one beacon. */
@@ -103,11 +131,17 @@ export class DeliveryRoute {
    * @param map - Processed OSM slice.
    * @param seed - Route seed (same seed → same list).
    * @param tuning - Optional overrides.
+   * @param homes - Cottage lots (from the world build); deliveries go only to these when given.
    */
-  constructor(map: GameMap, seed: number, tuning: Partial<DeliveryRouteTuning> = {}) {
+  constructor(
+    map: GameMap,
+    seed: number,
+    tuning: Partial<DeliveryRouteTuning> = {},
+    homes: readonly HouseSite[] = [],
+  ) {
     this.tuning = { ...DEFAULT_DELIVERY_ROUTE_TUNING, ...tuning };
     const random = createSeededRandom(seed);
-    const chosen = this.choose(map, random);
+    const chosen = this.pick(homes.length > 0 ? homeCandidates(map, homes, this.tuning) : this.choose(map), random);
 
     // Assign households: exactly round(count × niceFraction) nice, shuffled.
     const niceCount = Math.round(chosen.length * this.tuning.niceFraction);
@@ -120,9 +154,10 @@ export class DeliveryRoute {
     const geometry = this.buildSharedGeometry();
     chosen.forEach((candidate, index) => {
       const household = households[index];
-      const beaconPosition = candidate.target.clone();
+      // Over the roof ridge for homes (the doorstep for fallback buildings).
+      const beaconPosition = candidate.lot ? new THREE.Vector3(candidate.lot.x, 0, candidate.lot.z) : candidate.target.clone();
       beaconPosition.y = candidate.height + BEACON_LIFT;
-      this.houses.push({ index, household, target: candidate.target, beaconPosition, delivered: false });
+      this.houses.push({ index, household, target: candidate.target, beaconPosition, delivered: false, lot: candidate.lot });
       this.visuals.push(this.buildBeacon(household, beaconPosition, geometry, random() * Math.PI * 2));
     });
   }
@@ -163,7 +198,8 @@ export class DeliveryRoute {
   }
 
   /**
-   * Finds the undelivered house whose target a landing point hit.
+   * Finds the undelivered house a landing point hit: within `hitRadius` of its
+   * doorstep target, or on/around the home itself (see {@link houseStruck}).
    *
    * @returns The house, or null for a miss.
    */
@@ -171,6 +207,31 @@ export class DeliveryRoute {
     for (const house of this.houses) {
       if (house.delivered) continue;
       if (Math.hypot(house.target.x - point.x, house.target.z - point.z) <= this.tuning.hitRadius) return house;
+    }
+    return this.houseStruck(point, 0);
+  }
+
+  /**
+   * Finds the undelivered home whose box (walls, roof, plus {@link LOT_MARGIN})
+   * contains `point`: a thrown item touching the house counts even before it
+   * reaches the snow (cottages are solid, so it would bounce away).
+   *
+   * @param radius - The item's radius (m), added to the margin.
+   */
+  houseStruck(point: THREE.Vector3, radius: number): DeliveryHouse | null {
+    for (const house of this.houses) {
+      const lot = house.lot;
+      if (house.delivered || !lot) continue;
+      const slack = LOT_MARGIN + radius;
+      if (point.y > lot.height + slack) continue;
+      const dx = point.x - lot.x;
+      const dz = point.z - lot.z;
+      // Into the box's frame: local X = (cos yaw, -sin yaw), local Z = (sin yaw, cos yaw).
+      const c = Math.cos(lot.yaw);
+      const sn = Math.sin(lot.yaw);
+      const localX = dx * c - dz * sn;
+      const localZ = dx * sn + dz * c;
+      if (Math.abs(localX) <= lot.halfX + slack && Math.abs(localZ) <= lot.halfZ + slack) return house;
     }
     return null;
   }
@@ -222,7 +283,7 @@ export class DeliveryRoute {
    * sits close to a drivable road, spaced apart, the first one close to
    * spawn so the player sees it immediately.
    */
-  private choose(map: GameMap, random: () => number): Candidate[] {
+  private choose(map: GameMap): Candidate[] {
     const t = this.tuning;
     const [spawnX, spawnZ] = map.meta.spawn;
 
@@ -271,13 +332,19 @@ export class DeliveryRoute {
         }
       }
       if (bestGap > t.maxSetback || bestGap < -1) continue;
-      candidates.push({ target: new THREE.Vector3(targetX, 0, targetZ), height: building.height, distanceToSpawn });
+      candidates.push({ target: new THREE.Vector3(targetX, 0, targetZ), height: building.height, distanceToSpawn, lot: null });
     }
+    return candidates;
+  }
 
-    // Pick: first house close to spawn, then random picks respecting spacing.
+  /** Picks the list: first house close to spawn (else the nearest), then random picks respecting spacing. */
+  private pick(candidates: Candidate[], random: () => number): Candidate[] {
+    const t = this.tuning;
     const chosen: Candidate[] = [];
+    if (candidates.length === 0) return chosen;
     const near = candidates.filter((c) => c.distanceToSpawn <= t.firstHouseMaxDistance);
     if (near.length > 0) chosen.push(near[Math.floor(random() * near.length)]);
+    else chosen.push(candidates.reduce((a, b) => (b.distanceToSpawn < a.distanceToSpawn ? b : a)));
     const pool = candidates.slice();
     for (let attempts = 0; chosen.length < t.count && attempts < 4000; attempts++) {
       const candidate = pool[Math.floor(random() * pool.length)];
@@ -356,6 +423,34 @@ export class DeliveryRoute {
     this.edgeExcluded.push(column);
     return { root, icon, column, household, phase, fade: 0 };
   }
+}
+
+/**
+ * Delivery candidates from cottage lots: doorstep target in front of the
+ * front door, beacon over the ridge. The search radius grows until there are
+ * enough homes to spread the list out (downtown spawn has few houses).
+ */
+function homeCandidates(map: GameMap, homes: readonly HouseSite[], tuning: DeliveryRouteTuning): Candidate[] {
+  const [spawnX, spawnZ] = map.meta.spawn;
+  const all = homes.map((home): Candidate => {
+    const box = home.collider;
+    // Front door faces (sin yaw, cos yaw); the box's local Z is its depth.
+    const reach = box.halfZ + DOORSTEP_OFFSET;
+    const target = new THREE.Vector3(box.x + Math.sin(box.yaw) * reach, 0, box.z + Math.cos(box.yaw) * reach);
+    return {
+      target,
+      height: box.height,
+      distanceToSpawn: Math.hypot(box.x - spawnX, box.z - spawnZ),
+      lot: { x: box.x, z: box.z, halfX: box.halfX, halfZ: box.halfZ, height: box.height, yaw: box.yaw },
+    };
+  });
+  let radius = tuning.searchRadius;
+  let inside = all.filter((c) => c.distanceToSpawn <= radius);
+  while (inside.length < tuning.count * CANDIDATES_PER_HOUSE && inside.length < all.length) {
+    radius *= SEARCH_GROWTH;
+    inside = all.filter((c) => c.distanceToSpawn <= radius);
+  }
+  return inside;
 }
 
 /** Writes the closest point on segment AB to P into `out` (x, z in out.x, out.y). */
