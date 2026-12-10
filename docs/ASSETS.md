@@ -5,9 +5,10 @@ this file in sync with `game/assets/models.manifest.json`.
 
 ## 3D models
 
-All models come from [Grab3D](https://grab3d.com) under **CC0 1.0** (public
-domain): free to use, modify, and redistribute, no attribution required. We
-credit them anyway.
+All models are **CC0 1.0** (public domain): free to use, modify, and
+redistribute, no attribution required. We credit them anyway. Most come from
+[Grab3D](https://grab3d.com); Rudolph is Quaternius's rigged, animated Stag
+(via [Poly Pizza](https://poly.pizza)), because no Grab3D deer is rigged.
 
 Optimized copies live in `game/public/models/` and are regenerated with
 `node game/scripts/build-models.mjs` (simplify → resize textures → WebP →
@@ -16,7 +17,7 @@ meshopt). Raw sources are cached in `game/assets/.cache/` (gitignored).
 | Game id | Source model | Game triangles | Use | Origin |
 |---|---|---|---|---|
 | `sleigh` | [Sleigh](https://grab3d.com/models/vehicles/sleigh/) | ≤ 12,000 | Hero: sleigh | Procedural |
-| `rudolph` | [Low Poly Deer](https://grab3d.com/models/animals/low-poly-deer/) | ≤ 3,000 | Hero: Rudolph | AI-assisted |
+| `rudolph` | [Stag](https://poly.pizza/m/tQdzbZ1Cmw) by Quaternius (Ultimate Animated Animal Pack) | ≤ 6,000 | Hero: Rudolph (Gallop, Gallop_Jump, Walk, Idle clips) | Hand-modelled, rigged |
 | `santa` | [Santa Claus](https://grab3d.com/models/characters/santa-claus/) | ≤ 20,000 | Hero: Santa | AI-assisted |
 | `gift` | [Gift Box](https://grab3d.com/models/props/gift-box/) | ≤ 1,500 | Throwable (M2) | Procedural |
 | `coal` | [Coal Pile](https://grab3d.com/models/props/coal-pile/) | ≤ 1,000 | Throwable (M2) | Procedural |
