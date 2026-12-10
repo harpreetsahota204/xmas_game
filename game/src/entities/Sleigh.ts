@@ -171,7 +171,7 @@ export interface SleighTuning {
   /**
    * Magic flight climb (playtest round 5, "hold to climb"): holding the jump
    * button in the air climbs at up to this speed (m/s) while Christmas Spirit
-   * lasts, draining at `glideDrainPerSecond`. A full gauge reaches ~65 m.
+   * lasts, draining at `glideDrainPerSecond`. A full gauge reaches the ceiling.
    */
   climbSpeed: number;
   /** How quickly vertical speed eases toward the climb speed (1/s). */
@@ -338,7 +338,7 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   gravity: 24,
   hopImpulse: 9.6, // 2 · 9.6 / 24 = 0.8 s airtime, apex ≈ 1.9 m (playtests 1–2: smaller hops felt too small)
   glideMinMagicToStart: 0.05,
-  glideDrainPerSecond: 0.15, // ~6.7 s glide from a full gauge (playtests 1–2: 2.5 s and 4 s felt short)
+  glideDrainPerSecond: 0.1, // ~10 s of flight from a full gauge (playtests 1–2 found 2.5 s and 4 s short; round 6 asked for cheaper flight than 6.7 s)
   glideSteerFactor: 1.15,
   climbSpeed: 10, // 0 -> 60 m in ~6 s, about one full gauge
   climbResponse: 3,
