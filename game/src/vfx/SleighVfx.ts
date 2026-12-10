@@ -212,6 +212,15 @@ const SPRAY_MIN_SPEED = 4;
 /** Runner half-track and rear offset from the sleigh centre (m), matching the 3 m sleigh model. */
 const RUNNER_HALF_TRACK = 0.62;
 const RUNNER_REAR = 1.2;
+/**
+ * Brightness caps (max linear channel) for the particle materials. At night
+ * the sleigh glow and Rudolph's nose light sit inside the particle cloud, and
+ * uncapped toon shading pushed snow and stars far past the bloom threshold
+ * (1.05) into soft white/gold blobs. Snow, clouds and soot never bloom;
+ * confetti and stars glint just over the threshold.
+ */
+const MATTE_CAP = 1.0;
+const SPARKLE_CAP = 1.18;
 /** Glide stardust emission rate (per second). */
 const GLIDE_RATE = 26;
 
@@ -233,8 +242,9 @@ export class SleighVfx {
   constructor(seed = 1) {
     this.random = createSeededRandom(seed);
     const gradientMap = getToonGradient();
-    const toon = (color: number, emissive = 0x000000): THREE.MeshToonMaterial => {
+    const toon = (color: number, emissive: number, brightnessCap: number): THREE.MeshToonMaterial => {
       const material = new THREE.MeshToonMaterial({ color, emissive, gradientMap });
+      capBrightness(material, brightnessCap);
       this.disposables.push(material);
       return material;
     };
@@ -250,11 +260,11 @@ export class SleighVfx {
     const slip = geometry(new THREE.BoxGeometry(1, 0.08, 0.6));
     const star = geometry(createStarGeometry());
 
-    this.snow = new ParticlePool(clump, toon(0xffffff), { capacity: 220, gravity: 14, drag: 1.2, sizeCurve: [0.6, 1, 0.2], groundBounce: true });
-    this.clouds = new ParticlePool(billow, toon(0xffffff), { capacity: 48, gravity: -0.4, drag: 2.6, sizeCurve: [0.4, 1, 0.15], groundBounce: false });
-    this.smoke = new ParticlePool(billow, toon(0xffffff), { capacity: 40, gravity: -2.2, drag: 1.4, sizeCurve: [0.5, 1, 1.3], groundBounce: false });
-    this.confetti = new ParticlePool(slip, toon(0xffffff, 0x221a10), { capacity: 120, gravity: 4.5, drag: 2.2, sizeCurve: [1, 1, 0.6], groundBounce: true });
-    this.stars = new ParticlePool(star, toon(0xffffff, 0x8a5a10), { capacity: 90, gravity: -0.6, drag: 1.5, sizeCurve: [0.2, 1, 0], groundBounce: false });
+    this.snow = new ParticlePool(clump, toon(0xffffff, 0x000000, MATTE_CAP), { capacity: 220, gravity: 14, drag: 1.2, sizeCurve: [0.6, 1, 0.2], groundBounce: true });
+    this.clouds = new ParticlePool(billow, toon(0xffffff, 0x000000, MATTE_CAP), { capacity: 48, gravity: -0.4, drag: 2.6, sizeCurve: [0.4, 1, 0.15], groundBounce: false });
+    this.smoke = new ParticlePool(billow, toon(0xffffff, 0x000000, MATTE_CAP), { capacity: 40, gravity: -2.2, drag: 1.4, sizeCurve: [0.5, 1, 1.3], groundBounce: false });
+    this.confetti = new ParticlePool(slip, toon(0xffffff, 0x221a10, SPARKLE_CAP), { capacity: 120, gravity: 4.5, drag: 2.2, sizeCurve: [1, 1, 0.6], groundBounce: true });
+    this.stars = new ParticlePool(star, toon(0xffffff, 0x8a5a10, SPARKLE_CAP), { capacity: 90, gravity: -0.6, drag: 1.5, sizeCurve: [0.2, 1, 0], groundBounce: false });
     this.pools = [this.snow, this.clouds, this.smoke, this.confetti, this.stars];
     for (const pool of this.pools) this.group.add(pool.mesh);
   }
@@ -471,4 +481,22 @@ function createStarGeometry(): THREE.BufferGeometry {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: false });
   geometry.center();
   return geometry;
+}
+
+/**
+ * Clamp a material's final linear colour per channel, keeping its hue
+ * (scales by the brightest channel). Runs before the composer's tone
+ * mapping, so the cap is in the same HDR units as the bloom threshold.
+ */
+function capBrightness(material: THREE.Material, cap: number): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBrightnessCap = { value: cap };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float uBrightnessCap;\nvoid main() {')
+      .replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n  gl_FragColor.rgb *= min(1.0, uBrightnessCap / max(1e-4, max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b))));',
+      );
+  };
+  material.customProgramCacheKey = () => `vfx-cap-${cap}`;
 }
