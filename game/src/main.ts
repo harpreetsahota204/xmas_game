@@ -47,6 +47,21 @@ if (QA_ENABLED) {
  * "Loading Winnipeg…" state in index.html that either the Game or a failure
  * message replaces.
  */
+/**
+ * Waits for both weights of the game font (declared in styles.css). A
+ * failed or blocked font only costs the look: text falls back, boot goes on.
+ */
+async function loadFestiveFont(): Promise<void> {
+  try {
+    await Promise.all([
+      document.fonts.load('400 16px "Mountains of Christmas"'),
+      document.fonts.load('700 16px "Mountains of Christmas"'),
+    ]);
+  } catch (error) {
+    console.warn('Festive font failed to load; using the fallback face.', error);
+  }
+}
+
 async function boot(): Promise<void> {
   try {
     // BASE_URL-relative so the game works under any static-hosting base path.
@@ -56,6 +71,8 @@ async function boot(): Promise<void> {
       loadSleighModels(import.meta.env.BASE_URL),
       // Street props (lamps, trees, market stalls…) for the festive dressing.
       loadPropKit(import.meta.env.BASE_URL),
+      // The festive face must be ready before canvases draw text (minimap labels, landmark signs).
+      loadFestiveFont(),
     ]);
     const game = new Game(gameCanvas, map, physics, models, props);
     game.start();

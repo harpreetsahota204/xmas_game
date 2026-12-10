@@ -1985,8 +1985,9 @@ function createSignTexture(): THREE.CanvasTexture | null {
   canvas.height = SIGN_ATLAS_SIZE;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const serif = 'Georgia, "Times New Roman", serif';
-  const display = '"Arial Black", Impact, "Helvetica Neue", sans-serif';
+  // The game's festive face first (main.ts loads it before the world builds), period fallbacks after.
+  const serif = '"Mountains of Christmas", Georgia, "Times New Roman", serif';
+  const display = '"Mountains of Christmas", "Arial Black", Impact, "Helvetica Neue", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -1999,7 +2000,7 @@ function createSignTexture(): THREE.CanvasTexture | null {
     ctx.lineWidth = 8;
     ctx.strokeRect(r.x + 6, r.y + 6, r.w - 12, r.h - 12);
     ctx.fillStyle = '#ffe9b8';
-    fitFont(ctx, 'PANTAGES PLAYHOUSE', display, 84, r.w - 60);
+    fitFont(ctx, 'PANTAGES PLAYHOUSE', display, 84, r.w - 60, 'bold');
     ctx.fillText('PANTAGES PLAYHOUSE', r.x + r.w / 2, r.y + r.h / 2 + 4);
   }
   // Ghost sign: faded cream on brick.
@@ -2011,9 +2012,9 @@ function createSignTexture(): THREE.CanvasTexture | null {
     ctx.strokeStyle = '#d9cbb0';
     ctx.lineWidth = 5;
     ctx.strokeRect(r.x + 14, r.y + 12, r.w - 28, r.h - 24);
-    fitFont(ctx, 'J.H. ASHDOWN', display, 96, r.w - 80);
+    fitFont(ctx, 'J.H. ASHDOWN', display, 96, r.w - 80, 'bold');
     ctx.fillText('J.H. ASHDOWN', r.x + r.w / 2, r.y + 72);
-    fitFont(ctx, 'HARDWARE  CO.  LIMITED', serif, 52, r.w - 120);
+    fitFont(ctx, 'HARDWARE  CO.  LIMITED', serif, 52, r.w - 120, 'bold');
     ctx.fillText('HARDWARE  CO.  LIMITED', r.x + r.w / 2, r.y + 150);
   }
   // Carved name bands: dark bronze letters on stone.
@@ -2038,7 +2039,7 @@ function createSignTexture(): THREE.CanvasTexture | null {
     ctx.lineWidth = 6;
     ctx.strokeRect(r.x + 5, r.y + 5, r.w - 10, r.h - 10);
     ctx.fillStyle = '#ffe9b8';
-    ctx.font = `52px ${display}`;
+    ctx.font = `bold 52px ${display}`;
     const letters = 'PANTAGES';
     const stepY = (r.h - 30) / letters.length;
     for (let i = 0; i < letters.length; i++) ctx.fillText(letters[i], r.x + r.w / 2, r.y + 15 + stepY * (i + 0.5));
