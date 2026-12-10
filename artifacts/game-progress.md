@@ -184,3 +184,19 @@ shape and flicker (colour-blind safe).
 
 **Decisions (user, 2026-12-10):** one meter (Spirit = glide fuel), J/K throw keys,
 light aim assist.
+
+## Ideas parked for later
+
+- **three-fenestra** (https://github.com/codedgar/three-fenestra, MIT, v0.3): interior-
+  mapping shader that fakes rooms behind windows. Not city-wide (realistic pre-lit
+  atlases clash with cel/ink; little payoff at driving speed; pre-1.0). Candidate for
+  the 10 delivery houses only: custom cartoon atlas cells showing the kid in the window
+  (happy by a tree = nice, grumpy = naughty), injected via its `glslCore`. Needs custom
+  1930s-style room art first.
+- **Round 4** — user feedback: "go faster", "flying should be faster (a Spirit
+  benefit)", "real candy cane", "throwing too easy", "slide counter only on handbrake".
+  Changed: glide boost to 34 m/s (gold magic zone on the gauge, boost FOV), carried
+  into landings; realistic canvas candy cane; throws = momentum + fixed toss, assist
+  only aims (30° cone), hit radius 3.5 m — release windows 21–27 m at 29 km/h,
+  31–37 m at 54 km/h, 41–47 m at 79 km/h; slide stunts count only with handbrake.
+  Ground handling unchanged (still locked).
