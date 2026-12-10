@@ -200,3 +200,10 @@ light aim assist.
   only aims (30° cone), hit radius 3.5 m — release windows 21–27 m at 29 km/h,
   31–37 m at 54 km/h, 41–47 m at 79 km/h; slide stunts count only with handbrake.
   Ground handling unchanged (still locked).
+- **Round 4 results** — locked: throw timing challenge (then widened, see below),
+  miss feedback, handbrake-only slides, random music + skip (N), shift pacing (150 s /
+  10 houses), wayfinding, nice/naughty beacon readability, delivery reward feel.
+  Changed: glide boost 42 m/s (~151 km/h) with 2 m/s² carry (~10 s); aiming widened
+  after "too hard" (assist range grows with speed, 0.5 range assist → 13 m windows,
+  boosted throws possible); Spirit meter is now a straight peppermint bar with snow,
+  holly and baubles. Art direction: user wants to discuss further.
