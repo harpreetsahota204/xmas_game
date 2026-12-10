@@ -285,6 +285,10 @@ export class PhysicsWorld {
   private readonly insideOrigin = new THREE.Vector3();
   /** Vertical ray of the inside test; its direction is the constant {@link UP}. */
   private readonly insideRay = new RAPIER.Ray(this.insideOrigin, UP);
+  /** Origin of {@link groundRay}; mutated per query. */
+  private readonly groundOrigin = new THREE.Vector3();
+  /** Straight-down ray for {@link groundHeightBelow}. */
+  private readonly groundRay = new RAPIER.Ray(this.groundOrigin, { x: 0, y: -1, z: 0 });
   /** Origin of {@link exitRay}; mutated per query. */
   private readonly exitOrigin = new THREE.Vector3();
   /** Direction of {@link exitRay}; mutated per query. */
@@ -432,6 +436,30 @@ export class PhysicsWorld {
     geometry.setIndex(new THREE.BufferAttribute(indices, 1));
     this.addStaticMesh(geometry);
     geometry.dispose();
+  }
+
+  /**
+   * Height of the first solid surface straight below (x, fromY, z): a roof
+   * when over a building or cottage, else 0 (the snow). Lets the flying rig
+   * land on rooftops (playtest round 5).
+   *
+   * @param x - World X.
+   * @param z - World Z.
+   * @param fromY - Ray start height; surfaces above it are ignored.
+   * @returns Surface height in metres (≥ 0).
+   */
+  groundHeightBelow(x: number, z: number, fromY: number): number {
+    if (fromY <= 0) return 0;
+    this.groundOrigin.set(x, fromY, z);
+    let best = 0;
+    for (const entry of this.statics) {
+      const b = entry.bounds;
+      if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z || b.max.y <= best) continue;
+      // solid = false: hollow surfaces, so the first crossing below is the roof.
+      const toi = entry.collider.castRay(this.groundRay, fromY - best, false);
+      if (toi >= 0) best = Math.max(best, fromY - toi);
+    }
+    return best;
   }
 
   /**
