@@ -230,6 +230,8 @@ export class Game {
     // Reduced motion freezes ambience so screenshot baselines stay stable.
     const animDelta = this.reducedMotion ? 0 : delta;
     this.snow.update(animDelta, this.sleigh.position, this.elapsed);
+    // Harness bells jingle with speed while on the ground.
+    this.sfx.update(delta, this.sleigh.speed, !this.sleigh.isAirborne);
 
     this.updateHud();
     this.publishDiagnostics();
