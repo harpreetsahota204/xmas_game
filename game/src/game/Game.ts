@@ -12,6 +12,7 @@ import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud, type HudShiftState } from '../systems/Hud';
 import { Minimap, type MinimapMarker } from '../systems/Minimap';
+import { MusicPlayer } from '../systems/MusicPlayer';
 import type { PhysicsWorld } from '../systems/PhysicsWorld';
 import { SoundEffects } from '../systems/SoundEffects';
 import { StuntTracker } from '../systems/StuntTracker';
@@ -89,6 +90,7 @@ export class Game {
   private readonly hud = new Hud();
   private readonly stunts = new StuntTracker();
   private readonly sfx = new SoundEffects(import.meta.env.BASE_URL);
+  private readonly music = new MusicPlayer(import.meta.env.BASE_URL);
   /** Elapsed time (s) before which no new popup/sound is announced. */
   private nextAnnounceAt = 0;
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
@@ -265,6 +267,14 @@ export class Game {
 
     // Flow controls: Esc/P pause, R restart (paused/results), Enter = another shift.
     window.addEventListener('keydown', this.onFlowKey);
+    this.getElement('#mute-button').addEventListener('click', this.onToggleMute);
+    // Music: random track per shift; credit card on each new track.
+    this.music.onTrackStart = (track) => {
+      this.hud.showNowPlaying(track.credit);
+      this.hud.setMusicCredits(this.music.trackList.map((t) => t.credit));
+    };
+    this.hud.setMusicMuted(this.music.isMuted);
+    this.music.startShift();
     this.getElement('#resume-button').addEventListener('click', this.onResume);
     this.getElement('#pause-restart-button').addEventListener('click', this.onRestart);
     this.getElement('#restart-button').addEventListener('click', this.onRestart);
@@ -294,6 +304,8 @@ export class Game {
     this.throwables.dispose();
     this.vfx.dispose();
     window.removeEventListener('keydown', this.onFlowKey);
+    this.getElement('#mute-button').removeEventListener('click', this.onToggleMute);
+    this.music.dispose();
     this.getElement('#resume-button').removeEventListener('click', this.onResume);
     this.getElement('#pause-restart-button').removeEventListener('click', this.onRestart);
     this.getElement('#restart-button').removeEventListener('click', this.onRestart);
@@ -565,7 +577,13 @@ export class Game {
       this.resetRun();
     } else if (event.code === 'Enter' && this.state === 'results') {
       this.resetRun();
+    } else if (event.code === 'KeyM') {
+      this.onToggleMute();
     }
+  };
+
+  private readonly onToggleMute = (): void => {
+    this.hud.setMusicMuted(this.music.toggleMute());
   };
 
   private readonly onResume = (): void => this.setPaused(false);
@@ -574,6 +592,7 @@ export class Game {
   private setPaused(paused: boolean): void {
     this.state = paused ? 'paused' : 'playing';
     this.hud.setPaused(paused);
+    this.music.setPaused(paused);
   }
 
   private render(): void {
@@ -713,6 +732,8 @@ export class Game {
     this.vfx.reset(this.routeSeed);
     this.state = 'playing';
     this.hud.setPaused(false);
+    this.music.setPaused(false);
+    this.music.startShift(); // a new shift gets a new random track
     this.hud.hideResults();
     // Run the position-driven systems once now: screenshot/test states may
     // freeze the update loop before its first frame, and these decide what

@@ -34,3 +34,11 @@ game/assets/.cache/
 
 # Canvas-inspector reports (regenerable via npm run inspect:canvas)
 artifacts/canvas-inspection/
+
+# Raw music downloads (processed copies live in game/public/music/)
+/music/
+
+# Encoded music: kept out of git by default (Pixabay forbids standalone
+# redistribution; a public repo would expose the files). Rebuild locally with
+# node game/scripts/build-music.mjs from the raw files in /music/.
+game/public/music/*.mp3

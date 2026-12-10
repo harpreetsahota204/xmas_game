@@ -444,6 +444,63 @@ kbd {
   font-size: 2.2rem;
 }
 
+/* ===== Now-playing credit: a small inked card that slides in, then fades ===== */
+#now-playing {
+  position: absolute;
+  top: max(84px, calc(env(safe-area-inset-top) + 72px));
+  right: max(14px, env(safe-area-inset-right));
+  max-width: min(320px, 60vw);
+  padding: 6px 12px;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: var(--ink-shadow);
+  color: var(--ink);
+  text-transform: none;
+}
+
+#now-playing span {
+  display: block;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ribbon);
+}
+
+#now-playing b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.music-credits {
+  margin-top: 12px;
+  max-width: 360px;
+  text-align: left;
+  font-size: 0.8rem;
+}
+
+.music-credits summary {
+  cursor: pointer;
+  font-weight: 800;
+  pointer-events: auto;
+}
+
+.music-credits ul {
+  max-height: 160px;
+  margin: 6px 0;
+  padding-left: 18px;
+  overflow-y: auto;
+}
+
+.music-credits p {
+  margin: 0;
+  color: rgba(20, 14, 10, 0.7);
+}
+
 /* ===== Hints and attribution ===== */
 #controls-hint {
   position: absolute;

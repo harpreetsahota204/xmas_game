@@ -167,6 +167,43 @@ export class Hud {
     key.animate([{ transform: 'translateY(3px) scale(0.94)' }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
   }
 
+  /** Shows a "Now playing" credit card for a few seconds. */
+  showNowPlaying(credit: string): void {
+    const card = this.getElement('#now-playing');
+    this.getElement('#now-playing-title').textContent = credit;
+    card.hidden = false;
+    card.getAnimations().forEach((animation) => animation.cancel());
+    const animation = card.animate(
+      [
+        { opacity: 0, transform: 'translateX(20px)' },
+        { opacity: 1, transform: 'none', offset: 0.08 },
+        { opacity: 1, transform: 'none', offset: 0.85 },
+        { opacity: 0, transform: 'none' },
+      ],
+      { duration: 5000, easing: 'ease-out' },
+    );
+    animation.onfinish = () => {
+      card.hidden = true;
+    };
+  }
+
+  /** Fills the pause screen's music credits (text only — values come from a file). */
+  setMusicCredits(credits: readonly string[]): void {
+    const list = this.getElement('#music-credit-list');
+    list.replaceChildren(
+      ...credits.map((credit) => {
+        const item = document.createElement('li');
+        item.textContent = credit;
+        return item;
+      }),
+    );
+  }
+
+  /** Updates the mute button label. */
+  setMusicMuted(muted: boolean): void {
+    this.getElement('#mute-button').innerHTML = `${muted ? 'Music off' : 'Music on'} <kbd>M</kbd>`;
+  }
+
   /** Shows or hides the pause screen. */
   setPaused(paused: boolean): void {
     this.pauseScreen.hidden = !paused;
