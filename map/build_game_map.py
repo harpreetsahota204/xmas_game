@@ -44,8 +44,10 @@ PointList = List[Point]
 
 # Functional syntax because "class" is a Python keyword and cannot appear as
 # a class-body field name.
+# `name` is the OSM street name ("" for unnamed ramps/links); the HUD shows
+# it as "the street you're on" and the minimap labels major streets with it.
 RoadRecord = TypedDict(
-    "RoadRecord", {"class": str, "width": float, "points": PointList}
+    "RoadRecord", {"class": str, "width": float, "name": str, "points": PointList}
 )
 
 
@@ -503,6 +505,22 @@ def road_width(highway_class: str) -> Optional[float]:
     return None
 
 
+def street_name(tags: Dict[str, str]) -> str:
+    """Returns the display name for a street.
+
+    Winnipeg's bilingual (St. Boniface) streets store a combined
+    ``name`` such as "Rue Notre Dame Street"; the clean English form lives
+    in ``name:en`` ("Notre Dame Street"), so prefer it when present.
+
+    Args:
+        tags: the way's OSM tags.
+
+    Returns:
+        The street name, or "" for unnamed ways (e.g. ramps).
+    """
+    return tags.get("name:en") or tags.get("name", "")
+
+
 def extract_roads(
     ways: List[OverpassWay],
     nodes: Dict[int, LatLon],
@@ -537,7 +555,9 @@ def extract_roads(
             continue
         points = simplify_polyline(points, ROAD_TURN_THRESHOLD_DEG)
         total_km += polyline_length_km(points)
-        roads.append({"class": highway_class, "width": width, "points": points})
+        roads.append(
+            {"class": highway_class, "width": width, "name": street_name(tags), "points": points}
+        )
     return roads, total_km
 
 
