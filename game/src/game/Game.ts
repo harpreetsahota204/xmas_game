@@ -10,6 +10,7 @@ import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
 import type { PhysicsWorld } from '../systems/PhysicsWorld';
+import { SfxSynth } from '../systems/SfxSynth';
 import { StuntTracker } from '../systems/StuntTracker';
 import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
@@ -61,6 +62,7 @@ export class Game {
   private readonly chaseCamera: ChaseCamera;
   private readonly hud = new Hud();
   private readonly stunts = new StuntTracker();
+  private readonly sfx = new SfxSynth();
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
   private snow: Snowfall;
   private readonly world: WorldBuild;
@@ -183,6 +185,7 @@ export class Game {
     this.snow.dispose();
     this.sleigh.dispose();
     this.physics.dispose();
+    this.sfx.dispose();
     disposeObject3D(this.world.group);
     this.pipeline.dispose();
     this.renderer.dispose();
@@ -213,6 +216,12 @@ export class Game {
       sliding: this.sleigh.isSliding,
       airborne: this.sleigh.isAirborne,
     });
+    // Audio feedback for a stunt that just banked (the HUD reads it too).
+    const banked = this.stunts.banked;
+    if (banked) {
+      if (banked.best) this.sfx.best();
+      else this.sfx.stunt(banked.tier);
+    }
     this.physics.step(delta);
     this.updateMoonLight();
 
@@ -264,8 +273,10 @@ export class Game {
     if (length < 1e-6) return;
     const impact = this.sleigh.resolveCollision(index, safeX, safeZ, normal.x / length, normal.z / length);
     if (this.stunts.recordImpact(impact)) {
+      const strength = Math.min(0.85, impact * TRAUMA_PER_IMPACT_SPEED);
       this.hud.showBounce();
-      this.chaseCamera.addTrauma(Math.min(0.85, impact * TRAUMA_PER_IMPACT_SPEED));
+      this.chaseCamera.addTrauma(strength);
+      this.sfx.bounce(strength);
     }
   }
 

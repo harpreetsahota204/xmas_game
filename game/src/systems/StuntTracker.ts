@@ -27,6 +27,19 @@ export interface StuntInput {
   airborne: boolean;
 }
 
+/**
+ * Rating thresholds per stunt kind (tier 1, 2, 3). Tier 0 = banked but
+ * unrated. Tuned so a clean corner slide rates "Nice", a long handbrake
+ * slide "Great", and a whole-block slide or ramp + glide "Santa-stic".
+ */
+const TIER_THRESHOLDS: Record<'slide' | 'air', readonly [number, number, number]> = {
+  slide: [10, 25, 45], // metres
+  air: [1, 2, 3.5], // seconds
+};
+
+/** Display names for tiers 1..3 (index 0 unused). */
+export const TIER_NAMES = ['', 'Nice', 'Great', 'Santa-stic'] as const;
+
 /** A finished stunt, reported once when it ends. */
 export interface BankedStunt {
   kind: 'slide' | 'air';
@@ -34,6 +47,13 @@ export interface BankedStunt {
   value: number;
   /** True when this stunt set a new session best. */
   best: boolean;
+  /** Rating 0..3 (see TIER_THRESHOLDS); drives popup styling and sound. */
+  tier: number;
+}
+
+/** Rates a stunt value against its kind's thresholds. */
+export function stuntTier(kind: 'slide' | 'air', value: number): number {
+  return TIER_THRESHOLDS[kind].filter((threshold) => value >= threshold).length;
 }
 
 export class StuntTracker {
@@ -102,7 +122,7 @@ export class StuntTracker {
     if (value < MIN_BANKED_SLIDE_METRES) return;
     const best = value > this.bestSlideMetres;
     if (best) this.bestSlideMetres = value;
-    this.banked = { kind: 'slide', value, best };
+    this.banked = { kind: 'slide', value, best, tier: stuntTier('slide', value) };
   }
 
   private bankAir(): void {
@@ -112,6 +132,6 @@ export class StuntTracker {
     const best = value > this.bestAirSeconds;
     if (best) this.bestAirSeconds = value;
     // Air outranks a slide banked the same frame (landing out of a slide).
-    this.banked = { kind: 'air', value, best };
+    this.banked = { kind: 'air', value, best, tier: stuntTier('air', value) };
   }
 }

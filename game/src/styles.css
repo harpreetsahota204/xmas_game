@@ -133,6 +133,30 @@ body {
   color: #ffd27a;
 }
 
+/* Rating tiers: the counter and popup grow and warm up as stunts climb
+   Nice -> Great -> Santa-stic, so better stunts look and feel bigger. */
+#stunt-live[data-tier='1'],
+#stunt-banked[data-tier='1'] {
+  color: #ffe9b0;
+  font-size: 1.9rem;
+}
+
+#stunt-live[data-tier='2'],
+#stunt-banked[data-tier='2'] {
+  color: #ffc861;
+  font-size: 2.2rem;
+}
+
+#stunt-live[data-tier='3'],
+#stunt-banked[data-tier='3'] {
+  color: #ff8a5c;
+  font-size: 2.6rem;
+}
+
+#stunt-banked {
+  font-size: 1.5rem;
+}
+
 /* Session bests, top right. */
 #bests {
   position: absolute;
