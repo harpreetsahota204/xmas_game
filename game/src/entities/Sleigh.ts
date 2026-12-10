@@ -127,6 +127,11 @@ export interface SleighTuning {
   /** Forward acceleration while gliding with throttle (m/s²). */
   glideAcceleration: number;
   /**
+   * Deceleration (m/s²) for speed above ground top speed after landing from
+   * a boosted glide — gentler than the normal coast so the burst carries.
+   */
+  boostCoastDeceleration: number;
+  /**
    * Airborne "magic tow" rate (1/s): how fast the sleigh is pulled into line
    * directly behind Rudolph while airborne. High = no trailing swing in the
    * air (playtest: the sleigh lagging the deer mid-air felt wrong).
@@ -294,8 +299,9 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   airSteerFactor: 1.0, // playtest: magic makes the air easier to steer, not harder
   airLateralGrip: 6, // ~0.17 s for the flight path to follow Rudolph's nose
   airThrottleFactor: 0.5,
-  glideMaxSpeed: 34, // ~122 km/h vs 79 km/h on the ground (+55%)
-  glideAcceleration: 9, // ~1.3 s from ground top speed to full magic speed
+  glideMaxSpeed: 42, // ~151 km/h vs 79 km/h on the ground (playtest r4: 34 m/s 'not fast enough')
+  glideAcceleration: 12, // ~1.7 s from ground top speed to full magic speed
+  boostCoastDeceleration: 2, // 20 m/s of boost fades over ~10 s (r4: 3 m/s² 'fades too fast')
   airAlignRate: 40, // sleigh locks in line behind Rudolph within ~0.1 s of takeoff and tracks his turns
 
   sleighGrip: 2.6,
@@ -1016,6 +1022,9 @@ export class Sleigh {
         if (vF > 0) rate = t.brakeDeceleration;
         else if (vF > target) rate = t.reverseAcceleration;
       }
+      // Above ground top speed (a boosted glide's carry), bleed off gently
+      // unless braking, so the magic burst lasts down the street.
+      if (vF > t.maxSpeed && throttle >= 0) rate = t.boostCoastDeceleration;
       vF = approach(vF, target, rate * h);
 
       // Lateral: hooves bleed sideways velocity; most of the scrubbed speed is redirected along the nose (arcade).

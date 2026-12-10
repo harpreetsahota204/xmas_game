@@ -27,12 +27,12 @@ const CLOCK_CIRCUMFERENCE = 2 * Math.PI * 18;
 /**
  * Speed gauge geometry (SVG viewBox units, centre 70,70). The dial sweeps
  * 240° from -120° (0 km/h, lower left) to +120° (max, lower right). Ground
- * top speed is ~79 km/h; Santa-magic flight reaches ~122 km/h, so the dial
- * runs to 130 with a gold "magic" zone from 80 — speed you only get by
+ * top speed is ~79 km/h; Santa-magic flight reaches ~151 km/h, so the dial
+ * runs to 160 with a gold "magic" zone from 80 — speed you only get by
  * spending Christmas Spirit.
  */
 const GAUGE_CENTER = 70;
-const GAUGE_MAX_KMH = 130;
+const GAUGE_MAX_KMH = 160;
 const GAUGE_REDLINE_KMH = 80;
 const GAUGE_SWEEP_DEG = 240;
 const GAUGE_START_DEG = -120;
@@ -304,7 +304,7 @@ export class Hud {
     }
     this.gaugeCog.setAttribute('d', `M${points.join('L')}Z`);
 
-    // Ticks every 10 km/h (major every 20, numerals every 40 so 0-120 stays legible).
+    // Ticks every 10 km/h (major every 20, numerals every 40 so 0-160 stays legible).
     const ticks = this.getElement('#gauge-ticks');
     for (let kmh = 0; kmh <= GAUGE_MAX_KMH; kmh += 10) {
       const major = kmh % 20 === 0;
