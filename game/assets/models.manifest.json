@@ -76,9 +76,38 @@
       "license": "CC0-1.0",
       "origin": "ai-assisted",
       "aiContent": true,
+      "targetTriangles": 5000,
+      "textureSize": 1024,
+      "use": "A kid waiting on each delivery doorstep; celebrates when the gift lands (SkinnedMesh, walk/run clips)",
+      "simplifyError": 0.05,
+      "simplifyFlags": ["Permissive"]
+    },
+    {
+      "id": "workshop-santa",
+      "source": "https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb",
+      "page": "https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D + Meshy Auto-Rig)",
+      "aiContent": true,
       "targetTriangles": 8000,
       "textureSize": 1024,
-      "use": "Kids at delivery houses (M2)"
+      "keepAnimations": ["walk"],
+      "simplifyError": 0.05,
+      "simplifyFlags": ["Permissive"],
+      "use": "Mall Santa strolling round the Old Market Square tree (SkinnedMesh, walk clip)"
+    },
+    {
+      "id": "hex-tile",
+      "source": "https://grab3d.com/dl/hex-tile-snow/hex-tile-snow.glb",
+      "page": "https://grab3d.com/dl/hex-tile-snow/hex-tile-snow.glb",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 300,
+      "textureSize": 512,
+      "simplifyError": 0.3,
+      "simplifyFlags": ["Permissive"],
+      "use": "Snow-crusted ice patches on the rivers round The Forks (instanced, flattened)"
     },
     {
       "id": "lamp-post",

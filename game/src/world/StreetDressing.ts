@@ -278,6 +278,33 @@ const FISHING_SHORE_GAP = 9;
 const FISHING_BRIDGE_GAP = 10;
 /** Kit scale: the 1.4 m source slab → a 2.1 m patch, readable from the bank. */
 const FISHING_SCALE = 1.5;
+/**
+ * Snow-crusted ice patches (the flattened hex tile, 2 m across at scale 1)
+ * on the river below The Forks (the map's Assiniboine starts at z ≈ 850,
+ * south of the rink), so it reads as ice and not a flat blue: centre and reach (m),
+ * count cap, spacing (m), scale range (3.2–5.6 m across), gaps (m) from the
+ * bank, from bridges (roads over the river) and from the camps' ice blocks.
+ */
+const ICE_PATCH_CENTRE = new THREE.Vector2(180, 960);
+const ICE_PATCH_RADIUS = 480;
+const ICE_PATCH_CAP = 140;
+const ICE_PATCH_SPACING = 9;
+const ICE_PATCH_SCALE_MIN = 1.6;
+const ICE_PATCH_SCALE_MAX = 2.8;
+const ICE_PATCH_SHORE_GAP = 2.5;
+const ICE_PATCH_BRIDGE_GAP = 6;
+const ICE_PATCH_CAMP_GAP = 5;
+/**
+ * The mall Santa's stroll round the Old Market Square tree: loop radius (m)
+ * between the tree skirt (~2.5 m) and the stall ring (fronts at ~8 m),
+ * scale over the 1.78 m source (→ 1.87 m), walk stride per clip cycle at
+ * scale 1 (m; hips at 0.95 m vs the yeti's 1.23 m and 1.45 m stride) and
+ * view distance (m).
+ */
+const MALL_SANTA_LOOP = 5.4;
+const MALL_SANTA_SCALE = 1.05;
+const MALL_SANTA_STRIDE = 1.12;
+const MALL_SANTA_VIEW = 160;
 /** Ice blocks cut from each hole, stacked 2.5–4.5 m away. */
 const ICE_BLOCKS_PER_SPOT = 3;
 
@@ -463,6 +490,8 @@ export interface DressingStats {
   nutcrackers: number;
   fishingKits: number;
   iceBlocks: number;
+  /** Snow-crusted hex ice patches on the rivers round The Forks. */
+  icePatches: number;
   hayBales: number;
   snowmobiles: number;
   plows: number;
@@ -512,6 +541,9 @@ export interface DressingLandmarks {
   cornerSignpost: LandmarkSpot | null;
   yardTree: LandmarkSpot | null;
   infillHome: LandmarkSpot | null;
+  /** Centre of the mall Santa's loop (the Old Market Square tree) and the first ice patch. */
+  mallSanta: LandmarkSpot | null;
+  icePatch: LandmarkSpot | null;
   /** Live snowmobile rider positions (updated every frame; QA captures read it). */
   riders: LandmarkSpot[];
 }
@@ -568,6 +600,8 @@ export class StreetDressing {
   private readonly lampLights: THREE.PointLight[] = [];
   /** Park yetis (one SkinnedMesh each, cloned rig). */
   private readonly yetis: Yeti[] = [];
+  /** The workshop Santa strolling round the Old Market Square tree (scenery: not solid, not breakable). */
+  private readonly mallSanta: Yeti;
   /** Yetis riding snowmobiles round the streets. */
   private readonly riders: YetiRiders;
   /** Knock-over / burst-into-snow props. */
@@ -713,6 +747,9 @@ export class StreetDressing {
     // River camps: a handful of light props, full detail within the detail range.
     addLayer(models['ice-fishing-hole-kit'], plan.fishingKits, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
     const iceBlocks = addLayer(models['ice-block'], plan.iceBlocks, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
+    // Ice patches: flat 300-tri tiles near the sleigh, hexagonal lathe proxies
+    // (one pooled mesh) out to the detail range. No collider, not breakable.
+    addLayer(models['hex-tile'], plan.icePatches, { castShadow: false, nearCount: near(16), nearRadius: 70 * this.viewScale, detail: true, pooled: true, ink: false });
     // Park igloos (3k tris) swap to a dome proxy beyond a block.
     const igloos = addLayer(models['igloo-house'], plan.igloos, { castShadow: false, nearCount: near(3), nearRadius: 55 * this.viewScale, detail: false, pooled: true, farGlowInk: false });
     // Realistic snowmen and parked vehicles: dozens spread over the map, so
@@ -753,6 +790,14 @@ export class StreetDressing {
       this.yetis.push(yeti);
       this.group.add(yeti.object);
     });
+    // Mall Santa: the walking-yeti entity on a loop round the market tree.
+    this.mallSanta = new Yeti(
+      kit.workshopSanta,
+      { x: plan.marketTree.x, z: plan.marketTree.z, radius: MALL_SANTA_LOOP, phase: 0 },
+      { scale: MALL_SANTA_SCALE, viewDistance: MALL_SANTA_VIEW * this.viewScale, stride: MALL_SANTA_STRIDE },
+    );
+    this.mallSanta.object.name = 'MallSanta';
+    this.group.add(this.mallSanta.object);
     this.riders = new YetiRiders(map, kit.riderYeti, models.snowmobile, {
       ...DEFAULT_YETI_RIDER_OPTIONS,
       count: RIDER_COUNT,
@@ -830,6 +875,7 @@ export class StreetDressing {
       nutcrackers: plan.nutcrackers.length,
       fishingKits: plan.fishingKits.length,
       iceBlocks: plan.iceBlocks.length,
+      icePatches: plan.icePatches.length,
       hayBales: plan.hayBales.length,
       snowmobiles: plan.snowmobiles.length,
       plows: plan.plows.length,
@@ -864,6 +910,8 @@ export class StreetDressing {
       cornerSignpost: spot(plan.signposts[1]),
       yardTree: spot(plan.xmasTrees[plan.solidTrees]),
       infillHome: infill ? { x: infill.x, z: infill.z, yaw: infill.yaw } : null,
+      mallSanta: spot(plan.marketTree),
+      icePatch: spot(plan.icePatches[0]),
       riders: Array.from({ length: RIDER_COUNT }, () => ({ x: 0, z: 0, yaw: 0 })),
     };
   }
@@ -903,6 +951,7 @@ export class StreetDressing {
     for (let i = 0; i < this.layers.length; i++) this.layers[i].update(x, z);
     this.updateLampLights(x, z);
     for (let i = 0; i < this.yetis.length; i++) this.yetis[i].update(delta, x, z);
+    this.mallSanta.update(delta, x, z);
     this.riders.update(delta, x, z);
     const riders = this.landmarks.riders;
     for (let i = 0; i < riders.length; i++) {
@@ -968,16 +1017,23 @@ export class StreetDressing {
     return null;
   }
 
+  /** Where the mall Santa is now (x, z), for QA captures. */
+  mallSantaAt(): [number, number] {
+    return [this.mallSanta.x, this.mallSanta.z];
+  }
+
   /** New shift: every knocked-over prop stands again, the yetis start their rounds afresh. */
   resetProps(): void {
     this.breakables.reset();
     this.riders.reset();
     for (const yeti of this.yetis) yeti.reset();
+    this.mallSanta.reset();
   }
 
   /** Frees every geometry, material, texture and instance buffer the dressing owns. */
   dispose(): void {
     for (const yeti of this.yetis) yeti.dispose();
+    this.mallSanta.dispose();
     this.riders.dispose();
     this.breakables.dispose();
     this.group.traverse((object) => {
@@ -1295,6 +1351,12 @@ interface LayerOptions {
    */
   farGlowInk?: boolean;
   /**
+   * Whether the layer takes ink outlines at all (default true). Off for
+   * flat ground decals (the river ice patches), whose bumpy tops would
+   * otherwise ink as a scatter of black specks.
+   */
+  ink?: boolean;
+  /**
    * Per-instance colours (linear RGB, 3 per placement) for the model's
    * {@link PropPart.tintable} parts (the cottage wall paint).
    */
@@ -1487,6 +1549,10 @@ class PropLayer implements BreakableLayer {
     };
     if (lod) addTier(model.parts, this.nearCapacity, options.castShadow, 'near', this.nearMeshes);
     if (mid && model.lod) addTier(model.lod, this.midCapacity, options.midCastShadow ?? options.castShadow, 'mid', this.midMeshes);
+    if (options.ink === false) {
+      for (const set of this.farSets) for (const meshes of set.meshes) for (const mesh of meshes) if (!this.inkExcluded.includes(mesh)) this.inkExcluded.push(mesh);
+      this.inkExcluded.push(...this.nearMeshes, ...this.midMeshes);
+    }
   }
 
   private createMesh(part: PropPart, count: number, castShadow: boolean): THREE.InstancedMesh {
@@ -1844,6 +1910,8 @@ interface DressingPlan {
   /** Ice-fishing spots and cut ice blocks on the frozen river near The Forks. */
   fishingKits: Placement[];
   iceBlocks: Placement[];
+  /** Snow-crusted hex ice patches on the rivers round The Forks. */
+  icePatches: Placement[];
   /** Nutcracker guards flanking the Old Market Square tree. */
   nutcrackers: Placement[];
   /** North Pole signpost on the spawn street. */
@@ -2463,6 +2531,27 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     }
   }
 
+  // ---- Snow-crusted ice patches on the rivers round The Forks -------------------
+  const icePatches: Placement[] = [];
+  const patchPoints = new PointIndex(ICE_PATCH_SPACING);
+  const campPoints = new PointIndex(ICE_PATCH_CAMP_GAP);
+  for (const block of [...fishingKits, ...iceBlocks]) campPoints.add(block.x, block.z);
+  // Dart throwing over the disc; most darts land on land (the river is a ~100 m band), hence the many attempts.
+  for (let attempt = 0; attempt < ICE_PATCH_CAP * 40 && icePatches.length < ICE_PATCH_CAP; attempt++) {
+    const angle = hash01(attempt, 0, 111) * Math.PI * 2;
+    const reach = Math.sqrt(hash01(attempt, 0, 112)) * ICE_PATCH_RADIUS;
+    const x = ICE_PATCH_CENTRE.x + Math.cos(angle) * reach;
+    const z = ICE_PATCH_CENTRE.y + Math.sin(angle) * reach;
+    const scale = ICE_PATCH_SCALE_MIN + hash01(attempt, 0, 113) * (ICE_PATCH_SCALE_MAX - ICE_PATCH_SCALE_MIN);
+    // The whole tile on the ice (hex circumradius 1.15 m at scale 1).
+    if (onRiver(x, z) < ICE_PATCH_SHORE_GAP + 1.15 * scale) continue;
+    if (roadIndex.surfaceDistance(x, z) < ICE_PATCH_BRIDGE_GAP + 1.15 * scale) continue;
+    if (Math.hypot(x - RINK_POSITION.x, z - RINK_POSITION.y) < RINK_RESERVED_RADIUS + 4) continue;
+    if (patchPoints.hasWithin(x, z, ICE_PATCH_SPACING) || campPoints.hasWithin(x, z, ICE_PATCH_CAMP_GAP)) continue;
+    patchPoints.add(x, z);
+    icePatches.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 114) * Math.PI * 2, scale });
+  }
+
   // ---- Parked snowmobiles and plows on residential kerbs -----------------------
   const snowmobiles: Placement[] = [];
   const plows: Placement[] = [];
@@ -2580,6 +2669,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     signposts,
     fishingKits,
     iceBlocks,
+    icePatches,
     nutcrackers,
     signpost,
     igloos,

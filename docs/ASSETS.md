@@ -28,7 +28,7 @@ e.g. the cottage's window panels), `dropNodes` (strip interior/glass nodes) and
 | `gift` | [Gift Box](https://grab3d.com/models/props/gift-box/) | ≤ 1,500 | Throwable (M2) | Procedural |
 | `coal` | [Coal Pile](https://grab3d.com/models/props/coal-pile/) | ≤ 1,000 | Throwable (M2) | Procedural |
 | `rink` | [Ice Skating Rink](https://grab3d.com/models/sports/ice-skating-rink/) | ≤ 15,000 | The Forks river-rink centrepiece | Procedural |
-| `kid` | [Kid In Snowsuit](https://grab3d.com/models/characters/kid-in-snowsuit/) | ≤ 8,000 | Kids at delivery houses (M2) | AI-assisted |
+| `kid` | [Kid In Snowsuit](https://grab3d.com/models/characters/kid-in-snowsuit/) | ≤ 5,000 | A kid on each delivery doorstep (walk/run clips): waits, celebrates a right delivery, sulks at a wrong one | AI-assisted (Meshy auto-rig) |
 | `lamp-post` | [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) | ≤ 3,000 | Street lamps (instanced) | Procedural |
 | `string-lights` | [Christmas Lights](https://grab3d.com/models/furniture/christmas-lights/) | ≤ 2,000 | Lights strung across streets | Procedural |
 | `xmas-tree` | [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/) | ≤ 6,000 | Decorated trees in squares | Procedural |
@@ -52,6 +52,8 @@ e.g. the cottage's window panels), `dropNodes` (strip interior/glass nodes) and
 | `realistic-snowman` | [Realistic Snowman](https://grab3d.com/models/props/realistic-snowman/) | ≤ 5,000 | Park snowmen | AI-assisted |
 | `display-sleigh` | [Realistic Santa Sleigh](https://grab3d.com/models/vehicles/realistic-santa-sleigh/) | ≤ 10,000 | Display sleigh at the stable | AI-assisted |
 | `yeti` (+ `yeti-lod1`) | [Yeti (rigged)](https://grab3d.com/models/creatures/yeti/) | ≤ 10,000 (LOD1 ≤ 4,000) | Yetis walking park loops (walk clip); LOD1 is posed and baked at load into the snowmobile riders | AI-assisted (Meshy auto-rig) |
+| `workshop-santa` | [Santa Claus Workshop (rigged)](https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb) | ≤ 8,000 | Mall Santa strolling round the Old Market Square tree (walk clip); also posed and baked at load onto a snowmobile, sooted, as Bad Santa | AI-assisted (Meshy image-to-3D + auto-rig) |
+| `hex-tile` | [Hex Tile Snow](https://grab3d.com/dl/hex-tile-snow/hex-tile-snow.glb) | ≤ 300 | Snow-crusted ice patches on the rivers round The Forks (instanced, flattened at load) | Procedural |
 
 ### AI-content disclosure
 
