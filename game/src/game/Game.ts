@@ -8,6 +8,8 @@ import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
+import type { PhysicsWorld } from '../systems/PhysicsWorld';
+import { StuntTracker } from '../systems/StuntTracker';
 import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
 import type { GameMap } from '../world/MapData';
@@ -30,19 +32,24 @@ const SLEIGH_GLOW_DISTANCE = 24;
 /** Offset of the moon light from the sleigh, keeping its shadow camera local. */
 const MOON_OFFSET = new THREE.Vector3(60, 90, 40);
 
+/** Wall normals steeper than this (|n.y|) are roofs/floors, not walls to bounce off. */
+const MAX_WALL_NORMAL_Y = 0.7;
+/** Camera trauma per m/s of impact speed (a 25 m/s hit ≈ full shake). */
+const TRAUMA_PER_IMPACT_SPEED = 1 / 25;
+
 /**
- * M1 game shell: "it drives".
+ * Game shell: driving playground with the physics pass.
  *
  * Owns the scene, the update order, and the integration of the world
- * (WorldBuilder), the vehicle (Sleigh), the chase camera (ChaseCamera), the
- * input adapter (InputController → DriveIntent), the HUD, snowfall, and the
- * deterministic test hooks the QA tooling relies on.
+ * (WorldBuilder), the articulated vehicle (Sleigh), static-world collision
+ * (PhysicsWorld, Rapier), stunt meters (StuntTracker), the chase camera,
+ * the input adapter (InputController → DriveIntent), the HUD, snowfall, and
+ * the deterministic test hooks the QA tooling relies on.
  *
- * M1 is a free-driving playground on the real Winnipeg street graph: there is
- * no clock, no scoring, and no failure state — those arrive in M2 per
- * TECH.md. The update order each frame is fixed:
- * input intent → vehicle → ramp pads → moon-light follow → camera → snow →
- * HUD → diagnostics → render.
+ * Still a free-driving playground: no clock, scoring, or failure state —
+ * those arrive in M2 per TECH.md. The update order each frame is fixed:
+ * input intent → vehicle → wall collisions → ramp pads → stunts → physics
+ * step → moon-light follow → camera → snow → HUD → diagnostics → render.
  */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -52,6 +59,7 @@ export class Game {
   private readonly sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING);
   private readonly chaseCamera: ChaseCamera;
   private readonly hud = new Hud();
+  private readonly stunts = new StuntTracker();
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
   private snow: Snowfall;
   private readonly world: WorldBuild;
@@ -89,7 +97,17 @@ export class Game {
   // Math.random) so the seed() test hook keeps baselines reproducible.
   private rng = createSeededRandom(1);
 
-  constructor(private readonly canvas: HTMLCanvasElement, map: GameMap) {
+  /**
+   * @param canvas - The game canvas.
+   * @param map - Processed OSM slice.
+   * @param physics - Initialised static-world physics (Rapier); the Game
+   *   registers the building colliders and owns stepping it.
+   */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    map: GameMap,
+    private readonly physics: PhysicsWorld,
+  ) {
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = this.tuning.exposure;
     // Cartoon-noir frame: colour pass → normal/depth prepass → ink + grade.
@@ -114,13 +132,18 @@ export class Game {
     this.spawn = map.meta.spawn;
     this.spawnHeading = map.meta.spawnHeading;
 
-    // Vehicle + camera.
+    // Collision: buildings become one static Rapier trimesh built from the
+    // exact rendered geometry.
+    this.physics.addStaticMesh(this.world.buildingGeometry);
+
+    // Vehicle + camera. The lantern rides the sleigh body (sleighRoot), not
+    // the rig's identity-transform group.
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.sleighGlow.position.set(0, 3.2, -1);
-    this.sleigh.group.add(this.sleighGlow);
+    this.sleigh.sleighRoot.add(this.sleighGlow);
     this.scene.add(this.sleigh.group);
     this.chaseCamera = new ChaseCamera(this.camera);
-    this.chaseCamera.snapTo(this.sleigh.group.position, this.sleigh.heading);
+    this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
 
     // Ambience.
     this.snow = new Snowfall(1600, () => this.rng());
@@ -135,7 +158,7 @@ export class Game {
     this.pipeline.setEdgeExcluded(this.world.sky, true);
 
     this.resize(true);
-    this.hud.update(0, false, false);
+    this.updateHud();
     this.installTestHooks();
     this.publishDiagnostics();
   }
@@ -150,6 +173,7 @@ export class Game {
     this.debugTools.dispose();
     this.snow.dispose();
     this.sleigh.dispose();
+    this.physics.dispose();
     disposeObject3D(this.world.group);
     this.pipeline.dispose();
     this.renderer.dispose();
@@ -167,22 +191,87 @@ export class Game {
 
     this.resize(false);
 
-    // Fixed update order: intent → vehicle → ramps → light → camera → snow → HUD.
+    // Fixed update order (see class doc).
     const intent = this.readIntent();
     this.sleigh.update(delta, intent);
     this.input.endFrame();
 
+    this.resolveWallCollisions();
     this.updateRampPads();
+
+    this.stunts.update(delta, {
+      speed: this.sleigh.speed,
+      sliding: this.sleigh.isSliding,
+      airborne: this.sleigh.isAirborne,
+    });
+    this.physics.step(delta);
     this.updateMoonLight();
 
-    this.chaseCamera.update(delta, this.sleigh.group.position, this.sleigh.heading, this.sleigh.speed);
+    this.chaseCamera.update(delta, this.sleigh.position, this.sleigh.heading, this.sleigh.speed);
 
     // Reduced motion freezes ambience so screenshot baselines stay stable.
     const animDelta = this.reducedMotion ? 0 : delta;
-    this.snow.update(animDelta, this.sleigh.group.position, this.elapsed);
+    this.snow.update(animDelta, this.sleigh.position, this.elapsed);
 
-    this.hud.update(this.sleigh.speed, this.sleigh.isDrifting, this.sleigh.isAirborne);
+    this.updateHud();
     this.publishDiagnostics();
+  }
+
+  /**
+   * Sweeps each of the rig's collision spheres (Rudolph, sleigh) along this
+   * frame's motion against the buildings, bouncing off walls, then pushes out
+   * anything still overlapping (e.g. landing inside a building after a glide).
+   * Counted bounces feed the stunt meter, the HUD popup and camera shake.
+   */
+  private resolveWallCollisions(): void {
+    for (let index = 0; index < this.sleigh.bodies.length; index++) {
+      const body = this.sleigh.bodies[index];
+
+      // Stage 1: continuous sweep — catches walls even at 22 m/s.
+      const hit = this.physics.sweepSphere(body.previous, body.position, body.radius);
+      if (hit) this.bounce(index, hit.safePosition.x, hit.safePosition.z, hit.normal);
+
+      // Stage 2: residual overlap (start-inside cases, tight alleys).
+      const overlap = this.physics.penetration(body.position, body.radius);
+      if (overlap) {
+        this.bounce(
+          index,
+          body.position.x + overlap.normal.x * overlap.depth,
+          body.position.z + overlap.normal.z * overlap.depth,
+          overlap.normal,
+        );
+      }
+    }
+  }
+
+  /**
+   * Applies one wall contact: flattens the normal to the ground plane (the
+   * sleigh bounces off walls, not roofs), resolves it on the vehicle, and
+   * routes the impact into stunts, HUD and camera shake.
+   */
+  private bounce(index: number, safeX: number, safeZ: number, normal: THREE.Vector3): void {
+    if (Math.abs(normal.y) > MAX_WALL_NORMAL_Y) return; // roof or floor contact
+    const length = Math.hypot(normal.x, normal.z);
+    if (length < 1e-6) return;
+    const impact = this.sleigh.resolveCollision(index, safeX, safeZ, normal.x / length, normal.z / length);
+    if (this.stunts.recordImpact(impact)) {
+      this.hud.showBounce();
+      this.chaseCamera.addTrauma(Math.min(0.85, impact * TRAUMA_PER_IMPACT_SPEED));
+    }
+  }
+
+  /** Pushes vehicle + stunt state to the HUD. */
+  private updateHud(): void {
+    this.hud.update(
+      {
+        speed: this.sleigh.speed,
+        sliding: this.sleigh.isSliding,
+        airborne: this.sleigh.isAirborne,
+        gliding: this.sleigh.isGliding,
+        magic: this.sleigh.magic,
+      },
+      this.stunts,
+    );
   }
 
   private render(): void {
@@ -213,18 +302,23 @@ export class Game {
 
   /**
    * Adapts the generic InputController into the vehicle's DriveIntent.
-   * Keyboard: W/S throttle, A/D steer, Space drift, Shift jump. Touch: stick
-   * drives, the dash button drifts (jump is keyboard-only in M1).
+   * Keyboard: W/S throttle, A/D steer, Space handbrake, Shift jump (tap =
+   * hop, hold in the air = glide). Touch: stick drives, the button is the
+   * handbrake (jump is keyboard-only for now).
    */
   private readIntent(): DriveIntent {
     const move = this.input.readMovement(this.moveVector);
+    // Consume both edges every frame (no short-circuit) so a stale press on
+    // the other Shift key can never fire a phantom jump later.
+    const leftPressed = this.input.consumePress('ShiftLeft');
+    const rightPressed = this.input.consumePress('ShiftRight');
     return {
       // The input vector's y axis is negative for forward.
       throttle: -move.y,
       steer: move.x,
       drift: this.input.isDashHeld(),
-      jump:
-        this.input.consumePress('ShiftLeft') || this.input.consumePress('ShiftRight'),
+      jumpPressed: leftPressed || rightPressed,
+      jumpHeld: this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight'),
     };
   }
 
@@ -233,8 +327,8 @@ export class Game {
     if (this.sleigh.isAirborne) return;
     for (const pad of this.world.ramps) {
       if (this.elapsed < pad.readyAt) continue;
-      const deltaX = this.sleigh.group.position.x - pad.center.x;
-      const deltaZ = this.sleigh.group.position.z - pad.center.z;
+      const deltaX = this.sleigh.position.x - pad.center.x;
+      const deltaZ = this.sleigh.position.z - pad.center.z;
       const radiusSquared = pad.radius * pad.radius;
       if (deltaX * deltaX + deltaZ * deltaZ <= radiusSquared) {
         this.sleigh.applyLift(pad.liftBase + pad.liftPerSpeed * this.sleigh.speed);
@@ -245,7 +339,7 @@ export class Game {
 
   /** Keeps the moon's shadow volume centred on the sleigh, not the district. */
   private updateMoonLight(): void {
-    const position = this.sleigh.group.position;
+    const position = this.sleigh.position;
     this.world.moonLight.position.copy(position).add(MOON_OFFSET);
     this.world.moonLight.target.position.set(position.x, 0, position.z);
   }
@@ -296,9 +390,10 @@ export class Game {
     this.elapsed = 0;
     this.complete = false;
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
-    this.chaseCamera.snapTo(this.sleigh.group.position, this.sleigh.heading);
+    this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
     for (const pad of this.world.ramps) pad.readyAt = 0;
-    this.hud.update(0, false, false);
+    this.stunts.reset();
+    this.updateHud();
   }
 
   private publishDiagnostics(): void {
@@ -312,9 +407,9 @@ export class Game {
       complete: this.complete,
       player: {
         position: {
-          x: this.sleigh.group.position.x,
-          y: this.sleigh.group.position.y,
-          z: this.sleigh.group.position.z,
+          x: this.sleigh.position.x,
+          y: this.sleigh.position.y,
+          z: this.sleigh.position.z,
         },
         speed: this.sleigh.speed,
       },

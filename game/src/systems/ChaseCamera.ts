@@ -58,6 +58,11 @@ export const DEFAULT_CHASE_CAMERA_TUNING: ChaseCameraTuning = {
 /** Skip projection-matrix rebuilds for FOV changes smaller than this (degrees). */
 const FOV_EPSILON = 1e-3;
 
+/** Peak camera displacement at full trauma, in metres. */
+const SHAKE_MAX_OFFSET = 0.6;
+/** Shake noise frequency (rad/s base); ~25 reads as a sharp jolt, not a sway. */
+const SHAKE_FREQUENCY = 25;
+
 // Module-scoped scratch vectors: update() runs every frame and must not allocate.
 const scratchIdealPosition = new THREE.Vector3();
 const scratchIdealLook = new THREE.Vector3();
@@ -93,6 +98,16 @@ export class ChaseCamera {
   /** Smoothed 0..1 speed fraction driving distance, height and FOV. */
   private speedFraction = 0;
   private initialized = false;
+  /**
+   * Screen-shake "trauma" 0..1 (Squirrel Eiserloh's model): impacts add
+   * trauma, it decays linearly, and shake magnitude is trauma² so small
+   * bumps barely register while big hits jolt.
+   */
+  private trauma = 0;
+  /** Time accumulator driving the shake noise. */
+  private shakeTime = 0;
+  /** Shake offset applied last frame; removed before smoothing so it never feeds back. */
+  private readonly shakeOffset = new THREE.Vector3();
 
   /**
    * @param camera Camera to drive. Its position, orientation and FOV are owned by this rig while in use.
@@ -108,6 +123,8 @@ export class ChaseCamera {
   snapTo(position: THREE.Vector3, heading: number): void {
     this.followHeading = heading;
     this.speedFraction = 0;
+    this.trauma = 0;
+    this.shakeOffset.set(0, 0, 0);
     this.computeIdeal(position, heading, scratchIdealPosition, scratchIdealLook);
     this.camera.position.copy(scratchIdealPosition);
     this.lookPoint.copy(scratchIdealLook);
@@ -132,6 +149,9 @@ export class ChaseCamera {
     const t = this.tuning;
     const dt = Math.max(deltaSeconds, 0);
 
+    // Stage 0: take last frame's shake back out, so smoothing sees the true pose.
+    this.camera.position.sub(this.shakeOffset);
+
     // Stage 1: smooth the inputs that shape the ideal pose (heading wraps, so blend the shortest way round).
     this.followHeading += angleDelta(this.followHeading, targetHeading) * smoothingAlpha(t.headingSmoothing, dt);
     const targetFraction = THREE.MathUtils.clamp(Math.abs(speed) / t.speedForFullPull, 0, 1);
@@ -152,6 +172,39 @@ export class ChaseCamera {
 
     // Stage 4: FOV kick with speed.
     this.setFov(THREE.MathUtils.lerp(t.minFov, t.maxFov, this.speedFraction));
+
+    // Stage 5: impact shake, layered on after aiming so the jolt reads as
+    // the camera being knocked, not the target moving.
+    this.applyShake(dt);
+  }
+
+  /**
+   * Adds impact shake.
+   *
+   * @param amount - Trauma to add, 0..1 (a 20 m/s wall hit ≈ 0.6).
+   */
+  addTrauma(amount: number): void {
+    this.trauma = THREE.MathUtils.clamp(this.trauma + amount, 0, 1);
+  }
+
+  /** Decays trauma and writes this frame's shake offset onto the camera. */
+  private applyShake(dt: number): void {
+    // Trauma drains fully in ~0.7 s.
+    this.trauma = Math.max(0, this.trauma - dt * 1.4);
+    if (this.trauma <= 0) {
+      this.shakeOffset.set(0, 0, 0);
+      return;
+    }
+    this.shakeTime += dt;
+    const magnitude = this.trauma * this.trauma * SHAKE_MAX_OFFSET;
+    const time = this.shakeTime * SHAKE_FREQUENCY;
+    // Incommensurate sine sums: smooth, non-repeating, allocation-free noise.
+    this.shakeOffset.set(
+      (Math.sin(time * 1.0) + Math.sin(time * 2.3 + 1.7)) * 0.5 * magnitude,
+      (Math.sin(time * 1.3 + 0.4) + Math.sin(time * 2.9 + 2.1)) * 0.5 * magnitude,
+      (Math.sin(time * 1.1 + 3.1) + Math.sin(time * 2.6 + 0.9)) * 0.5 * magnitude,
+    );
+    this.camera.position.add(this.shakeOffset);
   }
 
   /** Restore the camera's original FOV. The rig holds no GPU resources. */

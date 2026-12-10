@@ -19,16 +19,30 @@
           <span>Speed</span>
           <strong><span id="speed-value">0</span> km/h</strong>
         </div>
-        <div id="drift-chip" class="hud-metric">Drift</div>
+        <div class="hud-metric" id="magic-meter">
+          <span>Magic</span>
+          <div class="gauge"><div id="magic-fill"></div></div>
+        </div>
         <div id="status-line">Loading Winnipeg…</div>
       </section>
-      <div id="controls-hint">W/S drive · A/D steer · Space drift · Shift jump</div>
+
+      <!-- Live stunt counter (centre top) and the popup shown when a stunt banks. -->
+      <div id="stunt-live" aria-hidden="true"></div>
+      <div id="stunt-banked" aria-live="polite"></div>
+
+      <section id="bests" aria-label="Session bests">
+        <div><span>Best slide</span><strong id="best-slide">0 m</strong></div>
+        <div><span>Best air</span><strong id="best-air">0.0 s</strong></div>
+        <div><span>Bounces</span><strong id="bounce-count">0</strong></div>
+      </section>
+
+      <div id="controls-hint">W/S drive · A/D steer · Space handbrake · Shift hop · hold Shift in air to glide</div>
       <div id="map-attribution">Map data © OpenStreetMap contributors</div>
       <div id="touch-controls" aria-hidden="true">
         <div id="touch-stick">
           <div id="touch-knob"></div>
         </div>
-        <button id="dash-button" type="button">Drift</button>
+        <button id="dash-button" type="button">Slide</button>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
