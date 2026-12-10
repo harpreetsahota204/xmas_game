@@ -186,9 +186,12 @@ export class Minimap {
     const ctx = this.texture.getContext('2d');
     if (!ctx) throw new Error('Minimap: 2D canvas unavailable.');
     const px = (value: number, min: number): number => (value - min) * TEXTURE_PX_PER_M;
-    const polygon = (points: readonly [number, number][]): void => {
+    const tracePath = (points: readonly [number, number][]): void => {
       ctx.beginPath();
       points.forEach(([x, z], i) => (i === 0 ? ctx.moveTo(px(x, this.minX), px(z, this.minZ)) : ctx.lineTo(px(x, this.minX), px(z, this.minZ))));
+    };
+    const polygon = (points: readonly [number, number][]): void => {
+      tracePath(points);
       ctx.closePath();
     };
 
@@ -230,8 +233,7 @@ export class Minimap {
             : rank === 1
               ? pass === 'casing' ? COLORS.majorCasing : COLORS.major
               : pass === 'casing' ? COLORS.roadCasing : COLORS.road;
-        ctx.beginPath();
-        road.points.forEach(([x, z], i) => (i === 0 ? ctx.moveTo(px(x, this.minX), px(z, this.minZ)) : ctx.lineTo(px(x, this.minX), px(z, this.minZ))));
+        tracePath(road.points);
         ctx.stroke();
       }
     }
@@ -240,7 +242,6 @@ export class Minimap {
     ctx.font = '600 11px "Roboto", "Avenir Next", "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const labelled = new Set<string>();
     const longest = new Map<string, { length: number; ax: number; az: number; bx: number; bz: number }>();
     for (const road of map.roads) {
       if (!road.name || !LABELLED_CLASSES.has(road.class)) continue;
@@ -252,8 +253,7 @@ export class Minimap {
       }
     }
     for (const [name, segment] of longest) {
-      if (labelled.has(name) || segment.length < 60) continue;
-      labelled.add(name);
+      if (segment.length < 60) continue;
       let angle = Math.atan2(segment.bz - segment.az, segment.bx - segment.ax);
       if (angle > Math.PI / 2 || angle < -Math.PI / 2) angle += Math.PI; // keep text upright on the texture
       ctx.save();
@@ -326,7 +326,7 @@ export class Minimap {
     return name;
   }
 
-  /** Delivery pin: gold star disc for nice, dark coal disc with red ring for naughty. */
+  /** Delivery pin: gold disc with a white ring for nice, dark coal disc with a red ring for naughty. */
   private drawMarker(x: number, y: number, household: Household, pinned: boolean): void {
     const ctx = this.context;
     const dpr = this.sizePx / (this.canvas.clientWidth || 180);

@@ -81,7 +81,10 @@ export const DEFAULT_DELIVERY_ROUTE_TUNING: DeliveryRouteTuning = {
  * a gift glancing off the eaves or bouncing on the porch is a delivery.
  */
 const LOT_MARGIN = 1.0;
-/** Doorstep target distance in front of the home's front wall (m). */
+/**
+ * Doorstep target distance (m) in front of the home's front wall (or a
+ * fallback building's street-facing wall).
+ */
 const DOORSTEP_OFFSET = 1.5;
 /** Too few homes inside the search radius: grow it by this factor until there are this many candidates per house. */
 const SEARCH_GROWTH = 1.5;
@@ -141,7 +144,7 @@ export class DeliveryRoute {
   ) {
     this.tuning = { ...DEFAULT_DELIVERY_ROUTE_TUNING, ...tuning };
     const random = createSeededRandom(seed);
-    const chosen = this.pick(homes.length > 0 ? homeCandidates(map, homes, this.tuning) : this.choose(map), random);
+    const chosen = this.pick(homes.length > 0 ? homeCandidates(map, homes, this.tuning) : this.buildingCandidates(map), random);
 
     // Assign households: exactly round(count × niceFraction) nice, shuffled.
     const niceCount = Math.round(chosen.length * this.tuning.niceFraction);
@@ -279,11 +282,10 @@ export class DeliveryRoute {
   }
 
   /**
-   * Chooses delivery houses: buildings near spawn whose street-facing wall
-   * sits close to a drivable road, spaced apart, the first one close to
-   * spawn so the player sees it immediately.
+   * Fallback delivery candidates (no cottage lots): buildings near spawn
+   * whose street-facing wall sits close to a drivable road.
    */
-  private choose(map: GameMap): Candidate[] {
+  private buildingCandidates(map: GameMap): Candidate[] {
     const t = this.tuning;
     const [spawnX, spawnZ] = map.meta.spawn;
 
@@ -324,10 +326,10 @@ export class DeliveryRoute {
           const gap = Math.hypot(x - closest.x, z - closest.y) - halfWidth;
           if (gap < bestGap) {
             bestGap = gap;
-            // Target sits 1.5 m in front of the wall, toward the road.
+            // Target sits in front of the wall, toward the road.
             const len = Math.hypot(closest.x - x, closest.y - z) || 1;
-            targetX = x + ((closest.x - x) / len) * 1.5;
-            targetZ = z + ((closest.y - z) / len) * 1.5;
+            targetX = x + ((closest.x - x) / len) * DOORSTEP_OFFSET;
+            targetZ = z + ((closest.y - z) / len) * DOORSTEP_OFFSET;
           }
         }
       }
@@ -345,9 +347,8 @@ export class DeliveryRoute {
     const near = candidates.filter((c) => c.distanceToSpawn <= t.firstHouseMaxDistance);
     if (near.length > 0) chosen.push(near[Math.floor(random() * near.length)]);
     else chosen.push(candidates.reduce((a, b) => (b.distanceToSpawn < a.distanceToSpawn ? b : a)));
-    const pool = candidates.slice();
     for (let attempts = 0; chosen.length < t.count && attempts < 4000; attempts++) {
-      const candidate = pool[Math.floor(random() * pool.length)];
+      const candidate = candidates[Math.floor(random() * candidates.length)];
       if (chosen.every((c) => c.target.distanceTo(candidate.target) >= t.minSpacing)) chosen.push(candidate);
     }
     return chosen;
@@ -386,7 +387,7 @@ export class DeliveryRoute {
     return { star, coal, column };
   }
 
-  /** Builds one beacon: icon over the wall plus a light column from the ground. */
+  /** Builds one beacon: icon over the house plus a light column from the ground. */
   private buildBeacon(
     household: Household,
     position: THREE.Vector3,

@@ -1,8 +1,8 @@
 import type { RoadSegment } from './MapData';
 
 /**
- * Spatial queries over the OSM map shared by the world-dressing modules
- * (StreetDressing, HouseSites): uniform-grid indices for road surfaces,
+ * Spatial queries over the OSM map shared by the world modules
+ * (StreetDressing, HouseSites, GroundDressing and others): uniform-grid indices for road surfaces,
  * polygons (buildings, water, parks) and points, plus the small polygon
  * helpers and the deterministic hash every placement rule draws from.
  *
@@ -159,11 +159,7 @@ export class PolygonIndex {
     if (!cell) return 0;
     let count = 0;
     for (const id of cell) {
-      const o = id * 4;
-      if (x < this.bounds[o] - margin || x > this.bounds[o + 2] + margin) continue;
-      if (z < this.bounds[o + 1] - margin || z > this.bounds[o + 3] + margin) continue;
-      const ring = this.polygons[id];
-      if (pointInPolygon(x, z, ring) || (margin > 0 && ringDistance(x, z, ring) < margin)) {
+      if (this.touches(id, x, z, margin)) {
         visit(id);
         count++;
       }
@@ -175,15 +171,17 @@ export class PolygonIndex {
   hit(x: number, z: number, margin: number): number {
     const cell = this.grid.cellOf(x, z);
     if (!cell) return -1;
-    for (const id of cell) {
-      const o = id * 4;
-      if (x < this.bounds[o] - margin || x > this.bounds[o + 2] + margin) continue;
-      if (z < this.bounds[o + 1] - margin || z > this.bounds[o + 3] + margin) continue;
-      const ring = this.polygons[id];
-      if (pointInPolygon(x, z, ring)) return id;
-      if (margin > 0 && ringDistance(x, z, ring) < margin) return id;
-    }
+    for (const id of cell) if (this.touches(id, x, z, margin)) return id;
     return -1;
+  }
+
+  /** True if (x, z) is inside polygon `id` or within `margin` of its outline (cheap bounds test first). */
+  private touches(id: number, x: number, z: number, margin: number): boolean {
+    const o = id * 4;
+    if (x < this.bounds[o] - margin || x > this.bounds[o + 2] + margin) return false;
+    if (z < this.bounds[o + 1] - margin || z > this.bounds[o + 3] + margin) return false;
+    const ring = this.polygons[id];
+    return pointInPolygon(x, z, ring) || (margin > 0 && ringDistance(x, z, ring) < margin);
   }
 }
 

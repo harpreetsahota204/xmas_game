@@ -24,7 +24,8 @@
  */
 
 /** Cue ids, matching `assets/sounds.manifest.json`. */
-type CueId = 'ride' | 'stunt1' | 'stunt2' | 'stunt3' | 'best' | 'rattle';
+const CUE_IDS = ['ride', 'stunt1', 'stunt2', 'stunt3', 'best', 'rattle'] as const;
+type CueId = (typeof CUE_IDS)[number];
 
 /** Master volume (0..1). */
 const MASTER_GAIN = 0.6;
@@ -54,7 +55,7 @@ export class SoundEffects {
   private master: GainNode | null = null;
   /** Encoded files per cue, fetched at construction (no context needed). */
   private readonly encoded = new Map<CueId, Promise<ArrayBuffer[]>>();
-  /** Decoded takes per cue, filled after unlock(). */
+  /** Decoded takes per cue, filled once the context exists (during load). */
   private readonly buffers = new Map<CueId, AudioBuffer[]>();
   /** Next take index per cue (round-robin). */
   private readonly nextTake = new Map<CueId, number>();
@@ -149,7 +150,7 @@ export class SoundEffects {
     const index = fetch(`${this.baseUrl}sfx/index.json`).then(
       (response) => response.json() as Promise<Record<CueId, string[]>>,
     );
-    for (const cue of ['ride', 'stunt1', 'stunt2', 'stunt3', 'best', 'rattle'] as const) {
+    for (const cue of CUE_IDS) {
       this.encoded.set(
         cue,
         index.then((files) =>
@@ -176,24 +177,23 @@ export class SoundEffects {
 
   /** Creates the (suspended) audio context once and decodes every take into it. */
   private createContext(): void {
-    if (!this.context) {
-      this.context = new AudioContext();
-      this.master = this.context.createGain();
-      this.master.gain.value = MASTER_GAIN;
-      this.master.connect(this.context.destination);
-      const context = this.context;
-      for (const [cue, pending] of this.encoded) {
-        pending
-          .then((files) => Promise.all(files.map((bytes) => context.decodeAudioData(bytes))))
-          .then((decoded) => this.buffers.set(cue, decoded))
-          .catch((error: unknown) => console.warn(`Sound cue "${cue}" failed to load:`, error));
-      }
+    if (this.context) return;
+    const context = new AudioContext();
+    this.context = context;
+    this.master = context.createGain();
+    this.master.gain.value = MASTER_GAIN;
+    this.master.connect(context.destination);
+    for (const [cue, pending] of this.encoded) {
+      pending
+        .then((files) => Promise.all(files.map((bytes) => context.decodeAudioData(bytes))))
+        .then((decoded) => this.buffers.set(cue, decoded))
+        .catch((error: unknown) => console.warn(`Sound cue "${cue}" failed to load:`, error));
     }
   }
 
   /**
    * Plays the next take of a cue (round-robin) with slight random pitch.
-   * Silently skips cues that are not decoded yet (first moments after unlock).
+   * Silently skips cues that are not decoded yet (still loading).
    */
   private play(cue: CueId, level: number): void {
     const ctx = this.running;

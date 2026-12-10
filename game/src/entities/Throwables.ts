@@ -178,12 +178,13 @@ export class Throwables {
     // speed and release timing.
     scratchVelocity.copy(sleighVelocity).addScaledVector(scratchToss, t.tossSpeed);
     scratchVelocity.y = t.tossUp;
+    const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;
     if (target && t.rangeAssist > 0) {
       // Partial range assist: the vertical toss fixes the flight time T; the
       // horizontal velocity that would land exactly on the house is
       // (target - origin) / T. Blending toward it removes `rangeAssist` of
       // the distance error — a wider release window, but timing still counts.
-      const drop = origin.y - (item === 'gift' ? GIFT_RADIUS : COAL_RADIUS);
+      const drop = origin.y - radius;
       const flight = (t.tossUp + Math.sqrt(t.tossUp * t.tossUp + 2 * GRAVITY * drop)) / GRAVITY;
       const exactX = (target.target.x - origin.x) / flight;
       const exactZ = (target.target.z - origin.z) / flight;
@@ -191,7 +192,6 @@ export class Throwables {
       scratchVelocity.z += (exactZ - scratchVelocity.z) * t.rangeAssist;
     }
 
-    const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;
     const handle = this.physics.addDynamicBall(origin, scratchVelocity, radius, item === 'gift' ? 0.35 : 0.1);
     const mesh = item === 'gift' ? this.giftModel.clone() : new THREE.Mesh(this.coalGeometry, this.coalMaterial);
     mesh.traverse((object) => {

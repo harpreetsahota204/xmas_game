@@ -61,7 +61,6 @@ const scratchPosition = new THREE.Vector3();
 const scratchQuaternion = new THREE.Quaternion();
 const scratchScale = new THREE.Vector3();
 const scratchEuler = new THREE.Euler();
-const scratchColor = new THREE.Color();
 
 /**
  * A fixed-capacity particle pool drawn as one InstancedMesh. Dead slots are
@@ -135,6 +134,7 @@ class ParticlePool {
   update(dt: number): void {
     if (this.alive === 0) return;
     const { gravity, drag, sizeCurve, groundBounce } = this.options;
+    const [s0, s1, s2] = sizeCurve;
     const damping = Math.exp(-drag * dt);
     for (let i = 0; i < this.options.capacity; i++) {
       if (this.life[i] < 0) continue;
@@ -167,7 +167,6 @@ class ParticlePool {
       this.rotation[i3 + 2] += this.spin[i3 + 2] * dt;
 
       // Size over life: quick swell to the peak, then shrink to the end value.
-      const [s0, s1, s2] = sizeCurve;
       const curve = t < 0.25 ? s0 + (s1 - s0) * (t / 0.25) : s1 + (s2 - s1) * ((t - 0.25) / 0.75);
       const scale = Math.max(0, this.size[i] * curve);
       scratchPosition.set(this.position[i3], this.position[i3 + 1], this.position[i3 + 2]);
@@ -387,7 +386,7 @@ export class SleighVfx {
         this.clouds.spawn(
           point.x + (this.random() - 0.5), 0.6, point.z + (this.random() - 0.5),
           (this.random() - 0.5) * 2, 0.6, (this.random() - 0.5) * 2,
-          0.9, 0.45 + 0.2 * this.random(), scratchColor.copy(GREY), this.random,
+          0.9, 0.45 + 0.2 * this.random(), GREY, this.random,
         );
       }
     }

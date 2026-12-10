@@ -19,7 +19,6 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(url);
 await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0) > 30);
 
-const banners = [];
 await page.evaluate(() => {
   window.__banners = [];
   const el = document.querySelector('#stunt-banked');
@@ -31,8 +30,7 @@ const readNearest = () => page.evaluate(() => {
   const arrow = document.querySelector('#nearest-arrow');
   const m = /rotate\((-?[\d.]+)rad\)/.exec(arrow?.style.transform ?? '');
   const d = parseFloat(document.querySelector('#nearest-distance')?.textContent ?? 'NaN');
-  const nice = document.querySelector('#nice-left')?.textContent;
-  return { bearing: m ? parseFloat(m[1]) : 0, distance: d, nice, street: document.querySelector('#street-name')?.textContent };
+  return { bearing: m ? parseFloat(m[1]) : 0, distance: d };
 });
 
 await page.keyboard.down('KeyW');

@@ -13,7 +13,7 @@ import type { GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
  * it compares the textures the GLB declares with the textures that actually
  * reached its materials, and reloads the model once if any are missing.
  *
- * Used by: entities/SleighModels.ts (hero models).
+ * Used by: entities/SleighModels.ts (hero models) and world/PropKit.ts (street props).
  */
 
 /** Counts distinct textures that reached the loaded scene's materials. */

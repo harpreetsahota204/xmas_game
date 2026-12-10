@@ -3,7 +3,7 @@ import { CellGrid } from './MapSpatial';
 
 /**
  * Drivable street network as a weighted graph, for route guidance (the
- * cookie trail, see CookieTrail.ts).
+ * Christmas guide lights, see GuideLights.ts).
  *
  * Built once from the OSM road polylines in `map.json`:
  * - Polyline vertices shared by several roads (OSM junction nodes) merge
@@ -453,8 +453,8 @@ function buildGraph(roads: readonly RoadSegment[]): { nodeX: number[]; nodeZ: nu
     const pad = JUNCTION_TOLERANCE;
     grid.insertBox(Math.min(s.ax, s.bx) - pad, Math.min(s.az, s.bz) - pad, Math.max(s.ax, s.bx) + pad, Math.max(s.az, s.bz) + pad, index);
   });
-  /** Calls `visit` once for every segment whose padded box overlaps the box. */
   const stamp = new Int32Array(segments.length).fill(-1);
+  /** Calls `visit` once per `query` id for every segment whose padded box overlaps the box. */
   const forNearby = (query: number, minX: number, minZ: number, maxX: number, maxZ: number, visit: (index: number) => void): void => {
     for (let ix = Math.floor(minX / GRID_CELL); ix <= Math.floor(maxX / GRID_CELL); ix++) {
       for (let iz = Math.floor(minZ / GRID_CELL); iz <= Math.floor(maxZ / GRID_CELL); iz++) {

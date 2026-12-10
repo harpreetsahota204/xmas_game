@@ -98,8 +98,8 @@ export interface CartoonNoirOptions {
 
 /**
  * Art-directed defaults for the festive cartoon-noir look. Treat as read-only;
- * the pipeline clones every Color (`inkColor`, `shadowTint`, `vignetteTint`) so mutating the pipeline's options never
- * changes this object.
+ * the pipeline clones every Color (`inkColor`, `shadowTint`, `vignetteTint`),
+ * so mutating the pipeline's options never changes this object.
  */
 export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
   // Near-black warm ink, like the reference's hand-inked borders.
@@ -120,8 +120,9 @@ export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
   inkFadeEnd: 480,
   // Tuned by measuring frames against the reference (saturation ~0.29,
   // ~42 % warm pixels; hue 330-60 deg with HSV S > 0.2): a light chroma push
-  // compensates ACES desaturation. Warmth 0.15 + warm vibrance answer the
-  // "warmer and cozier" note (2026-12-10) without turning snow into sand.
+  // compensates ACES desaturation. Warmth (0.15, raised to 0.3 in the
+  // deep-night pass) + warm vibrance answer the "warmer and cozier" note
+  // (2026-12-10) without turning snow into sand.
   saturation: 1.05,
   warmth: 0.3,
   warmVibrance: 0.4,
@@ -544,7 +545,7 @@ function createBloomMaterial(
   });
 }
 
-/** Narrowing helpers: these object kinds cannot take a mesh override material. */
+/** True for Points, Sprite and Line objects, which cannot take a mesh override material. */
 function isNonMeshPrimitive(object: THREE.Object3D): boolean {
   return (
     (object as THREE.Points).isPoints === true ||
@@ -634,7 +635,7 @@ export class CartoonNoirPipeline {
       vignetteTint: (options.vignetteTint ?? DEFAULT_CARTOON_NOIR_OPTIONS.vignetteTint).clone(),
     };
 
-    // Initial 1x1 size; the lead calls setSize() before the first frame.
+    // Initial 1x1 size; the owner calls setSize() before the first frame.
     this.colorTarget = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, // linear HDR headroom for tone mapping later
       samples: 4, // WebGL2 MSAA: smooth geometric edges in the colour image

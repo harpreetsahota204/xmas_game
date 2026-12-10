@@ -433,7 +433,7 @@ vec3 facadeGlow = vec3(0.0);
     float cellIdx = floor(u / cellW);
     float px = u - (cellIdx + 0.5) * cellW;  // metres from the bay centre
 
-    // Coarse detail fade (cell under ~5 px -> flat wall), as before.
+    // Coarse detail fade (cell under ~5 px -> flat wall).
     float detail = 1.0 - smoothstep(0.18, 0.4, mpp / spacing);
 
     vec3 wall = diffuseColor.rgb;
