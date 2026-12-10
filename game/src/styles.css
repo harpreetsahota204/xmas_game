@@ -839,7 +839,7 @@ kbd {
 }
 
 /* =====================================================================
- * Christmas theme pieces (user request): candy-cane Spirit meter,
+ * Christmas theme pieces (user request): peppermint Spirit bar,
  * Christmas-steampunk speed gauge, bauble clock.
  * ===================================================================== */
 
@@ -849,13 +849,13 @@ kbd {
   padding: 6px 10px 2px;
 }
 
-.candy-cane {
+.spirit-bar {
   display: block;
-  width: clamp(190px, 20vw, 250px);
-  aspect-ratio: 240 / 66;
+  width: clamp(200px, 21vw, 270px);
+  aspect-ratio: 250 / 40;
 }
 
-.spirit-meter.low .candy-cane {
+.spirit-meter.low .spirit-bar {
   animation: low-pulse 0.6s ease-in-out infinite;
 }
 
@@ -990,8 +990,8 @@ kbd {
     display: none;
   }
 
-  .candy-cane {
-    width: 140px;
+  .spirit-bar {
+    width: 160px;
   }
 
   .spirit-meter .plate-label {

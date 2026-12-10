@@ -1,33 +1,32 @@
 /**
- * The Christmas Spirit meter, painted as a realistic candy cane on a canvas
- * (playtest round 4: "more like a real candy cane").
+ * The Christmas Spirit meter: a straight peppermint bar with Christmas
+ * trimmings, painted on a canvas (playtest round 4: "just make it a straight
+ * bar, more Christmassy — doesn't need a candy cane shape").
  *
- * The cane is a tube along a centreline (a straight shaft that curls up and
- * over into the crook). It is painted as many thin lanes running along the
- * tube: each lane's colour comes from a stripe function of arc length plus a
- * lane-dependent offset — so the stripes spiral and follow the hook's curve —
- * and each lane is shaded by its position across the tube (cylindrical
- * light, a glossy highlight band, darker edges). A warm-black ink outline
- * ties it to the cartoon style.
+ * The bar is a horizontal tube painted as thin lanes along its length: each
+ * lane's colour is a peppermint stripe of position plus a lane offset (so the
+ * stripes run diagonally like a wrapped candy stick) and is shaded by its
+ * place across the tube (cylindrical light, glossy highlight, darker
+ * underside). Trimmings: a lumpy snow cap along the top, gold baubles at the
+ * quarter marks, a holly sprig capping the left end, and a warm-black ink
+ * outline to match the cartoon style.
  *
- * Two images are painted once: the full cane, and a pale "sugar-glass" ghost
- * for the empty part. Each update composites the ghost, then the full cane
- * masked to the filled length (a dashed stroke along the same centreline),
- * so the meter fills from the bottom of the cane toward the crook. Repaints
- * only happen when the level changes noticeably.
+ * The full bar and a pale "sugar-glass" ghost are painted once per size;
+ * each update composites the ghost, then the full bar masked to the filled
+ * length, so it fills left to right. Repaints only when the level changes.
  *
  * Owned by Hud.
  */
 
 /** Logical canvas size (CSS px at 1x); the meter scales with CSS width. */
-const WIDTH = 240;
-const HEIGHT = 66;
+const WIDTH = 250;
+const HEIGHT = 40;
 /** Tube radius and ink outline width (logical px). */
-const RADIUS = 8.5;
+const RADIUS = 8;
 const INK = 2.6;
 /** Number of lanes across the tube (more = smoother shading). */
 const LANES = 19;
-/** Stripe period along the cane (logical px) and spiral twist per px across. */
+/** Stripe period along the bar (logical px) and diagonal twist per px across. */
 const STRIPE_PERIOD = 22;
 const TWIST = 1.15;
 /** Centreline samples per logical px. */
@@ -48,7 +47,7 @@ interface Sample {
   s: number;
 }
 
-export class CandyCane {
+export class SpiritBar {
   private readonly context: CanvasRenderingContext2D;
   private readonly full: HTMLCanvasElement;
   private readonly ghost: HTMLCanvasElement;
@@ -61,7 +60,7 @@ export class CandyCane {
   /** @param canvas - The HUD canvas to draw into. */
   constructor(private readonly canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('CandyCane: 2D canvas unavailable.');
+    if (!context) throw new Error('SpiritBar: 2D canvas unavailable.');
     this.context = context;
     this.samples = sampleCentreline();
     this.length = this.samples[this.samples.length - 1].s;
@@ -83,7 +82,7 @@ export class CandyCane {
     this.compose();
   }
 
-  /** Matches the canvas buffers to CSS size × DPR; repaints the cane images if so. */
+  /** Matches the canvas buffers to CSS size × DPR; repaints the bar images if so. */
   private resizeIfNeeded(): boolean {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssWidth = this.canvas.clientWidth || WIDTH;
@@ -94,12 +93,12 @@ export class CandyCane {
       target.width = Math.round(WIDTH * scale);
       target.height = Math.round(HEIGHT * scale);
     }
-    this.paintCane(this.full, false);
-    this.paintCane(this.ghost, true);
+    this.paintBar(this.full, false);
+    this.paintBar(this.ghost, true);
     return true;
   }
 
-  /** Ghost underneath, then the full cane masked to the filled arc length. */
+  /** Ghost underneath, then the full bar masked to the filled length. */
   private compose(): void {
     const ctx = this.context;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -115,7 +114,7 @@ export class CandyCane {
     work.globalCompositeOperation = 'destination-in';
     work.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     work.lineWidth = (RADIUS + INK) * 2 + 2;
-    // Round caps keep the cane's rounded ends in the filled image (butt caps
+    // Round caps keep the bar's rounded ends in the filled image (butt caps
     // clipped them to the pale ghost) and give the fill a soft leading edge.
     work.lineCap = 'round';
     work.setLineDash([this.length * this.level, this.length * 2]);
@@ -128,10 +127,10 @@ export class CandyCane {
   }
 
   /**
-   * Paints the whole cane: ink outline, then the shaded striped tube lane by
+   * Paints the whole bar: ink outline, then the shaded striped tube lane by
    * lane. The ghost variant is the same tube washed toward pale sugar-glass.
    */
-  private paintCane(target: HTMLCanvasElement, ghost: boolean): void {
+  private paintBar(target: HTMLCanvasElement, ghost: boolean): void {
     const ctx = target.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
@@ -145,7 +144,7 @@ export class CandyCane {
     this.traceCentreline(ctx);
     ctx.stroke();
 
-    // Sugar base with round caps, so both ends of the cane are rounded and
+    // Sugar base with round caps, so both ends of the bar are rounded and
     // filled (the striped lanes below are butt-capped).
     ctx.strokeStyle = shadeColor(0, [0.82, 0], ghost);
     ctx.lineWidth = RADIUS * 2;
@@ -171,7 +170,72 @@ export class CandyCane {
         ctx.stroke();
       }
     }
+    this.paintTrimmings(ctx, ghost);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /**
+   * Christmas trimmings over the tube: a lumpy snow cap along the top, gold
+   * baubles at the quarter marks, and a holly sprig capping the left end.
+   * Painted into both images, desaturated in the ghost so the empty part
+   * stays quiet.
+   */
+  private paintTrimmings(ctx: CanvasRenderingContext2D, ghost: boolean): void {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = INK_COLOR;
+
+    // Snow cap: overlapping soft lumps sitting on the top edge.
+    ctx.fillStyle = ghost ? 'rgba(235, 240, 248, 0.55)' : '#fbfdff';
+    ctx.beginPath();
+    for (let x = BAR_START_X + 4; x <= BAR_END_X - 4; x += 9) {
+      const lump = 3 + 1.6 * Math.abs(Math.sin(x * 0.37));
+      ctx.moveTo(x + lump, BAR_Y - RADIUS + 1);
+      ctx.arc(x, BAR_Y - RADIUS + 1, lump, 0, Math.PI, true);
+    }
+    ctx.fill();
+
+    // Gold baubles at 25 / 50 / 75 %: quick reads of how much Spirit is left.
+    for (const fraction of [0.25, 0.5, 0.75]) {
+      const x = BAR_START_X + (BAR_END_X - BAR_START_X) * fraction;
+      const y = BAR_Y + RADIUS + 2;
+      ctx.fillStyle = ghost ? 'rgba(200, 190, 160, 0.6)' : '#e6b04a';
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.beginPath();
+      ctx.arc(x - 1, y - 1.1, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Holly sprig at the left end: two leaves and three berries.
+    const hx = BAR_START_X - 6;
+    const hy = BAR_Y;
+    const leaf = (angle: number): void => {
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(angle);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(6, -7, 14, -6, 20, 0);
+      ctx.bezierCurveTo(14, 6, 6, 7, 0, 0);
+      ctx.fillStyle = ghost ? 'rgba(120, 140, 125, 0.7)' : '#2f6b4a';
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+    leaf(Math.PI * 0.8);
+    leaf(Math.PI * 1.2);
+    for (const [bx, by] of [[0, -3.5], [-3.5, 2.5], [3.5, 2.5]] as const) {
+      ctx.fillStyle = ghost ? 'rgba(170, 120, 120, 0.7)' : '#d22f2f';
+      ctx.beginPath();
+      ctx.arc(hx + bx, hy + by, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   /** Traces the centreline as a path (logical px). */
@@ -181,45 +245,20 @@ export class CandyCane {
   }
 }
 
-/**
- * Samples the cane's centreline: a straight shaft along the bottom, then the
- * crook — a semicircle rising up and over to the right — and a short drop.
- */
+/** The bar's straight centreline, inset so the holly sprig and caps fit. */
+const BAR_START_X = 30;
+const BAR_END_X = WIDTH - 12;
+const BAR_Y = 24;
+
+/** Samples the straight centreline with arc length and (upward) normals. */
 function sampleCentreline(): Sample[] {
-  const shaftStart = { x: 14, y: 48 };
-  const shaftEnd = { x: 178, y: 48 };
-  const hookRadius = 20;
-  const hookCentre = { x: shaftEnd.x + hookRadius, y: shaftEnd.y };
-  const dropLength = 12;
-
-  const points: { x: number; y: number }[] = [];
-  const add = (x: number, y: number): void => {
-    points.push({ x, y });
-  };
-  const shaftSteps = Math.ceil((shaftEnd.x - shaftStart.x) * SAMPLES_PER_PX);
-  for (let i = 0; i <= shaftSteps; i++) add(shaftStart.x + ((shaftEnd.x - shaftStart.x) * i) / shaftSteps, shaftStart.y);
-  // Crook: from angle π (left of centre) over the top to 0 (right of centre).
-  const hookSteps = Math.ceil(Math.PI * hookRadius * SAMPLES_PER_PX);
-  for (let i = 1; i <= hookSteps; i++) {
-    const angle = Math.PI - (Math.PI * i) / hookSteps;
-    add(hookCentre.x + Math.cos(angle) * hookRadius, hookCentre.y - Math.sin(angle) * hookRadius);
-  }
-  const dropSteps = Math.ceil(dropLength * SAMPLES_PER_PX);
-  const end = points[points.length - 1];
-  for (let i = 1; i <= dropSteps; i++) add(end.x, end.y + (dropLength * i) / dropSteps);
-
-  // Arc length and left-hand normals (pointing to the tube's "top" side).
   const samples: Sample[] = [];
-  let s = 0;
-  points.forEach((p, i) => {
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(points.length - 1, i + 1)];
-    const tx = next.x - prev.x;
-    const ty = next.y - prev.y;
-    const len = Math.hypot(tx, ty) || 1;
-    if (i > 0) s += Math.hypot(p.x - prev.x, p.y - prev.y);
-    samples.push({ x: p.x, y: p.y, nx: ty / len, ny: -tx / len, s });
-  });
+  const steps = Math.ceil((BAR_END_X - BAR_START_X) * SAMPLES_PER_PX);
+  for (let i = 0; i <= steps; i++) {
+    const x = BAR_START_X + ((BAR_END_X - BAR_START_X) * i) / steps;
+    // Normal (0, -1) points up, so lane u = -1 is the top of the tube.
+    samples.push({ x, y: BAR_Y, nx: 0, ny: -1, s: x - BAR_START_X });
+  }
   return samples;
 }
 

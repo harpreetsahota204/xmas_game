@@ -1,5 +1,5 @@
 import type { DeliveryResult, Household, RunSummary, ThrowItem } from '../game/RunState';
-import { CandyCane } from '../ui/CandyCane';
+import { SpiritBar } from '../ui/SpiritBar';
 import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './StuntTracker';
 
 /**
@@ -72,7 +72,7 @@ export class Hud {
   private readonly speedValue = this.getElement('#speed-value');
   private readonly gaugeNeedle = this.getElement('#gauge-needle');
   private readonly gaugeCog = this.getElement('#gauge-cog');
-  private readonly candyCane = new CandyCane(this.getElement('#spirit-cane') as HTMLCanvasElement);
+  private readonly spiritBar = new SpiritBar(this.getElement('#spirit-bar') as HTMLCanvasElement);
   private readonly spiritMeter = this.getElement('#spirit-meter');
   private readonly stuntLive = this.getElement('#stunt-live');
   private readonly stuntBanked = this.getElement('#stunt-banked');
@@ -120,7 +120,7 @@ export class Hud {
     const kmh = vehicle.speed * MS_TO_KMH;
     this.setText(this.speedValue, String(Math.round(kmh)));
     this.updateGauge(kmh);
-    this.candyCane.setLevel(vehicle.magic);
+    this.spiritBar.setLevel(vehicle.magic);
     this.spiritMeter.classList.toggle('gliding', vehicle.gliding);
     this.spiritMeter.classList.toggle('low', vehicle.magic < 0.15);
     this.updateLiveStunt(stunts);
