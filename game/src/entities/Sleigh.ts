@@ -162,21 +162,31 @@ export interface SleighTuning {
   gravity: number;
   /** Upward velocity of a tap hop (m/s). Airtime = 2 · hopImpulse / gravity. */
   hopImpulse: number;
-  /**
-   * Gravity multiplier while gliding (0..1). Settled glide sink speed is
-   * `glideSinkSpeed + gravity · glideGravityScale / glideLiftResponse`.
-   */
-  glideGravityScale: number;
-  /** Gentle sink speed the glide lift settles toward (m/s, positive = down). */
-  glideSinkSpeed: number;
-  /** How quickly the glide lift pulls vertical speed toward the sink speed (1/s). Lower = floatier. */
-  glideLiftResponse: number;
   /** Magic needed to *start* a glide (0..1); stops flicker when the gauge is nearly empty. */
   glideMinMagicToStart: number;
   /** Magic drained per second of gliding (gauge units/s). Full-gauge glide = 1 / this. */
   glideDrainPerSecond: number;
   /** Steering authority multiplier while gliding (≥ 1 = magic makes gliding nimble). */
   glideSteerFactor: number;
+  /**
+   * Magic flight climb (playtest round 5, "hold to climb"): holding the jump
+   * button in the air climbs at up to this speed (m/s) while Christmas Spirit
+   * lasts, draining at `glideDrainPerSecond`. A full gauge reaches ~65 m.
+   */
+  climbSpeed: number;
+  /** How quickly vertical speed eases toward the climb speed (1/s). */
+  climbResponse: number;
+  /** Ceiling (m, world height): the climb fades out over `climbCeilingBand` below it, so he hovers there. */
+  maxAltitude: number;
+  climbCeilingBand: number;
+  /**
+   * Above `highFlightHeight` over the ground, letting go floats him down at
+   * `highDescentSpeed` (m/s) instead of dropping like a hop; no Spirit cost.
+   */
+  highFlightHeight: number;
+  highDescentSpeed: number;
+  /** How quickly the gentle descent takes over after letting go (1/s). */
+  descentResponse: number;
   /** Magic recharged per second while grounded (gauge units/s). */
   magicRechargePerSecond: number;
   /** Recharge multiplier while the sleigh is sliding (style reward). */
@@ -316,12 +326,16 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
 
   gravity: 24,
   hopImpulse: 9.6, // 2 · 9.6 / 24 = 0.8 s airtime, apex ≈ 1.9 m (playtests 1–2: smaller hops felt too small)
-  glideGravityScale: 0.02,
-  glideSinkSpeed: 0.2,
-  glideLiftResponse: 2.5, // ~0.4 s ease-in; settles at 0.2 + 24·0.02/2.5 ≈ 0.39 m/s sink (playtest: glide felt heavy)
   glideMinMagicToStart: 0.05,
   glideDrainPerSecond: 0.15, // ~6.7 s glide from a full gauge (playtests 1–2: 2.5 s and 4 s felt short)
   glideSteerFactor: 1.15,
+  climbSpeed: 10, // 0 -> 60 m in ~6 s, about one full gauge
+  climbResponse: 3,
+  maxAltitude: 85, // above the tallest blocks (60 m) and level with the landmark spires
+  climbCeilingBand: 12,
+  highFlightHeight: 4, // well above a hop's 1.9 m apex: hops are unchanged
+  highDescentSpeed: 5, // 60 m -> street in ~12 s of free flight
+  descentResponse: 2.5, // ~0.4 s to turn a climb into the float-down
   magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
   slideRechargeMultiplier: 2.5, // 5 s to refill while sliding
 
@@ -438,6 +452,8 @@ const MODEL_WALK_CYCLES_PER_METRE = 0.6;
 const MODEL_WALK_BLEND: readonly [number, number] = [0.2, 1.2];
 /** Speed band (m/s) over which the walk hands over to the gallop. */
 const MODEL_GALLOP_BLEND: readonly [number, number] = [2.5, 5];
+/** A grounded rig whose surface drops away by more than this (m) is airborne (drove off a roof). */
+const ROOF_EDGE_DROP = 0.3;
 /** Nose-up pitch (rad) of the hero stag in the air, on top of the leap pose. */
 const MODEL_JUMP_PITCH = 0.06;
 /**
@@ -600,6 +616,10 @@ export class Sleigh {
   // --- Vertical / magic state ---
   private height = 0;
   private vy = 0;
+  /** Height of the surface under the rig (0 = snow, else a roof); set by the Game each frame. */
+  private groundY = 0;
+  /** Set once the rig is high above the ground: letting go floats down instead of falling. Cleared on landing. */
+  private highFlight = false;
   private grounded = true;
   private gliding = false;
   private magicLevel = 1;
@@ -743,8 +763,38 @@ export class Sleigh {
    *
    * @param delta - Change as a fraction of the full meter (-1..1).
    */
+  /**
+   * Height of the solid surface under the rig (a roof, or 0 for the snow),
+   * from the physics layer. Call before {@link update} each frame. Driving off
+   * a roof edge makes the rig airborne; descending onto a roof lands on it.
+   */
+  setGroundHeight(y: number): void {
+    this.groundY = Math.max(0, y);
+  }
+
+  /** Height of the rig above the surface under it (m). */
+  get altitude(): number {
+    return this.height - this.groundY;
+  }
+
   adjustMagic(delta: number): void {
     this.magicLevel = THREE.MathUtils.clamp(this.magicLevel + delta, 0, 1);
+  }
+
+  /**
+   * Add forward speed to both actors along their travel direction (Rudolph's
+   * heading when nearly stopped): the ramp launch kick.
+   *
+   * @param deltaSpeed - Speed to add (m/s).
+   */
+  addForwardSpeed(deltaSpeed: number): void {
+    const speed = Math.hypot(this.svx, this.svz);
+    const dx = speed > 1 ? this.svx / speed : Math.sin(this.rHeading);
+    const dz = speed > 1 ? this.svz / speed : -Math.cos(this.rHeading);
+    this.svx += dx * deltaSpeed;
+    this.svz += dz * deltaSpeed;
+    this.rvx += dx * deltaSpeed;
+    this.rvz += dz * deltaSpeed;
   }
 
   /**
@@ -810,6 +860,8 @@ export class Sleigh {
 
     this.height = 0;
     this.vy = 0;
+    this.groundY = 0;
+    this.highFlight = false;
     this.grounded = true;
     this.gliding = false;
     this.magicLevel = 1;
@@ -1249,43 +1301,65 @@ export class Sleigh {
   }
 
   /**
-   * Vertical motion for one substep. Ballistic under full gravity, except
-   * during a glide: while the button is held, airborne and descending (and
-   * magic remains), gravity drops to a fraction and a soft lift eases the
-   * sink speed toward a gentle drift — floaty, never plane-like climbing.
+   * Vertical motion for one substep.
+   *
+   * - **Hop**: ballistic under full gravity (unchanged from the playtested hop).
+   * - **Magic flight** (`gliding`): hold the jump button in the air (from the
+   *   hop's apex on) and Rudolph climbs at up to `climbSpeed` while Christmas
+   *   Spirit lasts, easing to a hover under `maxAltitude`.
+   * - **Float down**: once high (`highFlightHeight` over the ground), letting
+   *   go eases into a gentle `highDescentSpeed` sink instead of dropping.
+   *
+   * The ground is `groundY` (a roof or the snow), so he lands on rooftops; a
+   * grounded rig whose surface falls away (driving off a roof) goes airborne.
    */
   private stepVertical(h: number, jumpHeld: boolean): void {
-    if (this.grounded) return;
     const t = this.tuning;
+    if (this.grounded) {
+      if (this.height > this.groundY + ROOF_EDGE_DROP) {
+        // Drove off a roof edge: airborne, starting level.
+        this.grounded = false;
+        this.vy = 0;
+      } else {
+        this.height = this.groundY; // follow small steps up/down while driving
+        return;
+      }
+    }
 
-    // Glide state machine: start on held + descending + enough magic; stop on release or empty gauge.
+    // Flight state machine: start on held + at/after the apex + enough magic; stop on release or empty gauge.
     if (this.gliding) {
       if (!jumpHeld || this.magicLevel <= 0) this.gliding = false;
     } else if (jumpHeld && this.vy <= 0 && this.magicLevel >= t.glideMinMagicToStart) {
       this.gliding = true;
     }
+    if (this.height - this.groundY > t.highFlightHeight) this.highFlight = true;
 
     if (this.gliding) {
       this.magicLevel = Math.max(0, this.magicLevel - t.glideDrainPerSecond * h);
-      this.vy -= t.gravity * t.glideGravityScale * h;
-      // Lift eases vertical speed toward a slow sink; it can slow a fall but never makes the rig climb.
-      this.vy += (-t.glideSinkSpeed - this.vy) * smoothingFactor(t.glideLiftResponse, h);
+      // Climb, fading to a hover in the band under the ceiling.
+      const headroom = THREE.MathUtils.clamp((t.maxAltitude - this.height) / t.climbCeilingBand, 0, 1);
+      this.vy += (t.climbSpeed * headroom - this.vy) * smoothingFactor(t.climbResponse, h);
+    } else if (this.highFlight && this.vy <= 0) {
+      // Let go up high: float down gently (no Spirit cost) rather than plummet. Rising (a ramp launch,
+      // or coasting up after a climb) stays ballistic so launches keep their full height.
+      this.vy += (-t.highDescentSpeed - this.vy) * smoothingFactor(t.descentResponse, h);
     } else {
       this.vy -= t.gravity * h;
     }
 
     this.height += this.vy * h;
-    if (this.height <= 0 && this.vy <= 0) this.land();
+    if (this.height <= this.groundY && this.vy <= 0) this.land();
   }
 
   /** Touch down: clamp to the ground and start a landing squash scaled by impact speed. */
   private land(): void {
     const t = this.tuning;
     const impactSpeed = Math.max(0, -this.vy);
-    this.height = 0;
+    this.height = this.groundY;
     this.vy = 0;
     this.grounded = true;
     this.gliding = false;
+    this.highFlight = false;
     this.squashAmount = Math.min(t.maxSquash, impactSpeed * t.squashPerImpactSpeed);
     this.squashTime = 0;
   }

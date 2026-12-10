@@ -56,6 +56,9 @@ const SLEIGH_GLOW_DISTANCE = 26;
 /** Offset of the moon light from the sleigh, keeping its shadow camera local. */
 const MOON_OFFSET = new THREE.Vector3(60, 90, 40);
 
+/** How far above the rig the rooftop probe starts (m): small steps up count as ground. */
+const ROOF_PROBE_LIFT = 0.5;
+
 /** Wall normals steeper than this (|n.y|) are roofs/floors, not walls to bounce off. */
 const MAX_WALL_NORMAL_Y = 0.7;
 /** Minimum seconds between announcements (stunt or bounce popup + sound). */
@@ -371,6 +374,16 @@ export class Game {
 
     // Fixed update order (see class doc).
     const intent = this.readIntent();
+    // Rooftops are ground for the flying rig (playtest round 5: "land on roofs"): the higher surface
+    // under either actor, probed from just above the rig so a step up or a roof it settles onto counts.
+    const probeY = this.sleigh.position.y + ROOF_PROBE_LIFT;
+    const rudolphAt = this.sleigh.rudolphRoot.position;
+    this.sleigh.setGroundHeight(
+      Math.max(
+        this.physics.groundHeightBelow(this.sleigh.position.x, this.sleigh.position.z, probeY),
+        this.physics.groundHeightBelow(rudolphAt.x, rudolphAt.z, probeY),
+      ),
+    );
     this.sleigh.update(delta, intent);
     // Throws read their own keys before the frame's press edges are cleared.
     if (this.input.consumePress('KeyJ')) this.throwItem('gift');
@@ -697,6 +710,7 @@ export class Game {
       const radiusSquared = pad.radius * pad.radius;
       if (deltaX * deltaX + deltaZ * deltaZ <= radiusSquared) {
         this.sleigh.applyLift(pad.liftBase + pad.liftPerSpeed * this.sleigh.speed);
+        this.sleigh.addForwardSpeed(pad.launchBoost);
         pad.readyAt = this.elapsed + pad.cooldownSeconds;
       }
     }

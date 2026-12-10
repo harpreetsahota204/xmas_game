@@ -89,6 +89,8 @@ export interface RampPad {
   liftBase: number;
   /** Extra lift per metre/second of sleigh speed (fast hits fly higher). */
   liftPerSpeed: number;
+  /** Forward speed added on launch (m/s). */
+  launchBoost: number;
   /** Cooldown between triggers of the same pad, in seconds. */
   cooldownSeconds: number;
   /** Elapsed time (seconds) at which the pad can trigger again. */
@@ -130,6 +132,25 @@ export interface WorldBuild {
  * street keeps ramps out of buildings wherever the spawn lands.
  */
 const RAMP_DISTANCES_ALONG_STREET: readonly number[] = [45, 140];
+/**
+ * More ramps across the district (playtest round 5: "we should have more
+ * ramps"): this many extra, on the midpoints of long straight stretches of
+ * these street classes within the search radius, spaced apart.
+ */
+const EXTRA_RAMP_COUNT = 18;
+const RAMP_ROAD_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified']);
+const RAMP_MIN_SEGMENT = 60;
+const RAMP_MIN_SPACING = 170;
+const RAMP_SEARCH_RADIUS = 1500;
+/**
+ * Launch (playtest round 5: "the ramps should really launch you far"):
+ * vertical speed base + per m/s of sleigh speed, plus a forward kick. At
+ * 22 m/s: 25 m/s up (13 m apex), then the magic float-down — ~4 s and
+ * ~110 m of air before touching down.
+ */
+const RAMP_LIFT_BASE = 14;
+const RAMP_LIFT_PER_SPEED = 0.5;
+const RAMP_LAUNCH_BOOST = 8;
 const RAMP_PLANK_TILT = 0.3;
 const RAMP_PLANK_LENGTH = 8;
 const RAMP_PLANK_WIDTH = 5;
@@ -618,13 +639,45 @@ function poseAlongSpawnStreet(map: GameMap, distance: number): StreetPose {
 }
 
 /**
- * Places the M1 jump ramps down the spawn street.
- *
- * Ramps sit on the real street the player starts on, aligned with it, so the
- * first thing the player can do is build speed and launch.
+ * Ramp poses: the two on the spawn street (the first thing the player can
+ * do is build speed and launch), then {@link EXTRA_RAMP_COUNT} more on the
+ * midpoints of long straight street segments, nearest first, kept
+ * {@link RAMP_MIN_SPACING} apart. Midpoints of long segments sit well clear
+ * of junctions. Deterministic (map order + distance sort).
+ */
+function rampPoses(map: GameMap): StreetPose[] {
+  const poses = RAMP_DISTANCES_ALONG_STREET.map((distance) => poseAlongSpawnStreet(map, distance));
+  const [spawnX, spawnZ] = map.meta.spawn;
+  const candidates: (StreetPose & { distance: number })[] = [];
+  for (const road of map.roads) {
+    if (!RAMP_ROAD_CLASSES.has(road.class)) continue;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [ax, az] = road.points[i];
+      const [bx, bz] = road.points[i + 1];
+      if (Math.hypot(bx - ax, bz - az) < RAMP_MIN_SEGMENT) continue;
+      const x = (ax + bx) / 2;
+      const z = (az + bz) / 2;
+      const distance = Math.hypot(x - spawnX, z - spawnZ);
+      if (distance > RAMP_SEARCH_RADIUS) continue;
+      candidates.push({ x, z, heading: Math.atan2(bx - ax, -(bz - az)), distance });
+    }
+  }
+  candidates.sort((p, q) => p.distance - q.distance);
+  const extra = RAMP_DISTANCES_ALONG_STREET.length + EXTRA_RAMP_COUNT;
+  for (const candidate of candidates) {
+    if (poses.length >= extra) break;
+    if (poses.every((pose) => Math.hypot(pose.x - candidate.x, pose.z - candidate.z) >= RAMP_MIN_SPACING)) {
+      poses.push(candidate);
+    }
+  }
+  return poses;
+}
+
+/**
+ * Builds the jump ramps (one merged mesh) and their trigger pads.
  *
  * @param map - The map document (spawn meta + roads).
- * @returns The ramp meshes and their trigger pads.
+ * @returns The ramp mesh group and the trigger pads.
  */
 function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } {
   const rampGroup = new THREE.Group();
@@ -633,43 +686,49 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
   const woodMaterial = new THREE.MeshStandardMaterial({ color: 0x7a5c3e, roughness: 0.8 });
   const plankGeometry = new THREE.BoxGeometry(RAMP_PLANK_WIDTH, 0.4, RAMP_PLANK_LENGTH);
   const supportGeometry = new THREE.BoxGeometry(0.8, 1.6, 0.8);
+  const parts: THREE.BufferGeometry[] = [];
+  const rampMatrix = new THREE.Matrix4();
+  const partMatrix = new THREE.Matrix4();
+  const tilt = new THREE.Euler();
 
-  for (const distance of RAMP_DISTANCES_ALONG_STREET) {
-    const pose = poseAlongSpawnStreet(map, distance);
-    const ramp = new THREE.Group();
-    ramp.position.set(pose.x, 0, pose.z);
+  for (const pose of rampPoses(map)) {
     // Three's rotation.y is counter-clockwise; our heading is clockwise.
-    ramp.rotation.y = -pose.heading;
+    rampMatrix.makeRotationY(-pose.heading).setPosition(pose.x, 0, pose.z);
 
     // Tilted plank. Local -z is the travel direction, so the sleigh arrives
     // from +z: the low lip sits at +z and the plank rises towards -z
     // (a positive x-rotation lifts the -z end).
-    const plank = new THREE.Mesh(plankGeometry, woodMaterial);
-    plank.position.y = Math.sin(RAMP_PLANK_TILT) * (RAMP_PLANK_LENGTH / 2);
-    plank.rotation.x = RAMP_PLANK_TILT;
-    plank.castShadow = true;
-    plank.receiveShadow = true;
-    ramp.add(plank);
-
+    partMatrix.makeRotationFromEuler(tilt.set(RAMP_PLANK_TILT, 0, 0));
+    partMatrix.setPosition(0, Math.sin(RAMP_PLANK_TILT) * (RAMP_PLANK_LENGTH / 2), 0);
+    parts.push(plankGeometry.clone().applyMatrix4(partMatrix.premultiply(rampMatrix)));
     // Two supports under the raised (-z) end.
     for (const side of [-1, 1]) {
-      const support = new THREE.Mesh(supportGeometry, woodMaterial);
-      support.position.set(side * 1.8, 0.8, -(RAMP_PLANK_LENGTH / 2 - 0.8));
-      support.castShadow = true;
-      ramp.add(support);
+      partMatrix.makeTranslation(side * 1.8, 0.8, -(RAMP_PLANK_LENGTH / 2 - 0.8));
+      parts.push(supportGeometry.clone().applyMatrix4(partMatrix.premultiply(rampMatrix)));
     }
 
-    rampGroup.add(ramp);
     pads.push({
-      center: ramp.position.clone(),
+      center: new THREE.Vector3(pose.x, 0, pose.z),
       radius: 5,
-      liftBase: 7.5,
-      liftPerSpeed: 0.32,
+      liftBase: RAMP_LIFT_BASE,
+      liftPerSpeed: RAMP_LIFT_PER_SPEED,
+      launchBoost: RAMP_LAUNCH_BOOST,
       cooldownSeconds: 1.5,
       readyAt: 0,
     });
   }
 
+  const merged = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  plankGeometry.dispose();
+  supportGeometry.dispose();
+  if (merged) {
+    const ramps = new THREE.Mesh(merged, woodMaterial);
+    ramps.name = 'Ramps';
+    ramps.castShadow = true;
+    ramps.receiveShadow = true;
+    rampGroup.add(ramps);
+  }
   return { rampGroup, pads };
 }
 
