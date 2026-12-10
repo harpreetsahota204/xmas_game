@@ -25,3 +25,9 @@ image_*.md
 .env
 .env.*
 !.env.example
+
+# Raw source models dropped in the repo root (optimized copies live in game/public/models/)
+/*.glb
+/glbs/
+# Model pipeline download cache (regenerable via game/scripts/build-models.mjs)
+game/assets/.cache/
