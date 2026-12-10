@@ -78,7 +78,7 @@ const SIDEWALK_MIN_PIECE = 4;
 const GRID_CELL = 25;
 
 /** Snowbanks only within this distance of spawn (m): the downtown core the player drives. */
-const BANK_RADIUS = 520;
+const BANK_RADIUS = 750;
 /** Spacing (m) between bank cross-section rings: lumps read at ~2.5 m, fewer rings save triangles. */
 const BANK_RING_SPACING = 2.6;
 /** Bank run length range (m) and gap range (m): plough windrows are broken by driveways and doors. */
@@ -91,8 +91,8 @@ const BANK_INNER_REACH = 0.45;
 /** How far the bank reaches onto the sidewalk (m), up to the lamps' 1.2 m set-back. */
 const BANK_OUTER_REACH = 1.15;
 /** Crest height range (m): plough windrows, shin to knee height (must read from a 10 m chase cam). */
-const BANK_HEIGHT_MIN = 0.32;
-const BANK_HEIGHT_MAX = 0.7;
+const BANK_HEIGHT_MIN = 0.45;
+const BANK_HEIGHT_MAX = 0.85;
 /** Keep banks this far (m) past the junction trim, so corners and turning paths stay open. */
 const BANK_JUNCTION_CLEARANCE = 2.5;
 /** Bank chunk edge (m) and view distance (m): banks are low, so they only matter up close. */
@@ -127,12 +127,12 @@ const PALETTE = {
   junction: 0xcbc1b0,
   /** Wet slush: brown-grey. */
   slush: 0xa39888,
-  /** Concrete slab: mid-light warm grey, darker than the cream road so the strip reads (reference sidewalk). */
-  slab: 0xb9b3aa,
-  /** Granite kerb stone. */
-  kerb: 0xaaa196,
-  /** Bank plough grime near the road. */
-  grime: 0xc4baa9,
+  /** Concrete slab: mid warm grey, clearly darker than the cream road so the strip reads (reference sidewalk). */
+  slab: 0xaba49a,
+  /** Granite kerb stone: a step darker again, so kerb, slab and road are three distinct tones. */
+  kerb: 0x8a8379,
+  /** Bank plough grime near the road: dark enough that the bank foot reads against the cream road. */
+  grime: 0x9a8e7c,
 } as const;
 
 /** Surface kinds written into `aSurface.w`. */
@@ -929,7 +929,7 @@ function createRoadSurfaceMaterial(): THREE.MeshToonMaterial {
       .replace('#include <common>', `#include <common>\n${ROAD_FRAGMENT_DECL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${ROAD_FRAGMENT_BODY}`);
   };
-  material.customProgramCacheKey = () => 'GroundDressing.road.v1';
+  material.customProgramCacheKey = () => 'GroundDressing.road.v2';
   return material;
 }
 
@@ -947,8 +947,9 @@ const ROAD_FRAGMENT_DECL = /* glsl */ `
 
   // Wheel track (m): a car's tyres sit ~0.85 m either side of the lane centre.
   const float GD_TRACK_HALF = 0.85;
-  // Rut half width (m): a 35-45 cm compacted band per tyre.
-  const float GD_RUT_HALF = 0.2;
+  // Rut half width (m): a ~50 cm compacted band per tyre, wide enough to
+  // stay 3+ px across ~40 m ahead of the chase camera.
+  const float GD_RUT_HALF = 0.25;
   // Worn-track spacing (m): one pair of ruts per ~4.5 m of carriageway, so a
   // 6-7.5 m side street gets the reference's single central pair and a
   // 10 m carriageway two pairs (traffic keeps to the worn tracks).
@@ -985,18 +986,25 @@ const ROAD_FRAGMENT_DECL = /* glsl */ `
     float wobble = (gdNoise(vec2(along * 0.05, lane * 7.13)) - 0.5) * 0.8;
     float d = abs(abs(x - wobble) - GD_TRACK_HALF);           // m from the rut centre line
     float rut = 1.0 - smoothstep(GD_RUT_HALF - px.x, GD_RUT_HALF + px.x, d);
-    // Ruts fade in and out along the street (55-100 %), never inside junctions.
-    float presence = mix(0.55, 1.0, smoothstep(0.3, 0.6, gdNoise(vec2(along * 0.025, lane * 3.31 + 11.0))));
+    // Ruts fade a little along the street (80-100 %) so they never look
+    // stencilled, but stay continuous enough to read as the lane; never
+    // inside junctions.
+    float presence = mix(0.8, 1.0, smoothstep(0.3, 0.6, gdNoise(vec2(along * 0.025, lane * 3.31 + 11.0))));
     presence *= 1.0 - junctionRut;
     // Tread chevrons: diagonal bands every 0.4 m, only while > ~3 px apart.
     float treadPhase = fract(along * 2.5 + d * 2.0);
     float tread = smoothstep(0.05, 0.15, treadPhase) * (1.0 - smoothstep(0.35, 0.45, treadPhase));
-    float treadVisible = 1.0 - smoothstep(0.04, 0.1, px.y);
-    // Rut floor: compacted, dirtier snow, toward the slush brown-grey.
-    col = mix(col, col * mix(vec3(1.0), uGdSlush / max(uGdJunction, vec3(1e-3)), 0.6) * (0.9 - 0.1 * tread * treadVisible), presence * rut);
-    // Ink border on each rut edge (cartoon tyre track outline).
-    float border = gdLine(abs(d - GD_RUT_HALF), 0.015, px.x);
-    col = mix(col, col * 0.45, border * presence * 0.8 * (1.0 - smoothstep(0.04, 0.12, px.x)));
+    float treadVisible = 1.0 - smoothstep(0.05, 0.14, px.y);
+    // Rut floor: compacted, dirty snow, most of the way to the slush
+    // brown-grey and a further ~16 % down (playtest round 5: ruts were too
+    // subtle to read); the ink borders below carry the read at distance.
+    vec3 rutFloor = col * mix(vec3(1.0), uGdSlush / max(uGdJunction, vec3(1e-3)), 0.85) * (0.84 - 0.14 * tread * treadVisible);
+    col = mix(col, rutFloor, presence * rut);
+    // Ink border on each rut edge (cartoon tyre track outline). The line is
+    // 6 cm wide and its floor of 1.5 px keeps it alive (as a thinner, lighter
+    // stroke) out to ~60 m instead of vanishing past ~15 m.
+    float border = gdLine(abs(d - GD_RUT_HALF), 0.03, px.x);
+    col = mix(col, col * 0.3, border * presence * 0.85 * (1.0 - smoothstep(0.08, 0.22, px.x)));
 
     // 3. Slush patches: thresholded fbm, wetter in junctions, with a darker rim.
     float slushNoise = gdFbm(wp * 0.11 + 3.7);
@@ -1011,24 +1019,35 @@ const ROAD_FRAGMENT_DECL = /* glsl */ `
     float edgeDist = halfWidth - abs(lateral);
     float edgeW = 0.5 + 0.9 * gdNoise(wp * 0.4);
     float edgeSnow = (1.0 - smoothstep(edgeW * 0.35, edgeW, edgeDist)) * (1.0 - junction);
-    return mix(col, uGdSnow, edgeSnow);
+    col = mix(col, uGdSnow, edgeSnow);
+
+    // 5. Gutter: a dark wet slush line right against the kerb face (its
+    // shadow, in cartoon terms), so the road edge reads at speed. ~25 cm,
+    // widened to at least ~2 px so it survives distance; off in junctions.
+    float gutterW = max(0.25, px.x * 2.0);
+    float gutter = (1.0 - smoothstep(gutterW * 0.4, gutterW, edgeDist)) * (1.0 - junction);
+    return mix(col, uGdSlush * 0.42, gutter * 0.9);
   }
 
   /** Sidewalk: kerb stones, slab joints, snow drifting over the outer edge. */
   vec3 gdSidewalk(float fromKerb, float along, float width, vec2 wp, vec2 px) {
-    vec3 col = uGdSlab * (0.94 + 0.1 * gdFbm(wp * 0.8));
-    // Granite kerb band (0.26 m), stones 1.2 m long.
-    float kerb = 1.0 - smoothstep(0.26 - px.x, 0.26 + px.x, fromKerb);
-    col = mix(col, uGdKerb * (0.95 + 0.1 * gdHash(vec2(floor(along / 1.2), 3.0))), kerb);
-    float detail = 1.0 - smoothstep(0.04, 0.1, px.y);
+    // Each 1.5 m slab gets its own +-5 % tone, so the paving reads as slabs
+    // even where the joints are sub-pixel.
+    float slabTone = 0.95 + 0.1 * gdHash(vec2(floor(along / 1.5), 7.0 + floor(fromKerb / 1.2)));
+    vec3 col = uGdSlab * (0.92 + 0.1 * gdFbm(wp * 0.8)) * slabTone;
+    // Granite kerb band (0.3 m), stones 1.2 m long: darker than the slabs.
+    float kerb = 1.0 - smoothstep(0.3 - px.x, 0.3 + px.x, fromKerb);
+    col = mix(col, uGdKerb * (0.92 + 0.12 * gdHash(vec2(floor(along / 1.2), 3.0))), kerb);
+    float detail = 1.0 - smoothstep(0.1, 0.3, px.y);
     // Joints: kerb stones every 1.2 m, slabs every 1.5 m, one seam at the kerb back.
-    float kerbJoint = gdLine(abs(fract(along / 1.2 + 0.5) - 0.5) * 1.2, 0.01, px.y) * kerb;
-    float slabJoint = gdLine(abs(fract(along / 1.5 + 0.5) - 0.5) * 1.5, 0.008, px.y) * (1.0 - kerb);
-    float seam = gdLine(abs(fromKerb - 0.26), 0.008, px.x);
-    col *= 1.0 - 0.3 * max(max(kerbJoint, slabJoint), seam) * detail;
-    // Kerb ink line: the reference's drawn kerb edge, visible at any distance.
-    float kerbInk = gdLine(fromKerb, 0.05, px.x);
-    col = mix(col, col * 0.3, kerbInk * 0.85);
+    float kerbJoint = gdLine(abs(fract(along / 1.2 + 0.5) - 0.5) * 1.2, 0.02, px.y) * kerb;
+    float slabJoint = gdLine(abs(fract(along / 1.5 + 0.5) - 0.5) * 1.5, 0.018, px.y) * (1.0 - kerb);
+    float seam = gdLine(abs(fromKerb - 0.3), 0.025, px.x);
+    col *= 1.0 - 0.5 * max(max(kerbJoint, slabJoint) * detail, seam);
+    // Kerb ink line: the reference's drawn kerb edge, visible at any distance
+    // (at least ~1.5 px wide, like the post-pass outlines).
+    float kerbInk = gdLine(fromKerb, max(0.06, px.x * 0.75), px.x);
+    col = mix(col, uGdSlush * 0.15, kerbInk * 0.9);
     // Snow cover on the outer edge only (the shovelled path stays bare),
     // with a noisy, lobed front.
     float cover = smoothstep(0.62, 0.8, fromKerb / max(width, 0.1) + (gdFbm(wp * 0.5) - 0.5) * 0.5);
