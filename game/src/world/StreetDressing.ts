@@ -398,18 +398,18 @@ const PARKED_KERB_GAP = 0.35;
 const PARKED_CLASSES = new Set(['residential', 'unclassified']);
 
 /** Light pool decal radius (m): a 4.5 m lantern throws a ~6 m warm circle. */
-const POOL_RADIUS = 6;
+const POOL_RADIUS = 5;
 /** Pool height (m): above the road ribbon (0.05) to avoid z-fighting. */
 const POOL_Y = 0.08;
 /** Pool centre shift toward the street (m): lantern light spills onto the road. */
 const POOL_STREET_SHIFT = 1;
 /** Pool colour × opacity: warm sodium-gold, additive on cream snow. */
 const POOL_COLOR = 0xffa040;
-const POOL_OPACITY = 0.75;
+const POOL_OPACITY = 0.4; // playtest: 0.75 pools merged into an orange wash on dense streets
 
 /** Lamp halo billboard diameter (m) and colour: the soft glow around the glass. */
-const LAMP_HALO_SIZE = 3.4;
-const LAMP_HALO_COLOR = new THREE.Color(0xffb85a).multiplyScalar(2.2);
+const LAMP_HALO_SIZE = 2.3; // playtest: 3.4 m halos washed out the whole night scene
+const LAMP_HALO_COLOR = new THREE.Color(0xffb85a).multiplyScalar(1.15); // only the core catches the bloom
 /** Bulb halo diameter (m) and strength relative to the bulb colour. */
 const BULB_HALO_SIZE = 0.75;
 const BULB_HALO_STRENGTH = 0.9;
@@ -418,17 +418,17 @@ const HALO_FADE_NEAR = 200;
 const HALO_FADE_FAR = 640;
 /**
  * Halos also fade in over these camera distances (m): a gliding sleigh's
- * camera can pass right by a lamp head, where a 3.4 m additive halo filled
+ * camera can pass right by a lamp head, where the old 3.4 m additive halo filled
  * the screen and the bloom turned the whole frame gold.
  */
 const HALO_NEAR_HIDE = 2.5;
-const HALO_NEAR_SHOW = 9;
+const HALO_NEAR_SHOW = 18;
 
 /** Real light pool: the N lamps nearest the sleigh get a PointLight. */
 const LAMP_LIGHT_COUNT = 6;
 const LAMP_LIGHT_COLOR = 0xffc477;
-/** Candela: ~1 lux on the snow under a 4 m head, ~2 on a wall 3 m away (moon key is 1.7). */
-const LAMP_LIGHT_INTENSITY = 22;
+/** Candela: ~0.7 lux on the snow under a 4 m head, ~1.2 on a wall 3 m away (playtest: 22 washed the scene out). */
+const LAMP_LIGHT_INTENSITY = 11;
 /** Light reach (m) with physical decay 2. */
 const LAMP_LIGHT_DISTANCE = 18;
 /** Lights fade out between these sleigh distances (m) so reassignment never pops. */

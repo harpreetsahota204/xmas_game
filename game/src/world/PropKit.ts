@@ -310,7 +310,7 @@ const COTTAGE_RIDGE_FRACTION = 0.916;
  * rather than clipping to white), pushed above 1.0 so it reads as a light
  * source in the HDR colour pass.
  */
-const LAMP_GLASS_COLOR = new THREE.Color(0xffc062).multiplyScalar(1.8);
+const LAMP_GLASS_COLOR = new THREE.Color(0xffc062).multiplyScalar(1.3);
 
 /** Upper bound for glow vertex colours, so HDR emissive strengths don't blow out to white. */
 const MAX_GLOW_VALUE = 3;
