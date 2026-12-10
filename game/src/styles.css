@@ -1,8 +1,32 @@
+/*
+ * Santa Sleigh Delivery — interface styles.
+ *
+ * 1930s festive cartoon-noir title-card language (docs/art/cartoon-noir-
+ * reference.jpg): thick warm-black ink borders, offset ink drop shadows
+ * instead of soft blur, muted Technicolor fills (holly green, ribbon red,
+ * gold), cream lettering outlined in ink. Numbers use tabular figures in
+ * fixed-width slots so the layout never shifts as values change.
+ */
+
 :root {
-  color: #e9eef8;
-  background: #0b1120;
+  --ink: #140e0a;
+  --cream: #fff3d6;
+  --paper: #f4ead2;
+  --night: #0b1120;
+  --holly: #2f6b4a;
+  --ribbon: #b8322d;
+  --gold: #e6b04a;
+  --gold-bright: #ffd27a;
+  --coal: #2a2420;
+  --ink-shadow: 3px 3px 0 var(--ink);
+  --ink-text: 2px 2px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink);
+  --plate-bg: rgba(20, 14, 10, 0.78);
+  --edge: max(14px, env(safe-area-inset-left));
+
+  color: var(--cream);
+  background: var(--night);
   font-family:
-    Avenir Next,
+    "Avenir Next",
     Avenir,
     "Segoe UI",
     sans-serif;
@@ -27,13 +51,13 @@ body {
   min-width: 320px;
 }
 
-/* Faint warm/cool glows behind the canvas, echoing the cozy-night grade. */
+[hidden] {
+  display: none !important;
+}
+
 #app {
   position: relative;
-  background:
-    radial-gradient(circle at 20% 15%, rgba(255, 190, 120, 0.1), transparent 24rem),
-    radial-gradient(circle at 80% 75%, rgba(120, 170, 255, 0.1), transparent 22rem),
-    #0b1120;
+  background: var(--night);
 }
 
 #game-canvas {
@@ -44,184 +68,538 @@ body {
   touch-action: none;
 }
 
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== HUD root: never eats canvas pointer events ===== */
 #hud {
   position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  left: max(16px, env(safe-area-inset-left));
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  inset: 0;
   pointer-events: none;
-  color: #e9eef8;
   text-transform: uppercase;
 }
 
-.hud-metric {
-  min-width: 92px;
-  padding: 8px 10px;
-  border: 1px solid rgba(233, 238, 248, 0.24);
-  background: rgba(11, 17, 32, 0.72);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(10px);
+/* Before a shift is wired in, hide the shift-only clusters. */
+#hud.shift-off .hud-tl,
+#hud.shift-off .hud-tr,
+#hud.shift-off .hud-bc {
+  display: none;
 }
 
-.hud-metric span {
+.hud-zone {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hud-tl {
+  top: max(14px, env(safe-area-inset-top));
+  left: var(--edge);
+}
+
+.hud-tr {
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+}
+
+.hud-bl {
+  bottom: max(36px, calc(env(safe-area-inset-bottom) + 28px));
+  left: var(--edge);
+}
+
+.hud-bc {
+  bottom: max(34px, calc(env(safe-area-inset-bottom) + 26px));
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.hud-br {
+  bottom: max(36px, calc(env(safe-area-inset-bottom) + 28px));
+  right: max(14px, env(safe-area-inset-right));
+}
+
+/* Shared inked plate: dark fill, cream text, thick ink edge, offset shadow. */
+.list-plate,
+.score-plate,
+.spirit-meter {
+  border: 3px solid var(--ink);
+  background: var(--plate-bg);
+  box-shadow: var(--ink-shadow);
+  border-radius: 6px;
+}
+
+.plate-label {
   display: block;
-  color: rgba(233, 238, 248, 0.68);
-  font-size: 0.68rem;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255, 243, 214, 0.75);
 }
 
-.hud-metric strong {
+/* ===== Top-left: clock + deliveries ===== */
+.clock-badge {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  box-shadow: var(--ink-shadow);
+  display: grid;
+  place-items: center;
+}
+
+.clock-ring {
+  position: absolute;
+  inset: 3px;
+  transform: rotate(-90deg);
+}
+
+.clock-track {
+  fill: none;
+  stroke: rgba(20, 14, 10, 0.12);
+  stroke-width: 4;
+}
+
+.clock-arc {
+  fill: none;
+  stroke: var(--holly);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-dasharray: 113.1;
+  stroke-dashoffset: 0;
+  transition: stroke 0.3s;
+}
+
+#clock-value {
+  position: relative;
+  min-width: 3.2ch;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+#hud.urgent .clock-arc {
+  stroke: var(--ribbon);
+}
+
+#hud.urgent .clock-badge {
+  animation: urgent-pulse 0.8s ease-in-out infinite;
+}
+
+@keyframes urgent-pulse {
+  50% {
+    transform: scale(1.08);
+  }
+}
+
+.list-plate {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+}
+
+.list-item,
+.nearest {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 900;
+  font-size: 1.1rem;
+}
+
+.list-item b {
+  min-width: 1.4ch;
+}
+
+.list-item svg,
+.nearest svg {
+  width: 22px;
+  height: 22px;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+}
+
+.list-item.nice svg {
+  fill: var(--gold-bright);
+}
+
+.list-item.naughty svg {
+  fill: var(--coal);
+  filter: drop-shadow(0 0 3px rgba(208, 53, 43, 0.9));
+}
+
+.nearest {
+  padding-left: 10px;
+  border-left: 2px solid rgba(255, 243, 214, 0.25);
+}
+
+.nearest svg {
+  fill: var(--cream);
+  transition: transform 0.12s linear;
+}
+
+.nearest b {
+  min-width: 4.4ch;
+  font-size: 0.95rem;
+}
+
+/* ===== Top-right: score + combo ===== */
+.score-plate {
+  padding: 6px 14px;
+  text-align: right;
+}
+
+#score-value {
   display: block;
-  margin-top: 2px;
-  font-size: 1.08rem;
+  min-width: 7ch;
+  font-size: 1.5rem;
+  font-weight: 900;
+  text-shadow: var(--ink-text);
 }
 
-/* Magic gauge: fuels the Santa-magic glide. Glows while gliding. */
-.gauge {
-  width: 96px;
-  height: 8px;
-  margin-top: 6px;
-  border: 1px solid rgba(233, 238, 248, 0.35);
-  background: rgba(233, 238, 248, 0.08);
+.combo-badge {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--ribbon);
+  box-shadow: var(--ink-shadow);
+  font-weight: 900;
+  font-size: 1.05rem;
+  text-shadow: var(--ink-text);
+  transition:
+    transform 0.2s,
+    opacity 0.2s;
 }
 
-#magic-fill {
-  height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, #c9a44a, #ffe08a);
-  transform-origin: left center;
+.combo-badge[data-active='false'] {
+  opacity: 0.35;
+  transform: scale(0.85);
 }
 
-#magic-meter.gliding {
-  border-color: rgba(255, 224, 138, 0.85);
+/* ===== Bottom-left: Christmas Spirit ===== */
+
+
+
+.spirit-meter.gliding {
   box-shadow:
-    0 0 18px rgba(255, 210, 120, 0.5),
-    0 8px 24px rgba(0, 0, 0, 0.24);
+    var(--ink-shadow),
+    0 0 18px rgba(255, 210, 122, 0.7);
 }
 
-/* Live stunt counter: big, centred, vintage title-card styling. */
+
+/* ===== Bottom-centre: throw keys ===== */
+.throw-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: var(--ink-shadow);
+  transition: opacity 0.15s;
+}
+
+.throw-key.gift {
+  background: var(--holly);
+}
+
+.throw-key.coal {
+  background: #3a2622;
+}
+
+.throw-key svg {
+  width: 24px;
+  height: 24px;
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+
+.throw-key.gift svg {
+  fill: var(--ribbon);
+}
+
+.throw-key.coal svg {
+  fill: var(--coal);
+}
+
+.throw-key.cooling {
+  opacity: 0.5;
+}
+
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.7em;
+  padding: 1px 5px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: var(--cream);
+  color: var(--ink);
+  font: 900 0.85rem / 1.2 inherit;
+}
+
+/* ===== Bottom-right: street map ===== */
+.map-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Round map like a navigation app; inked rim ties it to the art style. */
+.minimap {
+  width: clamp(150px, 16vw, 200px);
+  aspect-ratio: 1;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: #f1efe9;
+  box-shadow: var(--ink-shadow);
+}
+
+/* Current street, Google-nav style: white plate, dark text. */
+.street-name {
+  max-width: clamp(180px, 22vw, 260px);
+  padding: 4px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 2px 2px 0 var(--ink);
+  color: #202124;
+  font-size: 0.85rem;
+  font-weight: 800;
+  text-transform: none;
+}
+
+
+
+
+/* ===== Centre-top banners (stunts, deliveries) ===== */
 #stunt-live,
 #stunt-banked {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  pointer-events: none;
-  font-weight: 800;
+  white-space: nowrap;
+  font-weight: 900;
   letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #fff3d6;
-  text-shadow:
-    2px 2px 0 #1a1410,
-    -1px -1px 0 #1a1410,
-    1px -1px 0 #1a1410,
-    -1px 1px 0 #1a1410;
+  color: var(--cream);
+  text-shadow: var(--ink-text);
 }
 
 #stunt-live {
-  top: max(84px, calc(env(safe-area-inset-top) + 72px));
+  top: max(92px, calc(env(safe-area-inset-top) + 80px));
   font-size: 1.6rem;
 }
 
 #stunt-banked {
-  top: max(124px, calc(env(safe-area-inset-top) + 112px));
-  font-size: 1.1rem;
+  top: max(132px, calc(env(safe-area-inset-top) + 120px));
+  font-size: 1.5rem;
   opacity: 0;
 }
 
-#stunt-banked.best {
-  color: #ffd27a;
-}
-
-/* Rating tiers: the counter and popup grow and warm up as stunts climb
-   Nice -> Great -> Santa-stic, so better stunts look and feel bigger. */
 #stunt-live[data-tier='1'],
-#stunt-banked[data-tier='1'] {
+#stunt-banked[data-kind='tier-1'] {
   color: #ffe9b0;
   font-size: 1.9rem;
 }
 
 #stunt-live[data-tier='2'],
-#stunt-banked[data-tier='2'] {
+#stunt-banked[data-kind='tier-2'] {
   color: #ffc861;
   font-size: 2.2rem;
 }
 
 #stunt-live[data-tier='3'],
-#stunt-banked[data-tier='3'] {
+#stunt-banked[data-kind='tier-3'] {
   color: #ff8a5c;
   font-size: 2.6rem;
 }
 
-#stunt-banked {
-  font-size: 1.5rem;
+#stunt-banked[data-kind='delivery-good'] {
+  color: var(--gold-bright);
+  font-size: 2rem;
 }
 
-/* Session bests, top right. */
-#bests {
-  position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  right: max(16px, env(safe-area-inset-right));
-  display: flex;
-  gap: 8px;
-  pointer-events: none;
-  text-transform: uppercase;
+#stunt-banked[data-kind='delivery-bad'],
+#stunt-banked[data-kind='miss'] {
+  color: #cfc4b0;
 }
 
-#bests div {
-  min-width: 78px;
-  padding: 7px 9px;
-  border: 1px solid rgba(233, 238, 248, 0.2);
-  background: rgba(11, 17, 32, 0.62);
+#stunt-banked[data-kind='delivery-sin'] {
+  color: #ff7a6a;
+  font-size: 2.2rem;
 }
 
-#bests span {
-  display: block;
-  color: rgba(233, 238, 248, 0.62);
-  font-size: 0.62rem;
-}
-
-#bests strong {
-  display: block;
-  margin-top: 2px;
-  font-size: 0.92rem;
-}
-
-#status-line {
-  min-width: 132px;
-  padding: 9px 11px;
-  border-left: 3px solid #f5ba49;
-  background: rgba(11, 17, 32, 0.6);
-  font-weight: 700;
-  font-size: 0.78rem;
-}
-
+/* ===== Hints and attribution ===== */
 #controls-hint {
   position: absolute;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  right: max(16px, env(safe-area-inset-right));
-  padding: 6px 10px;
-  border: 1px solid rgba(233, 238, 248, 0.18);
-  background: rgba(11, 17, 32, 0.55);
-  color: rgba(233, 238, 248, 0.72);
-  font-size: 0.72rem;
-  pointer-events: none;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: rgba(255, 243, 214, 0.7);
+  text-shadow: 1px 1px 0 var(--ink);
+  text-transform: none;
 }
 
 /* Required ODbL attribution for the derived map data. */
 #map-attribution {
   position: absolute;
-  bottom: max(14px, env(safe-area-inset-bottom));
-  left: max(16px, env(safe-area-inset-left));
-  color: rgba(233, 238, 248, 0.45);
-  font-size: 0.66rem;
-  pointer-events: none;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: var(--edge);
+  font-size: 0.62rem;
+  color: rgba(255, 243, 214, 0.5);
+  text-transform: none;
 }
 
+/* ===== Overlays: loading, pause, results ===== */
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(11, 17, 32, 0.55);
+}
+
+.title-card {
+  min-width: min(380px, 90vw);
+  max-width: 92vw;
+  padding: 22px 28px 24px;
+  border: 4px solid var(--ink);
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: 6px 6px 0 var(--ink);
+  color: var(--ink);
+  text-align: center;
+}
+
+.title-card h1,
+.title-card h2 {
+  margin: 0 0 12px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ribbon);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+.title-card h1 {
+  font-size: clamp(1.5rem, 4vw, 2.2rem);
+}
+
+.title-card h2 {
+  font-size: clamp(1.3rem, 3.4vw, 1.8rem);
+}
+
+#status-line {
+  margin: 0;
+  font-weight: 700;
+}
+
+.grade-wreath {
+  display: grid;
+  place-items: center;
+  width: 110px;
+  height: 110px;
+  margin: 4px auto 14px;
+  border: 4px solid var(--ink);
+  border-radius: 50%;
+  /* Holly wreath ring with a gold centre. */
+  background:
+    radial-gradient(circle, var(--gold-bright) 0 52%, transparent 53%),
+    repeating-conic-gradient(var(--holly) 0 12deg, #245539 12deg 24deg);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+#result-grade {
+  font-size: 3rem;
+  font-weight: 900;
+  color: var(--ribbon);
+  text-shadow: 2px 2px 0 var(--ink);
+}
+
+.result-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 18px;
+  margin: 0 auto 14px;
+  width: fit-content;
+  text-align: left;
+  font-weight: 700;
+}
+
+.result-stats dt {
+  color: rgba(20, 14, 10, 0.7);
+}
+
+.result-stats dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 900;
+}
+
+.new-high {
+  margin: 0 0 12px;
+  font-weight: 900;
+  color: var(--ribbon);
+}
+
+.ink-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px;
+  padding: 10px 18px;
+  min-height: 44px;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  background: var(--cream);
+  box-shadow: 3px 3px 0 var(--ink);
+  color: var(--ink);
+  font: 900 0.95rem / 1 inherit;
+  text-transform: uppercase;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.ink-button.primary {
+  background: var(--holly);
+  color: var(--cream);
+  text-shadow: 1px 1px 0 var(--ink);
+}
+
+.ink-button:hover {
+  filter: brightness(1.08);
+}
+
+.ink-button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.ink-button:focus-visible {
+  outline: 3px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
+/* ===== Touch controls ===== */
 #touch-controls {
   position: absolute;
   right: max(18px, env(safe-area-inset-right));
-  bottom: max(52px, env(safe-area-inset-bottom));
+  bottom: max(92px, env(safe-area-inset-bottom));
   left: max(18px, env(safe-area-inset-left));
   display: none;
   justify-content: space-between;
@@ -233,9 +611,9 @@ body {
   position: relative;
   width: clamp(96px, 24vw, 132px);
   aspect-ratio: 1;
-  border: 1px solid rgba(233, 238, 248, 0.28);
+  border: 3px solid var(--ink);
   border-radius: 50%;
-  background: rgba(11, 17, 32, 0.52);
+  background: var(--plate-bg);
   pointer-events: auto;
   touch-action: none;
 }
@@ -246,52 +624,264 @@ body {
   left: 50%;
   width: 42%;
   aspect-ratio: 1;
+  border: 3px solid var(--ink);
   border-radius: 50%;
-  background: #f5ba49;
-  box-shadow: 0 0 24px rgba(245, 186, 73, 0.44);
+  background: var(--gold);
   transform: translate(-50%, -50%);
 }
 
 #dash-button {
   width: clamp(74px, 18vw, 96px);
   aspect-ratio: 1;
-  border: 1px solid rgba(233, 238, 248, 0.3);
+  border: 3px solid var(--ink);
   border-radius: 50%;
-  color: #0b1120;
-  background: #f5ba49;
-  font-weight: 800;
+  color: var(--ink);
+  background: var(--gold);
+  box-shadow: var(--ink-shadow);
+  font-weight: 900;
   pointer-events: auto;
   touch-action: none;
 }
 
+/* ===== Narrow / touch layouts ===== */
 @media (pointer: coarse), (max-width: 760px) {
-  #hud {
-    right: max(12px, env(safe-area-inset-right));
-    left: max(12px, env(safe-area-inset-left));
-    flex-wrap: wrap;
+  .clock-badge {
+    width: 52px;
+    height: 52px;
+  }
+
+  .list-plate {
     gap: 8px;
+    padding: 5px 8px;
   }
 
-  .hud-metric {
-    min-width: 78px;
-    padding: 7px 8px;
+  #score-value {
+    min-width: 5ch;
+    font-size: 1.15rem;
   }
 
-  #status-line {
-    min-width: min(148px, 48vw);
-    font-size: 0.72rem;
+  .combo-badge {
+    width: 44px;
+    height: 44px;
   }
 
+  .hud-bl {
+    bottom: auto;
+    top: max(82px, calc(env(safe-area-inset-top) + 70px));
+  }
+
+  .hud-bc,
   #controls-hint {
     display: none;
   }
 
-  #bests {
-    top: auto;
-    bottom: max(150px, env(safe-area-inset-bottom));
+  .hud-br {
+    bottom: auto;
+    top: max(82px, calc(env(safe-area-inset-top) + 70px));
+  }
+
+  .minimap {
+    width: 120px;
+  }
+
+  .street-name {
+    max-width: 150px;
+    font-size: 0.75rem;
   }
 
   #touch-controls {
     display: flex;
+  }
+}
+
+/* =====================================================================
+ * Christmas theme pieces (user request): candy-cane Spirit meter,
+ * Christmas-steampunk speed gauge, bauble clock.
+ * ===================================================================== */
+
+/* --- Candy-cane Christmas Spirit (replaces the bar) --- */
+.spirit-meter {
+  width: auto;
+  padding: 6px 10px 2px;
+}
+
+.candy-cane {
+  display: block;
+  width: clamp(190px, 20vw, 250px);
+  height: auto;
+}
+
+.candy-cane path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Ink outline, then an empty 'glass' tube, then the striped fill on top. */
+.cane-ink {
+  stroke: var(--ink);
+  stroke-width: 20;
+}
+
+.cane-glass {
+  stroke: rgba(255, 243, 214, 0.18);
+  stroke-width: 14;
+}
+
+.cane-fill {
+  stroke: url(#cane-stripes);
+  stroke-width: 14;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.12s linear;
+}
+
+/* A thin highlight sells the glossy sugar. */
+.cane-shine {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 2.5;
+}
+
+.spirit-meter.gliding .candy-cane {
+  filter: drop-shadow(0 0 6px rgba(255, 210, 122, 0.9));
+}
+
+.spirit-meter.low .cane-glass {
+  stroke: rgba(210, 47, 47, 0.35);
+  animation: low-blink 0.6s steps(2) infinite;
+}
+
+@keyframes low-blink {
+  50% {
+    stroke: rgba(210, 47, 47, 0.1);
+  }
+}
+
+/* --- Christmas steampunk speed gauge --- */
+.hud-br {
+  align-items: flex-end;
+}
+
+.speed-gauge {
+  width: clamp(118px, 12vw, 150px);
+  filter: drop-shadow(3px 3px 0 var(--ink));
+}
+
+.speed-gauge svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.gauge-cog {
+  fill: #8a5d22;
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  transform-origin: 70px 70px;
+}
+
+.rivets circle {
+  fill: #f6dc8c;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.gauge-ticks line {
+  stroke: var(--ink);
+  stroke-linecap: round;
+}
+
+.gauge-ticks text {
+  fill: var(--ink);
+  font: 800 8px "Avenir Next", "Segoe UI", sans-serif;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.gauge-redline {
+  fill: none;
+  stroke: #c62f2a;
+  stroke-width: 5;
+}
+
+.holly path {
+  fill: #2f6b4a;
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.holly .berry {
+  fill: #d22f2f;
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+
+.gauge-needle {
+  transform-origin: 70px 70px;
+  transition: transform 0.08s linear;
+}
+
+.gauge-needle path {
+  fill: #c62f2a;
+  stroke: var(--ink);
+  stroke-width: 1.4;
+}
+
+.odometer {
+  fill: var(--ink);
+  stroke: #c08a2e;
+  stroke-width: 1.5;
+}
+
+.odometer-text {
+  fill: var(--gold-bright);
+  font: 900 11px "Avenir Next", "Segoe UI", sans-serif;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge-unit {
+  fill: var(--ink);
+  font: 800 7px "Avenir Next", "Segoe UI", sans-serif;
+  text-anchor: middle;
+}
+
+/* --- Bauble clock: an ornament cap and loop on top of the dial --- */
+.bauble-cap {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  width: 18px;
+  height: 10px;
+  transform: translateX(-50%);
+  border: 2px solid var(--ink);
+  border-radius: 3px 3px 1px 1px;
+  background: linear-gradient(180deg, #f3d37a, #b07a26);
+}
+
+.bauble-cap::before {
+  content: '';
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%);
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+}
+
+.clock-badge {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0 8%, #ffe9b5 9% 30%, var(--paper) 60%);
+}
+
+@media (pointer: coarse), (max-width: 760px) {
+  .speed-gauge {
+    display: none;
+  }
+
+  .candy-cane {
+    width: 160px;
   }
 }

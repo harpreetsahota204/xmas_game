@@ -1,18 +1,45 @@
+import type { DeliveryResult, Household, RunSummary, ThrowItem } from '../game/RunState';
 import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './StuntTracker';
 
 /**
- * HUD: speed, magic gauge, status line, live stunt counter, banked-stunt
- * popup, and session bests.
+ * The game's interface: gameplay HUD, event banners, loading, pause and the
+ * end-of-shift results screen. 1930s title-card styling lives in
+ * styles.css; the element contract (ids) lives in index.html.
  *
- * Pure DOM readouts owned by the Game class — no game state of its own. The
- * element contract (ids below) lives in index.html. Text nodes are only
- * written when their value changes, so per-frame updates stay cheap.
+ * Zones (threejs-game-ui-designer): objective top-left (shift clock,
+ * deliveries left, nearest-house arrow), score + combo top-right, Christmas
+ * Spirit bottom-left, throw keys bottom-centre, speed bottom-right, short
+ * banners centre-top. Numbers use tabular figures in fixed-width slots so
+ * nothing shifts as values change.
+ *
+ * Reads game state passed in by Game each frame (single source of truth);
+ * owns no game rules. DOM writes are skipped when a value is unchanged.
  */
 
 /** km/h conversion for display. */
 const MS_TO_KMH = 3.6;
-/** How long a banked-stunt popup stays visible, in ms. */
-const BANKED_POPUP_MS = 1400;
+/** How long a banner stays visible, in ms. */
+const BANNER_MS = 1400;
+/** Circumference of the clock ring (r = 18 in the SVG viewBox). */
+const CLOCK_CIRCUMFERENCE = 2 * Math.PI * 18;
+
+/**
+ * Speed gauge geometry (SVG viewBox units, centre 70,70). The dial sweeps
+ * 240° from -120° (0 km/h, lower left) to +120° (max, lower right); top speed
+ * is ~79 km/h (22 m/s), so the dial runs to 90 with a redline from 75.
+ */
+const GAUGE_CENTER = 70;
+const GAUGE_MAX_KMH = 90;
+const GAUGE_REDLINE_KMH = 75;
+const GAUGE_SWEEP_DEG = 240;
+const GAUGE_START_DEG = -120;
+/** Cog: teeth count and radii; spins with speed for a steampunk feel. */
+const COG_TEETH = 14;
+const COG_OUTER = 64;
+const COG_INNER = 57;
+/** Cog spin (degrees per second) per km/h. */
+const COG_DEG_PER_KMH_S = 4;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Per-frame vehicle state the HUD displays. */
 export interface HudVehicleState {
@@ -20,113 +47,288 @@ export interface HudVehicleState {
   sliding: boolean;
   airborne: boolean;
   gliding: boolean;
-  /** Magic gauge, 0..1. */
+  /** Christmas Spirit 0..1 (also the glide fuel). */
   magic: number;
 }
 
+/** Per-frame shift state (absent before the delivery loop is wired in). */
+export interface HudShiftState {
+  timeLeft: number;
+  shiftSeconds: number;
+  score: number;
+  comboMultiplier: number;
+  niceLeft: number;
+  naughtyLeft: number;
+  /** Nearest undelivered house relative to the camera: bearing (rad, 0 = ahead, + = right) and distance (m). */
+  nearest: { bearing: number; distance: number } | null;
+  throwReady: boolean;
+}
+
 export class Hud {
+  private readonly hudRoot = this.getElement('#hud');
   private readonly speedValue = this.getElement('#speed-value');
-  private readonly magicFill = this.getElement('#magic-fill');
-  private readonly magicMeter = this.getElement('#magic-meter');
-  private readonly statusLine = this.getElement('#status-line');
+  private readonly gaugeNeedle = this.getElement('#gauge-needle');
+  private readonly gaugeCog = this.getElement('#gauge-cog');
+  private readonly spiritFill = this.getElement('#spirit-fill');
+  private readonly spiritMeter = this.getElement('#spirit-meter');
   private readonly stuntLive = this.getElement('#stunt-live');
   private readonly stuntBanked = this.getElement('#stunt-banked');
-  private readonly bestSlide = this.getElement('#best-slide');
-  private readonly bestAir = this.getElement('#best-air');
-  private readonly bounceCount = this.getElement('#bounce-count');
+  private readonly clockValue = this.getElement('#clock-value');
+  private readonly clockArc = this.getElement('#clock-arc');
+  private readonly niceLeft = this.getElement('#nice-left');
+  private readonly naughtyLeft = this.getElement('#naughty-left');
+  private readonly nearest = this.getElement('#nearest');
+  private readonly nearestArrow = this.getElement('#nearest-arrow');
+  private readonly nearestDistance = this.getElement('#nearest-distance');
+  private readonly scoreValue = this.getElement('#score-value');
+  private readonly comboBadge = this.getElement('#combo-badge');
+  private readonly comboValue = this.getElement('#combo-value');
+  private readonly throwGift = this.getElement('#throw-gift');
+  private readonly throwCoal = this.getElement('#throw-coal');
+  private readonly loadingScreen = this.getElement('#loading-screen');
+  private readonly pauseScreen = this.getElement('#pause-screen');
+  private readonly resultsScreen = this.getElement('#results-screen');
 
   /** Tier shown on the live counter last frame (drives the tier-up pop). */
   private lastLiveTier = 0;
-
   /** Last written strings, to skip redundant DOM writes. */
   private readonly lastText = new Map<HTMLElement, string>();
+  /** Score shown, eased toward the real score for a count-up. */
+  private displayedScore = 0;
+  /** Cog rotation (degrees), advanced by speed each frame. */
+  private cogAngle = 0;
+  private lastFrameTime = performance.now();
+
+  constructor() {
+    // The game is running once a Hud exists: drop the loading card.
+    this.loadingScreen.hidden = true;
+    this.hudRoot.classList.remove('shift-off');
+    this.buildGauge();
+  }
 
   /**
-   * Refreshes every readout.
+   * Refreshes every gameplay readout.
    *
    * @param vehicle - Sleigh state this frame.
-   * @param stunts - The stunt tracker (live values, bests, banked stunt).
+   * @param stunts - Stunt tracker (live counter).
+   * @param shift - Delivery-shift state, when a shift is running.
    */
-  update(vehicle: HudVehicleState, stunts: StuntTracker): void {
-    this.setText(this.speedValue, String(Math.round(vehicle.speed * MS_TO_KMH)));
-    this.magicFill.style.transform = `scaleX(${vehicle.magic.toFixed(3)})`;
-    this.magicMeter.classList.toggle('gliding', vehicle.gliding);
+  update(vehicle: HudVehicleState, stunts: StuntTracker, shift?: HudShiftState): void {
+    const kmh = vehicle.speed * MS_TO_KMH;
+    this.setText(this.speedValue, String(Math.round(kmh)));
+    this.updateGauge(kmh);
+    // Candy cane: the path has pathLength 100, so the dash offset is the empty share.
+    this.spiritFill.style.strokeDashoffset = (100 * (1 - Math.min(1, Math.max(0, vehicle.magic)))).toFixed(2);
+    this.spiritMeter.classList.toggle('gliding', vehicle.gliding);
+    this.spiritMeter.classList.toggle('low', vehicle.magic < 0.15);
+    this.updateLiveStunt(stunts);
+    this.hudRoot.classList.toggle('shift-off', !shift);
+    if (shift) this.updateShift(shift);
+  }
 
+  /** Shows the end-of-stunt banner (called by Game for announced stunts). */
+  showBanked(stunt: BankedStunt): void {
+    const label = stunt.kind === 'slide' ? `${Math.round(stunt.value)} m slide` : `${stunt.value.toFixed(1)} s air`;
+    const rating = stunt.tier > 0 ? `${TIER_NAMES[stunt.tier]}! ` : '';
+    this.banner(stunt.best ? `New best! ${rating}${label}` : `${rating}${label}`, `tier-${stunt.tier}`);
+  }
+
+  /** Flashes a "Bounce!" banner for a hard wall hit. */
+  showBounce(): void {
+    this.banner('Bounce!', 'bounce');
+  }
+
+  /**
+   * Shows delivery feedback. Correct deliveries celebrate with points;
+   * coal-to-nice is the loudest, saddest banner on purpose (DESIGN: "the sin").
+   */
+  showDelivery(result: DeliveryResult, item: ThrowItem, household: Household): void {
+    if (result.correct) {
+      const what = item === 'gift' ? 'Merry Christmas!' : 'Coal for you!';
+      const combo = result.combo > 1 ? ` · combo ${result.combo}` : '';
+      this.banner(`${what} +${result.points}${combo}`, 'delivery-good');
+    } else if (household === 'nice') {
+      this.banner('Oh no — coal for a nice kid!', 'delivery-sin');
+    } else {
+      this.banner('Wasted a gift on a naughty kid', 'delivery-bad');
+    }
+  }
+
+  /** Shows a missed-throw nudge. */
+  showMiss(): void {
+    this.banner('Missed!', 'miss');
+  }
+
+  /** Flashes a throw key (pressed feedback). */
+  flashThrow(item: ThrowItem): void {
+    const key = item === 'gift' ? this.throwGift : this.throwCoal;
+    key.animate([{ transform: 'translateY(3px) scale(0.94)' }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+  }
+
+  /** Shows or hides the pause screen. */
+  setPaused(paused: boolean): void {
+    this.pauseScreen.hidden = !paused;
+  }
+
+  /**
+   * Shows the end-of-shift results.
+   *
+   * @param summary - Run summary from RunState.
+   * @param stunts - Session stunt bests.
+   */
+  showResults(summary: RunSummary, stunts: StuntTracker): void {
+    this.setText(this.getElement('#result-grade'), summary.grade);
+    this.setText(this.getElement('#result-score'), summary.score.toLocaleString());
+    this.setText(this.getElement('#result-delivered'), `${summary.correct}/${summary.total}`);
+    this.setText(this.getElement('#result-combo'), String(summary.bestCombo));
+    this.setText(this.getElement('#result-spirit'), `${summary.spiritPercent}%`);
     this.setText(
-      this.statusLine,
-      vehicle.gliding ? 'Santa magic!' : vehicle.airborne ? 'Airborne' : vehicle.sliding ? 'Sliding' : 'Free drive',
+      this.getElement('#result-stunts'),
+      `${Math.round(stunts.bestSlideMetres)} m · ${stunts.bestAirSeconds.toFixed(1)} s`,
     );
+    this.setText(this.getElement('#result-high'), summary.highScore.toLocaleString());
+    this.getElement('#result-new-high').hidden = !summary.newHighScore;
+    this.resultsScreen.dataset.grade = summary.grade;
+    this.resultsScreen.hidden = false;
+    this.getElement('#restart-button').focus();
+  }
 
-    // Live counter: airtime wins over a slide that carried into the jump.
-    // It grows and changes colour as the stunt climbs through rating tiers,
-    // so the player feels it building before it banks.
+  /** Hides the results screen (new shift). */
+  hideResults(): void {
+    this.resultsScreen.hidden = true;
+    this.displayedScore = 0;
+  }
+
+  private updateShift(shift: HudShiftState): void {
+    // Clock: m:ss in a fixed slot; the ring drains; urgent styling under 20 s.
+    const seconds = Math.ceil(shift.timeLeft);
+    this.setText(this.clockValue, `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
+    const fraction = Math.min(1, shift.timeLeft / shift.shiftSeconds);
+    this.clockArc.style.strokeDashoffset = String(CLOCK_CIRCUMFERENCE * (1 - fraction));
+    this.hudRoot.classList.toggle('urgent', shift.timeLeft < 20);
+
+    this.setText(this.niceLeft, String(shift.niceLeft));
+    this.setText(this.naughtyLeft, String(shift.naughtyLeft));
+
+    // Nearest-house arrow: rotate by bearing; distance in metres.
+    this.nearest.hidden = !shift.nearest;
+    if (shift.nearest) {
+      this.nearestArrow.style.transform = `rotate(${shift.nearest.bearing.toFixed(3)}rad)`;
+      this.setText(this.nearestDistance, `${Math.round(shift.nearest.distance)} m`);
+    }
+
+    // Score counts up toward the real value (eased) — a small reward beat.
+    this.displayedScore += (shift.score - this.displayedScore) * 0.2;
+    if (Math.abs(shift.score - this.displayedScore) < 1) this.displayedScore = shift.score;
+    this.setText(this.scoreValue, Math.round(this.displayedScore).toLocaleString());
+
+    const combo = shift.comboMultiplier;
+    this.setText(this.comboValue, combo.toFixed(combo % 1 === 0 ? 0 : 2).replace(/0$/, ''));
+    this.comboBadge.dataset.active = String(combo > 1);
+
+    this.throwGift.classList.toggle('cooling', !shift.throwReady);
+    this.throwCoal.classList.toggle('cooling', !shift.throwReady);
+  }
+
+  /** Needle angle for a speed, clamped to the dial. */
+  private gaugeAngle(kmh: number): number {
+    return GAUGE_START_DEG + GAUGE_SWEEP_DEG * Math.min(1, Math.max(0, kmh / GAUGE_MAX_KMH));
+  }
+
+  /** Points the needle and spins the cog with speed. */
+  private updateGauge(kmh: number): void {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastFrameTime) / 1000);
+    this.lastFrameTime = now;
+    this.gaugeNeedle.style.transform = `rotate(${this.gaugeAngle(kmh).toFixed(1)}deg)`;
+    this.cogAngle = (this.cogAngle + kmh * COG_DEG_PER_KMH_S * dt) % 360;
+    this.gaugeCog.style.transform = `rotate(${this.cogAngle.toFixed(1)}deg)`;
+  }
+
+  /** Builds the gauge's cog, tick marks, numerals and redline arc once. */
+  private buildGauge(): void {
+    const c = GAUGE_CENTER;
+    const polar = (radius: number, degrees: number): [number, number] => {
+      const radians = ((degrees - 90) * Math.PI) / 180; // 0° = 12 o'clock
+      return [c + radius * Math.cos(radians), c + radius * Math.sin(radians)];
+    };
+
+    // Cog: alternating outer/inner points with flat-topped teeth.
+    const points: string[] = [];
+    const step = 360 / COG_TEETH;
+    for (let i = 0; i < COG_TEETH; i++) {
+      const a = i * step;
+      for (const [r, offset] of [[COG_INNER, 0], [COG_OUTER, 0.18], [COG_OUTER, 0.5], [COG_INNER, 0.68]] as const) {
+        const [x, y] = polar(r, a + offset * step);
+        points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+    }
+    this.gaugeCog.setAttribute('d', `M${points.join('L')}Z`);
+
+    // Ticks every 5 km/h (major every 10 with numerals every 20).
+    const ticks = this.getElement('#gauge-ticks');
+    for (let kmh = 0; kmh <= GAUGE_MAX_KMH; kmh += 5) {
+      const major = kmh % 10 === 0;
+      const angle = this.gaugeAngle(kmh);
+      const [x1, y1] = polar(major ? 34 : 37, angle);
+      const [x2, y2] = polar(41, angle);
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', x1.toFixed(1));
+      line.setAttribute('y1', y1.toFixed(1));
+      line.setAttribute('x2', x2.toFixed(1));
+      line.setAttribute('y2', y2.toFixed(1));
+      line.setAttribute('stroke-width', major ? '2' : '1');
+      ticks.append(line);
+      if (kmh % 20 === 0) {
+        const [tx, ty] = polar(26, angle);
+        const label = document.createElementNS(SVG_NS, 'text');
+        label.setAttribute('x', tx.toFixed(1));
+        label.setAttribute('y', ty.toFixed(1));
+        label.textContent = String(kmh);
+        ticks.append(label);
+      }
+    }
+
+    // Redline arc from GAUGE_REDLINE_KMH to the end of the dial.
+    const [rx1, ry1] = polar(39, this.gaugeAngle(GAUGE_REDLINE_KMH));
+    const [rx2, ry2] = polar(39, this.gaugeAngle(GAUGE_MAX_KMH));
+    this.getElement('#gauge-redline').setAttribute('d', `M${rx1.toFixed(1)} ${ry1.toFixed(1)} A39 39 0 0 1 ${rx2.toFixed(1)} ${ry2.toFixed(1)}`);
+    this.gaugeNeedle.style.transform = `rotate(${GAUGE_START_DEG}deg)`;
+  }
+
+  private updateLiveStunt(stunts: StuntTracker): void {
+    // Airtime wins over a slide that carried into the jump; the counter grows
+    // and warms as it climbs through rating tiers.
     const inAir = stunts.airSeconds > 0.2;
     const sliding = stunts.slideMetres > 2;
-    const live = inAir
-      ? `Air ${stunts.airSeconds.toFixed(1)} s`
-      : sliding
-        ? `Slide ${Math.round(stunts.slideMetres)} m`
-        : '';
+    const live = inAir ? `Air ${stunts.airSeconds.toFixed(1)} s` : sliding ? `Slide ${Math.round(stunts.slideMetres)} m` : '';
     this.setText(this.stuntLive, live);
-    const liveTier = inAir
-      ? stuntTier('air', stunts.airSeconds)
-      : sliding
-        ? stuntTier('slide', stunts.slideMetres)
-        : 0;
-    if (liveTier !== this.lastLiveTier) {
-      this.stuntLive.dataset.tier = String(liveTier);
-      // Tier-up pop: a quick overshoot scale so each new rating lands.
-      if (liveTier > this.lastLiveTier) {
+    const tier = inAir ? stuntTier('air', stunts.airSeconds) : sliding ? stuntTier('slide', stunts.slideMetres) : 0;
+    if (tier !== this.lastLiveTier) {
+      this.stuntLive.dataset.tier = String(tier);
+      if (tier > this.lastLiveTier) {
         this.stuntLive.animate(
-          [
-            { transform: 'translateX(-50%) scale(1)' },
-            { transform: 'translateX(-50%) scale(1.35)' },
-            { transform: 'translateX(-50%) scale(1)' },
-          ],
+          [{ transform: 'translateX(-50%) scale(1)' }, { transform: 'translateX(-50%) scale(1.3)' }, { transform: 'translateX(-50%) scale(1)' }],
           { duration: 260, easing: 'ease-out' },
         );
       }
-      this.lastLiveTier = liveTier;
+      this.lastLiveTier = tier;
     }
-
-    this.setText(this.bestSlide, `${Math.round(stunts.bestSlideMetres)} m`);
-    this.setText(this.bestAir, `${stunts.bestAirSeconds.toFixed(1)} s`);
-    this.setText(this.bounceCount, String(stunts.bounces));
-
   }
 
-  /** Flashes a "Bounce!" popup for a counted wall impact. */
-  showBounce(): void {
-    this.popup('Bounce!', false);
-  }
-
-  /**
-   * Shows the end-of-stunt popup. Called by the Game only for stunts it
-   * decides to announce (rated, and outside the announcement cooldown).
-   */
-  showBanked(stunt: BankedStunt): void {
-    const label =
-      stunt.kind === 'slide'
-        ? `${Math.round(stunt.value)} m slide`
-        : `${stunt.value.toFixed(1)} s air`;
-    const rating = stunt.tier > 0 ? `${TIER_NAMES[stunt.tier]}! ` : '';
-    this.stuntBanked.dataset.tier = String(stunt.tier);
-    this.popup(stunt.best ? `New best! ${rating}${label}` : `${rating}${label}`, stunt.best);
-  }
-
-  private popup(text: string, best: boolean): void {
+  /** One centre-top banner at a time: pop in, hold, float up and fade. */
+  private banner(text: string, kind: string): void {
     this.stuntBanked.textContent = text;
-    this.stuntBanked.classList.toggle('best', best);
+    this.stuntBanked.dataset.kind = kind;
     this.stuntBanked.getAnimations().forEach((animation) => animation.cancel());
-    // Pop in, hold, float up and fade — a quick title-card beat.
     this.stuntBanked.animate(
       [
         { opacity: 0, transform: 'translateX(-50%) scale(0.5) rotate(-4deg)' },
-        { opacity: 1, transform: 'translateX(-50%) scale(1.25) rotate(2deg)', offset: 0.12 },
+        { opacity: 1, transform: 'translateX(-50%) scale(1.15) rotate(2deg)', offset: 0.12 },
         { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.7 },
         { opacity: 0, transform: 'translateX(-50%) translateY(-14px) scale(1)' },
       ],
-      { duration: BANKED_POPUP_MS, easing: 'ease-out' },
+      { duration: BANNER_MS, easing: 'ease-out' },
     );
   }
 
