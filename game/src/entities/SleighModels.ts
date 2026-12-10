@@ -22,8 +22,10 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 export interface SleighModels {
   /** Stylized sleigh with gifts and lantern (`sleigh.glb`). */
   sleigh: THREE.Object3D;
-  /** Low-poly stag (`rudolph.glb`), unrigged. */
+  /** Rigged low-poly stag (`rudolph.glb`, Quaternius), 38-bone skeleton. */
   rudolph: THREE.Object3D;
+  /** Rudolph's clips: `Gallop`, `Gallop_Jump`, `Walk`, `Idle` (see {@link GallopingRudolph}). */
+  rudolphClips: THREE.AnimationClip[];
   /** Rigged Santa (`santa.glb`), a SkinnedMesh on a 24-bone Mixamo-style skeleton. */
   santa: THREE.Object3D;
   /** Gift box (`gift.glb`), the throwable; scaled to ~0.6 m and centred. */
@@ -46,7 +48,13 @@ export async function loadSleighModels(baseUrl: string): Promise<SleighModels> {
     // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
     ['sleigh', 'rudolph', 'santa', 'gift'].map((id) => loadModelVerified(loader, `${baseUrl}models/${id}.glb`)),
   );
-  return { sleigh: sleigh.scene, rudolph: rudolph.scene, santa: santa.scene, gift: fitGift(gift.scene) };
+  return {
+    sleigh: sleigh.scene,
+    rudolph: rudolph.scene,
+    rudolphClips: rudolph.animations,
+    santa: santa.scene,
+    gift: fitGift(gift.scene),
+  };
 }
 
 /**
@@ -123,30 +131,188 @@ export const SLEIGH_LANDMARKS = {
 // --- Rudolph -------------------------------------------------------------------
 
 /**
- * Rudolph scale: source is 1.576 m nose-to-tail (Z) × 0.59 m wide × 1.72 m
- * tall (antler tips); ×1.333 makes him 2.1 m nose-to-tail and 2.29 m tall.
+ * Rudolph's bind-pose bounds in source metres (+Z forward), measured with
+ * gltf-transform: snout tip z 3.036, rearmost hoof/tail z -1.802, lowest
+ * hoof y 0.0097. Measured rather than read from a `Box3` at runtime because a
+ * skinned mesh's bounds depend on a skeleton that has not been posed yet.
  */
-export const RUDOLPH_SCALE = 2.1 / 1.576;
+const RUDOLPH_SOURCE_BOUNDS = { minY: 0.0097, minZ: -1.802, maxZ: 3.036 } as const;
+
+/** Rudolph scale: the 4.84 m source becomes 2.1 m nose-to-tail (2.33 m tall at the antler tips). */
+export const RUDOLPH_SCALE = 2.1 / (RUDOLPH_SOURCE_BOUNDS.maxZ - RUDOLPH_SOURCE_BOUNDS.minZ);
 
 /**
- * Rudolph landmarks in rig space (-Z forward, metres, scaled). Source numbers
- * come from per-0.1 m Z slices of his vertices: torso z -0.7..0.2 at y
- * 0.6–1.05 (half-width 0.23), neck 0.2–0.5, head 0.5–0.8. His head is turned
- * slightly to his right in the source (snout vertices at x -0.20..-0.13), so
- * head landmarks sit off the centre line (source -X → rig +X after the π turn).
+ * Map a source-space point (metres, +Z forward) to Rudolph's rig space
+ * (-Z forward, centred on his length, hooves on y = 0); see {@link GallopingRudolph}.
+ */
+function rudolphRigPoint(x: number, y: number, z: number): THREE.Vector3 {
+  const centreZ = (RUDOLPH_SOURCE_BOUNDS.minZ + RUDOLPH_SOURCE_BOUNDS.maxZ) / 2;
+  return new THREE.Vector3(-x, y - RUDOLPH_SOURCE_BOUNDS.minY, -(z - centreZ)).multiplyScalar(RUDOLPH_SCALE);
+}
+
+/**
+ * Rudolph landmarks in rig space (bind pose, metres). Source numbers come from
+ * the skeleton: `Head_end` (snout) at (-0.06, 3.53, 2.90), `Head` at
+ * (-0.03, 3.79, 2.15), front shoulders at (±0.22, 2.11, 1.13).
  */
 export const RUDOLPH_LANDMARKS = {
-  /** Snout tip, the furthest-forward vertex in y 0.9–1.45: source (-0.173, 1.154, 0.788). */
-  noseTip: new THREE.Vector3(0.173 * RUDOLPH_SCALE, 1.154 * RUDOLPH_SCALE, -0.788 * RUDOLPH_SCALE),
-  /** Nose sphere radius (m): about the snout's 0.07 m source thickness × scale. */
-  noseRadius: 0.075,
-  /** Trace attachment at the shoulders' sides: source (±0.27, 0.85, 0.15) — just outside the 0.23 half-width. */
-  traceAnchor: new THREE.Vector3(0.27 * RUDOLPH_SCALE, 0.85 * RUDOLPH_SCALE, -0.15 * RUDOLPH_SCALE),
-  /** Rein attachment (bit) at the head, centre of the pair: source (-0.13, 1.18, 0.66). */
-  reinCentre: new THREE.Vector3(0.13 * RUDOLPH_SCALE, 1.18 * RUDOLPH_SCALE, -0.66 * RUDOLPH_SCALE),
+  /** Nose centre, just in front of the snout tip (rides the `Head` bone). */
+  noseTip: rudolphRigPoint(-0.05, 3.5, 3.04),
+  /** Nose sphere radius (m): oversized and on-style, he is the lead after all. */
+  noseRadius: 0.095,
+  /** Trace attachment at the right shoulder (negate X for the left); rides the `Torso3` chest bone. */
+  traceAnchor: rudolphRigPoint(-0.5, 2.3, 1.0),
+  /** Rein attachment (bit) at the muzzle, centre of the pair (rides `Head`). */
+  reinCentre: rudolphRigPoint(-0.05, 3.42, 2.72),
   /** Half-spacing of the rein pair across the muzzle (m). */
-  reinHalfSpacing: 0.09,
+  reinHalfSpacing: 0.07,
 } as const;
+
+/** Time (s) in `Gallop_Jump` of the full-stretch leap (forelegs reaching, hind legs trailing): Rudolph's flying pose. */
+const RUDOLPH_FLIGHT_POSE_TIME = 0.46;
+
+/** Blend weights and clip phases for one Rudolph pose (see {@link GallopingRudolph.setPose}). */
+export interface RudolphPose {
+  /** Gallop cycle phase (0..1). */
+  gallopPhase: number;
+  /** Walk cycle phase (0..1). */
+  walkPhase: number;
+  /** Idle clip time (s, wraps). */
+  idleTime: number;
+  /** Clip weights; normalized, so only their ratios matter (all zero = idle). */
+  idle: number;
+  walk: number;
+  gallop: number;
+  /** Weight of the airborne leap pose. */
+  flight: number;
+  /** Head turn toward the bend (rad about his up axis; + = toward the rig's -X, like `rotation.y`). */
+  headYaw: number;
+}
+
+/**
+ * Rudolph as a rigged, animated stag, wrapped for the rig.
+ *
+ * `object` faces the rig's -Z, centred on his length with hooves on y = 0.
+ * The clips are never played on a clock: {@link setPose} samples them at the
+ * phases the caller gives (the rig drives the gallop from distance travelled
+ * and steps it at 12 fps), blends them, then turns the neck toward the bend.
+ * Use {@link attach} to hang the nose, reins and traces on bones so they move
+ * with the head and chest.
+ */
+export class GallopingRudolph {
+  /** Rig-facing (-Z forward) container; add it under the actor's gait group. */
+  readonly object = new THREE.Group();
+  /** Head bone (nose, reins). */
+  readonly head: THREE.Bone;
+  /** Chest bone (harness traces). */
+  readonly chest: THREE.Bone;
+
+  private readonly source: THREE.Object3D;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly idleAction: THREE.AnimationAction;
+  private readonly walkAction: THREE.AnimationAction;
+  private readonly gallopAction: THREE.AnimationAction;
+  private readonly flightAction: THREE.AnimationAction;
+  /** Root bone and its rest position: the leap clip lifts the body, but the rig owns his height. */
+  private readonly body: THREE.Bone;
+  private readonly bodyRest: THREE.Vector3;
+  /** Neck bone turned toward the bend, and the rig's up axis in its parent's frame. */
+  private readonly neck: THREE.Bone;
+  private readonly neckYawAxis: THREE.Vector3;
+
+  /**
+   * @param source The loaded `rudolph.glb` scene (taken over).
+   * @param clips Its animation clips; must include `Gallop`, `Gallop_Jump`, `Walk` and `Idle`.
+   */
+  constructor(source: THREE.Object3D, clips: readonly THREE.AnimationClip[]) {
+    this.source = source;
+    this.object.name = 'rudolphModel';
+    const bones = new Map<string, THREE.Bone>();
+    source.traverse((object) => {
+      if (object instanceof THREE.Bone) bones.set(object.name, object);
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+        // Always on screen in the chase view, and skinned bounds lag the pose: skip the cull test.
+        object.frustumCulled = false;
+      }
+    });
+    const bone = (name: string): THREE.Bone => {
+      const found = bones.get(name);
+      if (!found) throw new Error(`rudolph.glb is missing bone "${name}"`);
+      return found;
+    };
+    const clip = (name: string): THREE.AnimationClip => {
+      const found = clips.find((candidate) => candidate.name === name);
+      if (!found) throw new Error(`rudolph.glb is missing clip "${name}"`);
+      return found;
+    };
+    this.head = bone('Head');
+    this.chest = bone('Torso3');
+    this.body = bone('Body');
+    this.bodyRest = this.body.position.clone();
+    this.neck = bone('Neck1');
+
+    // π turn (source +Z forward → rig -Z), scale, then centre on his length with hooves on y = 0.
+    source.rotation.set(0, Math.PI, 0);
+    source.scale.setScalar(RUDOLPH_SCALE);
+    const origin = rudolphRigPoint(0, 0, 0);
+    source.position.copy(origin);
+    this.object.add(source);
+    this.object.updateMatrixWorld(true);
+
+    // The rig's up axis expressed in the neck parent's (bind-pose) frame, for the head turn.
+    const parentInRig = this.neck.parent ? rotationInRoot(this.neck.parent, this.object, new THREE.Quaternion()) : new THREE.Quaternion();
+    this.neckYawAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(parentInRig.invert()).normalize();
+
+    this.mixer = new THREE.AnimationMixer(source);
+    const action = (name: string): THREE.AnimationAction => {
+      const a = this.mixer.clipAction(clip(name));
+      a.play();
+      a.timeScale = 0; // sampled at caller-given phases, never advanced by the mixer clock
+      return a;
+    };
+    this.idleAction = action('Idle');
+    this.walkAction = action('Walk');
+    this.gallopAction = action('Gallop');
+    this.flightAction = action('Gallop_Jump');
+    this.flightAction.time = RUDOLPH_FLIGHT_POSE_TIME;
+    this.setPose({ gallopPhase: 0, walkPhase: 0, idleTime: 0, idle: 1, walk: 0, gallop: 0, flight: 0, headYaw: 0 });
+  }
+
+  /**
+   * Hang `object` on `bone` at a rig-space point (bind pose) so it rides that bone.
+   * Call before the first {@link setPose} moves the skeleton, i.e. straight after construction.
+   */
+  attach(bone: THREE.Bone, object: THREE.Object3D, rigPosition: THREE.Vector3): void {
+    this.object.add(object);
+    object.position.copy(rigPosition);
+    this.object.updateMatrixWorld(true);
+    bone.attach(object);
+  }
+
+  /** Sample and blend the clips for `pose` (call at the caller's animation cadence). */
+  setPose(pose: RudolphPose): void {
+    const total = pose.idle + pose.walk + pose.gallop + pose.flight;
+    const norm = total > 1e-6 ? 1 / total : 0;
+    this.idleAction.setEffectiveWeight(total > 1e-6 ? pose.idle * norm : 1);
+    this.walkAction.setEffectiveWeight(pose.walk * norm);
+    this.gallopAction.setEffectiveWeight(pose.gallop * norm);
+    this.flightAction.setEffectiveWeight(pose.flight * norm);
+    this.idleAction.time = THREE.MathUtils.euclideanModulo(pose.idleTime, this.idleAction.getClip().duration);
+    this.walkAction.time = THREE.MathUtils.euclideanModulo(pose.walkPhase, 1) * this.walkAction.getClip().duration;
+    this.gallopAction.time = THREE.MathUtils.euclideanModulo(pose.gallopPhase, 1) * this.gallopAction.getClip().duration;
+    this.mixer.update(0);
+    this.body.position.copy(this.bodyRest);
+    if (pose.headYaw !== 0) this.neck.quaternion.premultiply(scratchQ.setFromAxisAngle(this.neckYawAxis, pose.headYaw));
+  }
+
+  /** Release the mixer's cached bindings (geometry/materials are disposed with the scene graph). */
+  dispose(): void {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.source);
+  }
+}
 
 // --- Santa ---------------------------------------------------------------------
 
