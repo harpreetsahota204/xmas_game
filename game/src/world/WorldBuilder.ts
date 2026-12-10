@@ -166,13 +166,15 @@ export function buildWorld(map: GameMap): WorldBuild {
 
 /** Creates the gradient night-sky dome (unlit shader, ignores fog). */
 function createSkyDome(): THREE.Mesh {
+  const uniforms = {
+    top: { value: new THREE.Color(SKY_TOP_COLOR) },
+    bottom: { value: new THREE.Color(SKY_BOTTOM_COLOR) },
+    uTime: { value: 0 },
+  };
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
-    uniforms: {
-      top: { value: new THREE.Color(SKY_TOP_COLOR) },
-      bottom: { value: new THREE.Color(SKY_BOTTOM_COLOR) },
-    },
+    uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
       void main() {
@@ -184,11 +186,71 @@ function createSkyDome(): THREE.Mesh {
     fragmentShader: /* glsl */ `
       uniform vec3 top;
       uniform vec3 bottom;
+      uniform float uTime;
       varying vec3 vWorld;
+
+      // Sin-free hash + value noise (stable on all GPUs; fract(sin) biases).
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+                   mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+
+      // Cel posterize: snap a 0..1 value to flat bands, matching the toon look.
+      float bands(float v, float steps) {
+        return floor(clamp(v, 0.0, 0.999) * steps) / (steps - 1.0);
+      }
+
       void main() {
-        float height = normalize(vWorld).y;
-        float blend = pow(clamp(height, 0.0, 1.0), 0.7);
-        gl_FragColor = vec4(mix(bottom, top, blend), 1.0);
+        // View direction from the camera, so the sky stays put as we drive.
+        vec3 dir = normalize(vWorld - cameraPosition + vec3(1e-5));
+        float height = dir.y;
+        vec3 color = mix(bottom, top, pow(max(0.0001, clamp(height, 0.0, 1.0)), 0.7));
+
+        // ---- Stars: sparse hashed points that twinkle; only above the haze.
+        vec2 starUv = vec2(atan(dir.z, dir.x) * 180.0, height * 260.0);
+        vec2 cell = floor(starUv);
+        float star = step(0.985, hash12(cell));
+        float twinkle = 0.6 + 0.4 * sin(uTime * (2.0 + 3.0 * hash12(cell + 7.0)) + hash12(cell) * 40.0);
+        float starMask = smoothstep(0.08, 0.25, height) * star * twinkle;
+        vec2 inCell = fract(starUv) - 0.5;
+        color += vec3(1.0, 0.97, 0.88) * starMask * smoothstep(0.32, 0.0, length(inCell)) * 1.4;
+
+        // ---- Aurora borealis: curtains low over the NORTHERN horizon (-z),
+        // as Winnipeg actually sees them. Azimuth drives the curtain's
+        // wavering base line; fine azimuthal noise makes the vertical rays.
+        float azimuth = atan(dir.x, -dir.z);                 // 0 = due north
+        float north = smoothstep(1.4, 0.1, abs(azimuth));    // fade toward east/west, none in the south
+        float sway = noise(vec2(azimuth * 2.2 + uTime * 0.05, uTime * 0.03)) * 0.12
+                   + sin(azimuth * 3.0 + uTime * 0.12) * 0.035;
+        float base = 0.16 + sway;                             // curtain bottom (sine of elevation), above the rooflines
+        float rise = (height - base) / 0.2;                   // 0 at the base, 1 at the curtain top
+        float curtain = smoothstep(0.0, 0.08, rise) * (1.0 - smoothstep(0.35, 1.0, rise));
+        float rays = noise(vec2(azimuth * 38.0, uTime * 0.25)) * 0.7
+                   + noise(vec2(azimuth * 90.0, uTime * 0.6)) * 0.3;
+        // Rays gate the curtain hard so it reads as separate luminous folds, not a sheet.
+        float intensity = curtain * north * smoothstep(0.3, 0.85, rays);
+        // Second, fainter, higher curtain for depth.
+        float rise2 = (height - base - 0.16) / 0.22;
+        float curtain2 = smoothstep(0.0, 0.1, rise2) * (1.0 - smoothstep(0.3, 1.0, rise2));
+        intensity += 0.35 * curtain2 * north * smoothstep(0.4, 0.9, noise(vec2(azimuth * 24.0 + 3.0, uTime * 0.2)));
+
+        // Cel-banded: 4 flat steps; green at the base, teal, violet at the top.
+        float level = bands(intensity, 4.0);
+        // Saturated, modest values: ACES desaturates and washes out bright
+        // additive colour, so a deep green reads better than a bright one.
+        vec3 auroraColor = mix(vec3(0.05, 0.62, 0.3), vec3(0.04, 0.45, 0.5), smoothstep(0.25, 0.7, rise));
+        auroraColor = mix(auroraColor, vec3(0.42, 0.18, 0.62), smoothstep(0.65, 1.0, rise));
+        color += auroraColor * level * 0.55;
+
+        gl_FragColor = vec4(color, 1.0);
         // Uniform colours are linear (three's colour management); without
         // these the dome skips tone mapping + sRGB encoding and renders far
         // darker than its hex values.
@@ -197,7 +259,19 @@ function createSkyDome(): THREE.Mesh {
       }
     `,
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(2400, 32, 16), material);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(2400, 32, 16), material);
+  // Just before each draw: advance the aurora/star clock (ambience, so
+  // wall-clock time is fine) and centre the dome on the camera. The dome is
+  // 2,400 m across; left at the origin, driving 1 km+ away would push its far
+  // side past the camera's 3 km far plane and clip the sky. three computes
+  // matrixWorld before this hook, so refresh it after moving.
+  sky.onBeforeRender = (_renderer, _scene, camera) => {
+    uniforms.uTime.value = performance.now() / 1000;
+    sky.position.copy(camera.position);
+    sky.updateMatrixWorld();
+  };
+  sky.frustumCulled = false;
+  return sky;
 }
 
 /** Creates the snow ground plane. */
