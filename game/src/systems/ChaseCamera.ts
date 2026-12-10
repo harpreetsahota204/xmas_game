@@ -62,8 +62,8 @@ const FOV_EPSILON = 1e-3;
 
 /** Extra FOV (degrees) at full Santa-magic boost speed. */
 const BOOST_FOV = 9;
-/** Speed above the full-pull speed (m/s) over which the boost FOV ramps in (21 → 34 m/s). */
-const BOOST_SPEED_RANGE = 13;
+/** Speed above the full-pull speed (m/s) over which the boost FOV ramps in (21 → 42 m/s). */
+const BOOST_SPEED_RANGE = 21;
 
 /** Peak camera displacement at full trauma, in metres. */
 const SHAKE_MAX_OFFSET = 0.6;

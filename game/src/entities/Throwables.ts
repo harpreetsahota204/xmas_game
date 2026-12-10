@@ -32,6 +32,14 @@ export interface ThrowLanding {
 export interface ThrowTuning {
   /** Max distance to an assist target (m). */
   assistRange: number;
+  /** Extra assist range per m/s of sleigh speed (m per m/s): fast throws need a longer lead. */
+  assistRangePerSpeed: number;
+  /**
+   * Range assist 0..1: how much of the landing-distance error the assist
+   * removes. 0 = pure momentum (timing must be exact), 1 = always lands on the
+   * house. 0.5 doubles the release window while keeping timing a skill.
+   */
+  rangeAssist: number;
   /** Assist cone half-angle around the sleigh's travel direction (rad). */
   assistAngle: number;
   /** Horizontal toss speed added to the sleigh's momentum (m/s). */
@@ -50,6 +58,8 @@ export interface ThrowTuning {
 
 export const DEFAULT_THROW_TUNING: ThrowTuning = {
   assistRange: 45,
+  assistRangePerSpeed: 2.2, // 22 m/s -> 93 m, 42 m/s (boost) -> 137 m
+  rangeAssist: 0.5, // playtest r4: timing-only throws became 'too hard' once boost raised speeds
   assistAngle: THREE.MathUtils.degToRad(30),
   tossSpeed: 9,
   tossUp: 6,
@@ -59,6 +69,8 @@ export const DEFAULT_THROW_TUNING: ThrowTuning = {
   lingerSeconds: 1.2,
 };
 
+/** Gravity used by Rapier (PhysicsWorld creates the world with -9.81). */
+const GRAVITY = 9.81;
 /** Item collision radii (m): gift box ~0.6 m, coal lump ~0.45 m — oversized for readability. */
 const GIFT_RADIUS = 0.32;
 const COAL_RADIUS = 0.25;
@@ -151,7 +163,8 @@ export class Throwables {
     // Assist cone follows where the sleigh is travelling (its facing when slow).
     if (sleighVelocity.lengthSq() > 4) scratchForward.set(sleighVelocity.x, 0, sleighVelocity.z).normalize();
     else scratchForward.set(Math.sin(heading), 0, -Math.cos(heading));
-    const target = this.route.findAssistTarget(origin, scratchForward, t.assistRange, t.assistAngle);
+    const range = t.assistRange + t.assistRangePerSpeed * Math.hypot(sleighVelocity.x, sleighVelocity.z);
+    const target = this.route.findAssistTarget(origin, scratchForward, range, t.assistAngle);
 
     // Toss direction: toward the assist target if there is one, else forward.
     if (target) {
@@ -163,6 +176,18 @@ export class Throwables {
     // speed and release timing.
     scratchVelocity.copy(sleighVelocity).addScaledVector(scratchToss, t.tossSpeed);
     scratchVelocity.y = t.tossUp;
+    if (target && t.rangeAssist > 0) {
+      // Partial range assist: the vertical toss fixes the flight time T; the
+      // horizontal velocity that would land exactly on the house is
+      // (target - origin) / T. Blending toward it removes `rangeAssist` of
+      // the distance error — a wider release window, but timing still counts.
+      const drop = origin.y - (item === 'gift' ? GIFT_RADIUS : COAL_RADIUS);
+      const flight = (t.tossUp + Math.sqrt(t.tossUp * t.tossUp + 2 * GRAVITY * drop)) / GRAVITY;
+      const exactX = (target.target.x - origin.x) / flight;
+      const exactZ = (target.target.z - origin.z) / flight;
+      scratchVelocity.x += (exactX - scratchVelocity.x) * t.rangeAssist;
+      scratchVelocity.z += (exactZ - scratchVelocity.z) * t.rangeAssist;
+    }
 
     const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;
     const handle = this.physics.addDynamicBall(origin, scratchVelocity, radius, item === 'gift' ? 0.35 : 0.1);
