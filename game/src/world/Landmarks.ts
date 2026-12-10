@@ -1558,7 +1558,7 @@ function buildCmhr(kit: Kit): void {
   geo.roundedPrism(-6, 0, 35, 28, 0, 12, seg, { rotation: 0.12, topScale: 0.96 });
   geo.use({ color: C.tyndallWarm, style: S.Arch, bay: 7, storey: 9, y0: 13, y1: 22, seed: 72, lit: 0.5 });
   geo.roundedPrism(-1, -6, 27, 21, 12, 24, seg, { rotation: 0.35, topScale: 0.94, power: 2.2 });
-  geo.use({ color: C.tyndall, style: S.Stone, seed: 0.3 });
+  geo.use({ color: C.tyndall, style: S.Stone, seed: 0.3, lit: 0.05 });
   geo.roundedPrism(6, -13, 18, 14, 24, 34, seg, { rotation: 0.6, topScale: 0.9, power: 2.1 });
 
   // ---- Glass cloud wings, rising toward the tower (north-east).
@@ -1574,7 +1574,7 @@ function buildCmhr(kit: Kit): void {
   });
 
   // ---- Stone roots reaching to the footprint's tips.
-  const stone: Surface = { color: C.tyndallWarm, style: S.Stone, seed: 0.7 };
+  const stone: Surface = { color: C.tyndallWarm, style: S.Stone, seed: 0.7, lit: 0.14 };
   sweptWall(kit, [[-72, -44], [-60, -24], [-56, 0], [-47, 24], [-36, 47]], centre, { h0: 3, h1: 15, thickness: 5.5, lean: 0.12, surface: stone });
   sweptWall(kit, [[-22, 52], [2, 50], [21, 55]], centre, { h0: 2.5, h1: 10, thickness: 5, lean: 0.1, surface: stone });
   sweptWall(kit, [[22, -62], [42, -52], [57, -32], [60, -8]], centre, { h0: 7, h1: 22, thickness: 5.5, lean: 0.12, surface: stone });
@@ -1870,6 +1870,9 @@ vec3 lmGlow = vec3(0.0);
     float along = (u + row * 1.3) / 3.2;
     float joint = max(step(fract(v / 1.4), 0.05), step(fract(along), 0.022));
     outCol = wall * (1.0 - 0.16 * joint) * (0.94 + 0.1 * lmHash(vec2(row, floor(along)) + seed));
+    // Ground floodlights (lit = strength): a warm wash fading up the wall,
+    // so the stone reads at night instead of a black silhouette.
+    lmGlow = mix(uLmLit, wall, 0.45) * litF * exp(-max(v, 0.0) / 5.0) * (1.0 - 0.3 * joint);
   } else if (style == 10.0) {
     // Lit glazing: ink border round the opening, optional pane grid.
     float pane = vLmWin.z;
