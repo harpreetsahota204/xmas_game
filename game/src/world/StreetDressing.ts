@@ -276,7 +276,13 @@ export class StreetDressing {
    * @param map - Processed OSM slice.
    * @param kit - Loaded prop kit; ownership passes to the dressing.
    */
-  constructor(map: GameMap, kit: PropKit) {
+  /**
+   * @param map - Processed OSM slice.
+   * @param kit - Loaded prop kit.
+   * @param viewScale - Multiplier on all chunk view distances (1 = desktop;
+   *   the Game passes ~0.55 on the mobile tier, with fog pulled in to match).
+   */
+  constructor(map: GameMap, kit: PropKit, private readonly viewScale = 1) {
     this.group.name = 'StreetDressing';
     const plan = planDressing(map, kit);
     const excluded: THREE.Object3D[] = [];
@@ -301,11 +307,14 @@ export class StreetDressing {
     // Street furniture is a "detail" layer: beyond DETAIL_VIEW_DISTANCE a
     // lamp post is a few fogged pixels, and its halo (drawn to the fog
     // line) carries the read. Trees and set pieces stay visible to the fog.
-    addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: 10, nearRadius: 45, detail: true });
-    addLayer(models.pine, plan.pines, { castShadow: true, nearCount: 10, nearRadius: 50, detail: false });
-    addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: 6, nearRadius: 30, detail: true });
-    addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: 4, nearRadius: 40, detail: true });
-    addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: 4, nearRadius: 35, detail: true });
+    // Full-detail slot counts scale with the view tier (phones keep the
+    // nearest few at full detail; the rest draw as cheap proxies).
+    const near = (count: number): number => Math.max(1, Math.round(count * this.viewScale));
+    addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: near(10), nearRadius: 45 * this.viewScale, detail: true });
+    addLayer(models.pine, plan.pines, { castShadow: true, nearCount: near(10), nearRadius: 50 * this.viewScale, detail: false });
+    addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
+    addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true });
+    addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, detail: true });
     addLayer(models['xmas-tree'], [plan.marketTree], { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
     // Stalls (7.6k tris each) skip the shadow pass: at night their moon
     // shadow is invisible under the warm market light anyway.
@@ -395,9 +404,9 @@ export class StreetDressing {
         const ox = Math.max(minX - x, 0, x - (minX + CHUNK_SIZE));
         const oz = Math.max(minZ - z, 0, z - (minZ + CHUNK_SIZE));
         const distance = Math.hypot(ox, oz);
-        chunk.props.visible = distance < PROP_VIEW_DISTANCE;
-        chunk.detail.visible = distance < DETAIL_VIEW_DISTANCE;
-        chunk.glow.visible = distance < POOL_VIEW_DISTANCE;
+        chunk.props.visible = distance < PROP_VIEW_DISTANCE * this.viewScale;
+        chunk.detail.visible = distance < DETAIL_VIEW_DISTANCE * this.viewScale;
+        chunk.glow.visible = distance < POOL_VIEW_DISTANCE * this.viewScale;
       }
     }
 

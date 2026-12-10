@@ -1,5 +1,6 @@
 import './styles.css';
 import { loadSleighModels } from './entities/SleighModels';
+import { QA_ENABLED } from './core/qa';
 import { Game } from './game/Game';
 import { loadGameMap } from './world/MapData';
 import { loadPropKit } from './world/PropKit';
@@ -14,6 +15,26 @@ if (!canvas) {
 const gameCanvas: HTMLCanvasElement = canvas;
 
 const statusLine = document.querySelector<HTMLElement>('#status-line');
+
+/** Resolves with the Game once boot finishes (QA hooks wait on it). */
+let resolveGame: (game: Game) => void = () => undefined;
+const gameReady = new Promise<Game>((resolve) => {
+  resolveGame = resolve;
+});
+
+// QA hooks are installed synchronously at startup — before the async boot —
+// because QA tools probe for them as soon as the page loads. Each method
+// waits for the Game, then delegates to its real hooks (the hook contract
+// allows async methods).
+if (QA_ENABLED) {
+  window.__THREE_GAME_TEST_HOOKS__ = {
+    seed: async (value) => (await gameReady).testHooks.seed(value),
+    setState: async (name) => (await gameReady).testHooks.setState(name),
+    setPausedForScreenshot: async (paused) => (await gameReady).testHooks.setPausedForScreenshot(paused),
+    setReducedMotion: async (enabled) => (await gameReady).testHooks.setReducedMotion(enabled),
+    hideDebugUi: async (hidden) => (await gameReady).testHooks.hideDebugUi(hidden),
+  };
+}
 
 /**
  * Boots the game: fetch the processed OSM slice, initialise physics and load
@@ -39,6 +60,7 @@ async function boot(): Promise<void> {
     ]);
     const game = new Game(gameCanvas, map, physics, models, props);
     game.start();
+    resolveGame(game);
 
     if (import.meta.hot) {
       import.meta.hot.dispose(() => {

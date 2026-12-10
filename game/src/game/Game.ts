@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
+import { QA_ENABLED } from '../core/qa';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
 import type { SleighModels } from '../entities/SleighModels';
@@ -49,6 +50,17 @@ const ANNOUNCE_COOLDOWN_SECONDS = 2;
 const BOUNCE_ANNOUNCE_SPEED = 9;
 /** Camera trauma per m/s of impact speed (a 25 m/s hit ≈ full shake). */
 const TRAUMA_PER_IMPACT_SPEED = 1 / 25;
+/**
+ * Mobile quality tier (touch-first or narrow screens): no moon shadows and a
+ * 1.5 DPR cap. Every shadowed mesh is drawn up to 3x per frame (colour,
+ * ink prepass, shadow map), so dropping shadows is the biggest triangle and
+ * fill-rate lever for phones (canvas-inspector mobile budget: 300k tris).
+ */
+/** Mobile-tier multiplier on prop view distances and fog range. */
+const MOBILE_VIEW_SCALE = 0.55;
+const MOBILE_TIER =
+  window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 760px)').matches;
+
 
 /**
  * Game shell: one delivery shift through real Winnipeg (M2).
@@ -116,8 +128,10 @@ export class Game {
     () => this.render(),
   );
 
-  private readonly tuning: DebugTuning = { exposure: 1.1, maxDpr: 2 };
+  private readonly tuning: DebugTuning = { exposure: 1.1, maxDpr: MOBILE_TIER ? 1.5 : 2 };
   private readonly debugTools: DebugTools;
+  /** QA test hooks (see createTestHooks); exposed on window by main.ts. */
+  readonly testHooks: ThreeGameTestHooks;
   private readonly pipeline: CartoonNoirPipeline;
 
   /** Warm point light parented to the sleigh so the streets glow as we pass. */
@@ -161,6 +175,7 @@ export class Game {
   ) {
     this.sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING, models);
     this.renderer = createRenderer(canvas);
+    if (MOBILE_TIER) this.renderer.shadowMap.enabled = false;
     this.renderer.toneMappingExposure = this.tuning.exposure;
     // Cartoon-noir frame: colour pass → normal/depth prepass → ink + grade.
     this.pipeline = new CartoonNoirPipeline(this.renderer, this.scene, this.camera);
@@ -170,6 +185,11 @@ export class Game {
     const knob = this.getElement('#touch-knob');
     const driftButton = this.getElement('#dash-button');
     this.input = new InputController(stick, knob, driftButton);
+    // Touch: gift / coal / hop buttons emit the same keys as the keyboard
+    // (holding Hop glides, exactly like holding Shift).
+    this.input.bindTouchKey(this.getElement('#touch-gift'), 'KeyJ');
+    this.input.bindTouchKey(this.getElement('#touch-coal'), 'KeyK');
+    this.input.bindTouchKey(this.getElement('#touch-hop'), 'ShiftLeft');
 
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
@@ -180,13 +200,15 @@ export class Game {
     this.world = buildWorld(map);
     this.scene.add(this.world.group);
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
-    this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
+    // Mobile pulls the fog in to match its shorter prop view distances, so
+    // props fade into haze instead of popping.
+    this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, MOBILE_TIER ? FOG_FAR * MOBILE_VIEW_SCALE : FOG_FAR);
     this.spawn = map.meta.spawn;
     this.spawnHeading = map.meta.spawnHeading;
 
     // Street dressing: lamps, strung lights, drifts, park trees, set pieces.
     // Built before toonifyScene so its standard materials get cel-shaded.
-    this.dressing = new StreetDressing(map, props);
+    this.dressing = new StreetDressing(map, props, MOBILE_TIER ? MOBILE_VIEW_SCALE : 1);
     this.scene.add(this.dressing.group);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
@@ -236,6 +258,8 @@ export class Game {
     this.pipeline.setEdgeExcluded(this.world.sky, true);
     // Light-pool decals and glowing bulbs take no ink either.
     for (const object of this.dressing.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
+    // Small VFX particles take no ink (it would swallow them; see SleighVfx).
+    for (const object of this.vfx.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
     // Beacon light columns are additive volumes: no ink.
     for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
 
@@ -247,7 +271,8 @@ export class Game {
 
     this.resize(true);
     this.updateHud();
-    this.installTestHooks();
+    this.testHooks = this.createTestHooks();
+    if (QA_ENABLED) window.__THREE_GAME_SCENE_BREAKDOWN__ = () => this.sceneBreakdown();
     this.publishDiagnostics();
   }
 
@@ -619,11 +644,14 @@ export class Game {
     this.world.moonLight.target.position.set(position.x, 0, position.z);
   }
 
-  private installTestHooks(): void {
-    // Deterministic hooks consumed by tests/visual-regression.template.ts and
-    // bot playtests. Keep these real when evolving the game: silent no-op
-    // hooks produce flaky screenshot baselines.
-    window.__THREE_GAME_TEST_HOOKS__ = {
+  /**
+   * Deterministic hooks consumed by the canvas inspector, visual regression
+   * and bot playtests. main.ts exposes them on window (when QA is enabled)
+   * through a proxy that waits for boot. Keep them real when evolving the
+   * game: silent no-op hooks produce flaky screenshot baselines.
+   */
+  private createTestHooks(): ThreeGameTestHooks {
+    return {
       seed: (value: number) => {
         this.rng = createSeededRandom(value);
         this.vfx.reset(value);
@@ -684,6 +712,11 @@ export class Game {
     this.state = 'playing';
     this.hud.setPaused(false);
     this.hud.hideResults();
+    // Run the position-driven systems once now: screenshot/test states may
+    // freeze the update loop before its first frame, and these decide what
+    // is drawn (dressing chunk culling + LOD, minimap).
+    this.dressing.update(this.sleigh.position);
+    this.updateMinimap(0);
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
     for (const pad of this.world.ramps) pad.readyAt = 0;
@@ -691,7 +724,26 @@ export class Game {
     this.updateHud();
   }
 
+  /**
+   * QA profiling: triangles each visible mesh costs per render pass, largest
+   * first (frustum culling not applied — an upper bound per pass).
+   */
+  private sceneBreakdown(): ThreeGameSceneCostRow[] {
+    const rows: ThreeGameSceneCostRow[] = [];
+    this.scene.traverseVisible((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const geometry = object.geometry as THREE.BufferGeometry;
+      const tris = (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+      const instances = object instanceof THREE.InstancedMesh ? object.count : 1;
+      let path = object.name || object.type;
+      for (let p = object.parent; p && p !== this.scene; p = p.parent) if (p.name) path = `${p.name}/${path}`;
+      rows.push({ name: path, triangles: Math.round(tris * instances), instances });
+    });
+    return rows.sort((a, b) => b.triangles - a.triangles);
+  }
+
   private publishDiagnostics(): void {
+    if (!QA_ENABLED) return;
     const info = this.renderer.info;
     window.__THREE_GAME_DIAGNOSTICS__ = {
       frame: this.frame,

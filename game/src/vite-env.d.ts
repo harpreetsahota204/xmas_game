@@ -38,7 +38,17 @@ interface ThreeGameTestHooks {
   hideDebugUi(hidden: boolean): void | Promise<void>;
 }
 
+/** One row of the QA scene breakdown: a visible mesh's per-pass triangle cost. */
+interface ThreeGameSceneCostRow {
+  name: string;
+  /** Triangles per render pass (geometry tris × visible instances). */
+  triangles: number;
+  instances: number;
+}
+
 interface Window {
+  /** QA only: per-mesh triangle cost of what is visible right now, largest first. */
+  __THREE_GAME_SCENE_BREAKDOWN__?: () => ThreeGameSceneCostRow[];
   __THREE_GAME_DIAGNOSTICS__?: ThreeGameDiagnostics;
   __THREE_GAME_TEST_HOOKS__?: ThreeGameTestHooks;
 }
