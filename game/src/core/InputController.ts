@@ -24,17 +24,20 @@ export class InputController {
   /** Key codes pressed since the last frame — drives rising edges (jump). */
   private readonly pressEdges = new Set<string>();
 
+  // Space is the handbrake ("dash" in the template's naming). Shift is jump
+  // and must NOT also drive dashDown, or every jump would pull the handbrake.
   private readonly onKeyDown = (event: KeyboardEvent) => {
+    // Ignore OS key-repeat so a held key yields exactly one press edge.
+    if (!event.repeat) this.pressEdges.add(event.code);
     this.keys.add(event.code);
-    this.pressEdges.add(event.code);
-    if (event.code === 'Space' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+    if (event.code === 'Space') {
       this.dashDown = true;
     }
   };
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     this.keys.delete(event.code);
-    if (event.code === 'Space' || event.code === 'ShiftLeft' || event.code === 'ShiftRight') {
+    if (event.code === 'Space') {
       this.dashDown = false;
     }
   };
@@ -111,6 +114,11 @@ export class InputController {
 
   isDashHeld(): boolean {
     return this.dashDown;
+  }
+
+  /** Whether a key (by `KeyboardEvent.code`) is currently held down. */
+  isKeyHeld(code: string): boolean {
+    return this.keys.has(code);
   }
 
   /**

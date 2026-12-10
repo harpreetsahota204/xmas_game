@@ -36,7 +36,25 @@ await page.waitForTimeout(900);
 await page.screenshot({ path: `${outDir}/03-drifting.png` });
 await page.keyboard.up('KeyD');
 await page.keyboard.up('Space');
+
+// Hop, then keep Shift held to glide on Santa magic.
+await page.keyboard.down('ShiftLeft');
+await page.waitForTimeout(700);
+await page.screenshot({ path: `${outDir}/04-glide.png` });
+await page.keyboard.up('ShiftLeft');
+
+// Steer hard into the buildings to exercise wall bounces.
+await page.keyboard.down('KeyA');
+await page.waitForTimeout(2500);
+await page.screenshot({ path: `${outDir}/05-wall.png` });
+await page.keyboard.up('KeyA');
 await page.keyboard.up('KeyW');
+
+const hud = await page.evaluate(() => ({
+  bests: document.querySelector('#bests')?.textContent?.replace(/\s+/g, ' ').trim(),
+  status: document.querySelector('#status-line')?.textContent,
+}));
+console.log(JSON.stringify(hud));
 
 const diagnostics = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__);
 console.log(JSON.stringify({ errors, renderer: diagnostics?.renderer, player: diagnostics?.player }, null, 2));

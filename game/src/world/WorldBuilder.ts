@@ -94,6 +94,12 @@ export interface WorldBuild {
   moonLight: THREE.DirectionalLight;
   /** Sky dome; the Game excludes it from ink edges (the skyline comes from cleared depth). */
   sky: THREE.Mesh;
+  /**
+   * Merged building geometry (world space, identity transform). The physics
+   * layer builds its static collider from this exact mesh, so what you see
+   * is what you hit.
+   */
+  buildingGeometry: THREE.BufferGeometry;
   /** Jump pads placed near the spawn point. */
   ramps: RampPad[];
 }
@@ -120,7 +126,8 @@ export function buildWorld(map: GameMap): WorldBuild {
   group.add(sky);
   group.add(createGround());
   group.add(createRoadMesh(map.roads));
-  group.add(createBuildingsMesh(map.buildings));
+  const buildings = createBuildingsMesh(map.buildings);
+  group.add(buildings);
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
 
@@ -130,7 +137,7 @@ export function buildWorld(map: GameMap): WorldBuild {
   const lights = createLights();
   group.add(lights.hemisphere, lights.moon);
 
-  return { group, moonLight: lights.moon, sky, ramps: pads };
+  return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads };
 }
 
 /** Creates the gradient night-sky dome (unlit shader, ignores fog). */

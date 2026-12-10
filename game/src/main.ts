@@ -14,15 +14,23 @@ const gameCanvas: HTMLCanvasElement = canvas;
 const statusLine = document.querySelector<HTMLElement>('#status-line');
 
 /**
- * Boots the game: fetch the processed OSM slice, then construct and start the
- * Game. Map loading is async, so the HUD ships a "Loading Winnipeg…" state in
- * index.html that either the Game or a failure message replaces.
+ * Boots the game: fetch the processed OSM slice and initialise physics in
+ * parallel, then construct and start the Game.
+ *
+ * PhysicsWorld is loaded with a dynamic import so Rapier (~1.6 MB gzipped,
+ * WASM inlined) lands in its own chunk and downloads alongside map.json
+ * instead of blocking the main bundle's parse. The HUD ships a
+ * "Loading Winnipeg…" state in index.html that either the Game or a failure
+ * message replaces.
  */
 async function boot(): Promise<void> {
   try {
     // BASE_URL-relative so the game works under any static-hosting base path.
-    const map = await loadGameMap(`${import.meta.env.BASE_URL}data/map.json`);
-    const game = new Game(gameCanvas, map);
+    const [map, physics] = await Promise.all([
+      loadGameMap(`${import.meta.env.BASE_URL}data/map.json`),
+      import('./systems/PhysicsWorld').then(({ PhysicsWorld }) => PhysicsWorld.create()),
+    ]);
+    const game = new Game(gameCanvas, map, physics);
     game.start();
 
     if (import.meta.hot) {
@@ -33,7 +41,7 @@ async function boot(): Promise<void> {
   } catch (error) {
     console.error('Failed to start Santa Sleigh Delivery:', error);
     if (statusLine) {
-      statusLine.textContent = 'Failed to load map data — see console.';
+      statusLine.textContent = 'Failed to load — see console.';
     }
   }
 }

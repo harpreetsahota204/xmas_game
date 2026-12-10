@@ -77,26 +77,90 @@ body {
   font-size: 1.08rem;
 }
 
-/* Drift chip: dim at rest, lights up amber while sliding. */
-#drift-chip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 0.78rem;
-  color: rgba(233, 238, 248, 0.55);
-  transition:
-    color 0.15s,
-    border-color 0.15s,
-    box-shadow 0.15s;
+/* Magic gauge: fuels the Santa-magic glide. Glows while gliding. */
+.gauge {
+  width: 96px;
+  height: 8px;
+  margin-top: 6px;
+  border: 1px solid rgba(233, 238, 248, 0.35);
+  background: rgba(233, 238, 248, 0.08);
 }
 
-#drift-chip.active {
-  color: #ffd27a;
-  border-color: rgba(255, 210, 122, 0.8);
+#magic-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #c9a44a, #ffe08a);
+  transform-origin: left center;
+}
+
+#magic-meter.gliding {
+  border-color: rgba(255, 224, 138, 0.85);
   box-shadow:
-    0 0 18px rgba(255, 190, 100, 0.45),
+    0 0 18px rgba(255, 210, 120, 0.5),
     0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+/* Live stunt counter: big, centred, vintage title-card styling. */
+#stunt-live,
+#stunt-banked {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff3d6;
+  text-shadow:
+    2px 2px 0 #1a1410,
+    -1px -1px 0 #1a1410,
+    1px -1px 0 #1a1410,
+    -1px 1px 0 #1a1410;
+}
+
+#stunt-live {
+  top: max(84px, calc(env(safe-area-inset-top) + 72px));
+  font-size: 1.6rem;
+}
+
+#stunt-banked {
+  top: max(124px, calc(env(safe-area-inset-top) + 112px));
+  font-size: 1.1rem;
+  opacity: 0;
+}
+
+#stunt-banked.best {
+  color: #ffd27a;
+}
+
+/* Session bests, top right. */
+#bests {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+  text-transform: uppercase;
+}
+
+#bests div {
+  min-width: 78px;
+  padding: 7px 9px;
+  border: 1px solid rgba(233, 238, 248, 0.2);
+  background: rgba(11, 17, 32, 0.62);
+}
+
+#bests span {
+  display: block;
+  color: rgba(233, 238, 248, 0.62);
+  font-size: 0.62rem;
+}
+
+#bests strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.92rem;
 }
 
 #status-line {
@@ -196,6 +260,11 @@ body {
 
   #controls-hint {
     display: none;
+  }
+
+  #bests {
+    top: auto;
+    bottom: max(150px, env(safe-area-inset-bottom));
   }
 
   #touch-controls {
