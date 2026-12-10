@@ -111,8 +111,10 @@ export interface WorldBuild {
    * is what you hit.
    */
   buildingGeometry: THREE.BufferGeometry;
-  /** Jump pads placed near the spawn point. */
+  /** Jump pads: two on the spawn street plus the extra ramps across the district. */
   ramps: RampPad[];
+  /** Bulbs lining the ramp edges; the Game keeps them out of the ink pass (they are only a few pixels wide). */
+  rampLights: THREE.InstancedMesh;
   /** Ground, roads, sidewalks and snowbanks; call `update(position)` each frame to cull far bank chunks. */
   groundDressing: GroundDressing;
   /** Hand-built Winnipeg landmarks: the Game adds their box colliders and ink exclusions. */
@@ -152,6 +154,13 @@ const RAMP_LIFT_BASE = 14;
 const RAMP_LIFT_PER_SPEED = 0.5;
 const RAMP_LAUNCH_BOOST = 8;
 const RAMP_PLANK_TILT = 0.3;
+/** Christmas bulbs along each ramp edge, so ramps read at night. */
+const RAMP_BULBS_PER_EDGE = 6;
+const RAMP_BULB_RADIUS = 0.2;
+/** Red, green, amber, blue, warm white (sRGB), cycled along each edge. */
+const RAMP_BULB_COLORS = [0xe8352b, 0x2fb85a, 0xffb43a, 0x3d7bff, 0xfff1d0] as const;
+/** Linear-colour gain: pushes the brightest channel past the bloom threshold (1.05). */
+const RAMP_BULB_GAIN = 1.6;
 const RAMP_PLANK_LENGTH = 8;
 const RAMP_PLANK_WIDTH = 5;
 
@@ -182,13 +191,13 @@ export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: 
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
 
-  const { rampGroup, pads } = createRamps(map);
+  const { rampGroup, pads, lights: rampLights } = createRamps(map);
   group.add(rampGroup);
 
   const lights = createLights();
   group.add(lights.hemisphere, lights.moon);
 
-  return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads, houseSites, groundDressing, landmarks };
+  return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads, rampLights, houseSites, groundDressing, landmarks };
 }
 
 /** Creates the gradient night-sky dome (unlit shader, ignores fog). */
@@ -611,14 +620,29 @@ function poseAlongSpawnStreet(map: GameMap, distance: number): StreetPose {
     heading: map.meta.spawnHeading,
   };
 
+  // The spawn vertex is usually a junction shared by several road pieces:
+  // walk the piece (and direction) that best matches the spawn heading.
+  const hx = Math.sin(map.meta.spawnHeading);
+  const hz = -Math.cos(map.meta.spawnHeading);
+  let best: { road: GameMap['roads'][number]; index: number; step: 1 | -1 } | null = null;
+  let bestDot = 0.5;
   for (const road of map.roads) {
     const index = road.points.findIndex(([x, z]) => x === spawnX && z === spawnZ);
     if (index < 0) continue;
+    for (const step of [1, -1] as const) {
+      const next = road.points[index + step];
+      if (!next) continue;
+      const length = Math.hypot(next[0] - spawnX, next[1] - spawnZ);
+      const dot = length > 0 ? ((next[0] - spawnX) * hx + (next[1] - spawnZ) * hz) / length : -1;
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = { road, index, step };
+      }
+    }
+  }
 
-    // Walk forward if the next vertex lies in the heading direction,
-    // otherwise walk backwards along the polyline.
-    const forward = index + 1 < road.points.length;
-    const step = forward ? 1 : -1;
+  if (best) {
+    const { road, index, step } = best;
     let remaining = distance;
     let current = index;
     while (current + step >= 0 && current + step < road.points.length) {
@@ -677,9 +701,9 @@ function rampPoses(map: GameMap): StreetPose[] {
  * Builds the jump ramps (one merged mesh) and their trigger pads.
  *
  * @param map - The map document (spawn meta + roads).
- * @returns The ramp mesh group and the trigger pads.
+ * @returns The ramp mesh group, the trigger pads and the edge bulbs.
  */
-function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } {
+function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[]; lights: THREE.InstancedMesh } {
   const rampGroup = new THREE.Group();
   const pads: RampPad[] = [];
 
@@ -690,8 +714,17 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
   const rampMatrix = new THREE.Matrix4();
   const partMatrix = new THREE.Matrix4();
   const tilt = new THREE.Euler();
+  const poses = rampPoses(map);
+  // Edge bulbs: at deep night the dark wood vanishes, so each plank edge
+  // carries a row of Christmas bulbs (HDR colours just catch the bloom).
+  const bulbGeometry = new THREE.IcosahedronGeometry(RAMP_BULB_RADIUS, 1);
+  const lights = new THREE.InstancedMesh(bulbGeometry, new THREE.MeshBasicMaterial({ color: 0xffffff }), poses.length * RAMP_BULBS_PER_EDGE * 2);
+  lights.name = 'RampLights';
+  const bulbMatrix = new THREE.Matrix4();
+  const bulbColor = new THREE.Color();
+  let bulbIndex = 0;
 
-  for (const pose of rampPoses(map)) {
+  for (const pose of poses) {
     // Three's rotation.y is counter-clockwise; our heading is clockwise.
     rampMatrix.makeRotationY(-pose.heading).setPosition(pose.x, 0, pose.z);
 
@@ -701,6 +734,16 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
     partMatrix.makeRotationFromEuler(tilt.set(RAMP_PLANK_TILT, 0, 0));
     partMatrix.setPosition(0, Math.sin(RAMP_PLANK_TILT) * (RAMP_PLANK_LENGTH / 2), 0);
     parts.push(plankGeometry.clone().applyMatrix4(partMatrix.premultiply(rampMatrix)));
+    // Bulbs on the plank's top edges (partMatrix is now plank -> world).
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < RAMP_BULBS_PER_EDGE; i++) {
+        const along = (i / (RAMP_BULBS_PER_EDGE - 1) - 0.5) * (RAMP_PLANK_LENGTH - 1.2);
+        bulbMatrix.makeTranslation(side * (RAMP_PLANK_WIDTH / 2 - 0.2), 0.2 + RAMP_BULB_RADIUS, along).premultiply(partMatrix);
+        lights.setMatrixAt(bulbIndex, bulbMatrix);
+        lights.setColorAt(bulbIndex, bulbColor.setHex(RAMP_BULB_COLORS[(i + (side > 0 ? 2 : 0)) % RAMP_BULB_COLORS.length]).multiplyScalar(RAMP_BULB_GAIN));
+        bulbIndex++;
+      }
+    }
     // Two supports under the raised (-z) end.
     for (const side of [-1, 1]) {
       partMatrix.makeTranslation(side * 1.8, 0.8, -(RAMP_PLANK_LENGTH / 2 - 0.8));
@@ -729,7 +772,10 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
     ramps.receiveShadow = true;
     rampGroup.add(ramps);
   }
-  return { rampGroup, pads };
+  lights.count = bulbIndex;
+  lights.computeBoundingSphere();
+  rampGroup.add(lights);
+  return { rampGroup, pads, lights };
 }
 
 /**

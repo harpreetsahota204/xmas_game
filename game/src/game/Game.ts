@@ -291,6 +291,7 @@ export class Game {
     // Light-pool decals and glowing bulbs take no ink either.
     for (const object of this.dressing.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
     for (const object of this.world.landmarks.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
+    this.pipeline.setEdgeExcluded(this.world.rampLights, true);
     // Small VFX particles take no ink (it would swallow them; see SleighVfx).
     for (const object of this.vfx.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
     // Beacon light columns are additive volumes: no ink.
