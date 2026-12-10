@@ -31,6 +31,8 @@ export interface RoadSegment {
   class: string;
   /** Road width in metres (already resolved by the pipeline). */
   width: number;
+  /** Street name in English ("" for unnamed ramps/links). */
+  name: string;
   /** Polyline vertices in local metres: `[x, z]`. */
   points: [number, number][];
 }
