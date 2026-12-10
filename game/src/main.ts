@@ -1,4 +1,5 @@
 import './styles.css';
+import { loadSleighModels } from './entities/SleighModels';
 import { Game } from './game/Game';
 import { loadGameMap } from './world/MapData';
 
@@ -14,8 +15,9 @@ const gameCanvas: HTMLCanvasElement = canvas;
 const statusLine = document.querySelector<HTMLElement>('#status-line');
 
 /**
- * Boots the game: fetch the processed OSM slice and initialise physics in
- * parallel, then construct and start the Game.
+ * Boots the game: fetch the processed OSM slice, initialise physics and load
+ * the rig's hero models (sleigh, Rudolph, Santa) in parallel, then construct
+ * and start the Game.
  *
  * PhysicsWorld is loaded with a dynamic import so Rapier (~1.6 MB gzipped,
  * WASM inlined) lands in its own chunk and downloads alongside map.json
@@ -26,11 +28,12 @@ const statusLine = document.querySelector<HTMLElement>('#status-line');
 async function boot(): Promise<void> {
   try {
     // BASE_URL-relative so the game works under any static-hosting base path.
-    const [map, physics] = await Promise.all([
+    const [map, physics, models] = await Promise.all([
       loadGameMap(`${import.meta.env.BASE_URL}data/map.json`),
       import('./systems/PhysicsWorld').then(({ PhysicsWorld }) => PhysicsWorld.create()),
+      loadSleighModels(import.meta.env.BASE_URL),
     ]);
-    const game = new Game(gameCanvas, map, physics);
+    const game = new Game(gameCanvas, map, physics, models);
     game.start();
 
     if (import.meta.hot) {

@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import { disposeObject3D } from '../utils/dispose';
+import {
+  RUDOLPH_LANDMARKS,
+  RUDOLPH_SCALE,
+  SLEIGH_LANDMARKS,
+  SLEIGH_SCALE,
+  SeatedSanta,
+  fitToRig,
+  type SleighModels,
+} from './SleighModels';
 
 /**
  * Santa's rig: Rudolph (the steered "tractor") pulling a free-sliding sleigh
@@ -23,6 +33,12 @@ import * as THREE from 'three';
  *
  * All visual effects (roll, pitch, lean, runner lift, squash, wobble, gallop,
  * glide bob) are computed after the simulation and never feed back into it.
+ *
+ * Models: with {@link SleighModels} the rig shows the hero GLBs (fitted and
+ * posed by `SleighModels.ts`); without them (headless harness, tests) it
+ * builds procedural placeholders. The hero models' character motion (Rudolph's
+ * gallop, Santa's bounce and lean) is stepped at 12 fps — the 1930s "on twos"
+ * cadence — while the rig itself moves smoothly every frame.
  *
  * Conventions: forward is -Z, heading 0 points north (-Z) and increases
  * clockwise seen from above, so forward = (sin h, 0, -cos h),
@@ -369,6 +385,31 @@ const LEG_TUCK_RATE = 8;
 /** Leg tuck angle (rad) during a plain (non-glide) jump. */
 const LEG_TUCK_ANGLE = 0.9;
 
+// --- Hero-model character animation (stepped "on twos") ---
+/** Character pose step (s): poses update 12 times a second, the 1930s "on twos" cadence (DESIGN.md). */
+const POSE_STEP = 1 / 12;
+/**
+ * Cap on the hero stag's gallop rate (Hz). Distance-driven gallop reaches 7 Hz at top speed,
+ * which a 12 fps sampler would alias into a slow backward crawl; 2.4 Hz keeps ≥5 drawings per stride.
+ */
+const MODEL_GALLOP_MAX_HZ = 2.4;
+/** Hero stag gallop body rise at full swing (m). */
+const MODEL_GALLOP_BOB = 0.11;
+/** Hero stag gallop pitch rock at full swing (rad, ≈5°). */
+const MODEL_GALLOP_ROCK = 0.09;
+/** Rump distance behind Rudolph's origin (m): source 0.79 × 1.333. Rocking about the origin would sink it by `this · sin(rock)`. */
+const MODEL_RUDOLPH_REAR_REACH = 1.05;
+/** Nose-up pitch (rad) of the hero stag in a plain jump (stands in for the placeholder's leg tuck). */
+const MODEL_JUMP_PITCH = 0.12;
+/** Fraction of the head lead applied as body yaw on the unrigged hero stag (it has no separate head). */
+const MODEL_HEAD_LEAD_BODY_SHARE = 0.35;
+/** Santa's seat-bounce amplitude at speed (m). */
+const SANTA_BOUNCE = 0.035;
+/** Santa's seat-bounce rate (Hz): runner chatter, sampled on twos. */
+const SANTA_BOUNCE_HZ = 2.5;
+/** Speed (m/s) at which Santa's bounce reaches full amplitude. */
+const SANTA_BOUNCE_FULL_SPEED = 12;
+
 const TWO_PI = Math.PI * 2;
 
 /** Output slots of `Sleigh.bounce` (module-scoped to avoid allocating a result object). */
@@ -470,6 +511,9 @@ export class Sleigh {
    */
   readonly rudolphRoot: THREE.Group;
 
+  /** True when the rig shows the loaded hero models rather than the procedural placeholders. */
+  readonly usesHeroModels: boolean;
+
   private readonly rudolphBody: { position: THREE.Vector3; previous: THREE.Vector3; radius: number };
   private readonly sleighBody: { position: THREE.Vector3; previous: THREE.Vector3; radius: number };
 
@@ -537,11 +581,21 @@ export class Sleigh {
   private legTuck = 0;
   private glideBlend = 0;
   private glideClock = 0;
+  // Hero-model character animation: smooth phases, sampled into stepped poses every POSE_STEP.
+  private poseClock = 0;
+  private modelGallopPhase = 0;
+  private santaBouncePhase = 0;
+  private steppedGallopBob = 0;
+  private steppedGallopRock = 0;
+  private steppedSantaBounce = 0;
+  private steppedSantaLean = 0;
 
   /**
    * @param tuning Optional overrides merged over {@link DEFAULT_SLEIGH_TUNING}.
+   * @param models Loaded hero models (see `loadSleighModels`). The rig takes ownership and
+   *   disposes them; omit for the procedural placeholders (headless harness, tests).
    */
-  constructor(tuning: Partial<SleighTuning> = {}) {
+  constructor(tuning: Partial<SleighTuning> = {}, models?: SleighModels) {
     this.tuning = { ...DEFAULT_SLEIGH_TUNING, ...tuning };
     this.group.name = 'SantaRig';
 
@@ -550,8 +604,9 @@ export class Sleigh {
     this.bodies = [this.rudolphBody, this.sleighBody];
 
     const kit = new ModelKit(this.geometries, this.materials);
-    this.sleighModel = buildSleighModel(kit);
-    this.rudolphModel = buildRudolphModel(kit);
+    this.usesHeroModels = models !== undefined;
+    this.sleighModel = models ? buildHeroSleighModel(kit, models.sleigh, models.santa) : buildSleighModel(kit);
+    this.rudolphModel = models ? buildHeroRudolphModel(kit, models.rudolph) : buildRudolphModel(kit);
     this.harness = buildHarness(kit);
     this.sleighRoot = this.sleighModel.root;
     this.rudolphRoot = this.rudolphModel.root;
@@ -669,6 +724,10 @@ export class Sleigh {
     this.legTuck = 0;
     this.glideBlend = 0;
     this.glideClock = 0;
+    this.poseClock = 0;
+    this.modelGallopPhase = this.santaBouncePhase = 0;
+    this.steppedGallopBob = this.steppedGallopRock = 0;
+    this.steppedSantaBounce = this.steppedSantaLean = 0;
 
     this.syncBodies();
     this.rudolphBody.previous.copy(this.rudolphBody.position);
@@ -812,23 +871,16 @@ export class Sleigh {
     return impact;
   }
 
-  /** Detach from the scene and release every geometry and material the rig created or was given. */
+  /** Detach from the scene and release every geometry, material, texture and skeleton the rig created or was given. */
   dispose(): void {
     this.group.removeFromParent();
-    // Materials may have been swapped (e.g. toonified) after construction: dispose what meshes hold now too.
-    const disposed = new Set<THREE.Material>();
+    // Materials may have been swapped (e.g. toonified) after construction, so free what the meshes hold now
+    // (plus their textures — the hero models' maps), then the kit's originals. Repeat dispose() calls are no-ops.
     this.group.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        const material: THREE.Material | THREE.Material[] = object.material;
-        for (const entry of Array.isArray(material) ? material : [material]) {
-          if (!disposed.has(entry)) {
-            entry.dispose();
-            disposed.add(entry);
-          }
-        }
-      }
+      if (object instanceof THREE.SkinnedMesh) object.skeleton.dispose();
     });
-    for (const material of this.materials) if (!disposed.has(material)) material.dispose();
+    disposeObject3D(this.group);
+    for (const material of this.materials) material.dispose();
     for (const geometry of this.geometries) geometry.dispose();
     this.geometries.length = 0;
     this.materials.length = 0;
@@ -1287,6 +1339,42 @@ export class Sleigh {
     // Glide bob blends in/out so a glide starting or ending never pops.
     this.glideBlend += ((this.gliding ? 1 : 0) - this.glideBlend) * smoothingFactor(GLIDE_BLEND_RATE, dt);
     this.glideClock = THREE.MathUtils.euclideanModulo(this.glideClock + dt, 1000);
+
+    if (this.usesHeroModels) this.updateSteppedPoses(dt, rudolphSpeed);
+  }
+
+  /**
+   * Hero-model character animation "on twos": advance smooth phases every frame,
+   * but only sample them into the applied poses every {@link POSE_STEP} (12 fps).
+   */
+  private updateSteppedPoses(dt: number, rudolphSpeed: number): void {
+    const t = this.tuning;
+    // Gallop phase: speed-driven on the ground but capped (see MODEL_GALLOP_MAX_HZ), paddling in a glide.
+    if (this.grounded) {
+      this.modelGallopPhase += Math.min(rudolphSpeed * t.gallopCyclesPerMetre, MODEL_GALLOP_MAX_HZ) * TWO_PI * dt;
+    } else if (this.gliding) {
+      this.modelGallopPhase += t.glidePaddleFrequency * TWO_PI * dt;
+    }
+    this.modelGallopPhase = THREE.MathUtils.euclideanModulo(this.modelGallopPhase, TWO_PI);
+    this.santaBouncePhase = THREE.MathUtils.euclideanModulo(this.santaBouncePhase + SANTA_BOUNCE_HZ * TWO_PI * dt, TWO_PI);
+
+    this.poseClock += dt;
+    if (this.poseClock < POSE_STEP) return;
+    this.poseClock %= POSE_STEP;
+
+    // Rudolph: body rises once per stride and rocks nose-up/nose-down; a plain jump pitches him nose-up instead.
+    const swing = Math.max(Math.min(rudolphSpeed / GALLOP_FULL_SWING_SPEED, 1), this.glideBlend) * (1 - this.legTuck);
+    const rock = Math.sin(this.modelGallopPhase) * MODEL_GALLOP_ROCK * swing + MODEL_JUMP_PITCH * this.legTuck;
+    this.steppedGallopRock = rock;
+    // Rocking pivots at his ground origin, so lift by what the low end would sink to keep hooves out of the snow.
+    this.steppedGallopBob =
+      Math.abs(Math.sin(this.modelGallopPhase)) * MODEL_GALLOP_BOB * swing + MODEL_RUDOLPH_REAR_REACH * Math.sin(Math.abs(rock));
+
+    // Santa: runner-chatter bounce on the ground, and the counter-lean into the turn through his spine.
+    const bounceScale = this.grounded ? Math.min(this.speed / SANTA_BOUNCE_FULL_SPEED, 1) : 0;
+    this.steppedSantaBounce = Math.abs(Math.sin(this.santaBouncePhase)) * SANTA_BOUNCE * bounceScale;
+    const sleighWobble = this.wobbleAngle(this.sleighWobbleAmp, this.sleighWobbleTime);
+    this.steppedSantaLean = -(this.sleighBodyRoll + this.runnerLift + sleighWobble) * t.santaCounterLean;
   }
 
   /** Push simulation state into the collision bodies and the public `position`. */
@@ -1323,19 +1411,34 @@ export class Sleigh {
     const liftRoll = this.runnerLift + sleighWobble;
     sm.lift.rotation.set(this.sleighPitch, sleighWobble * 0.5, liftRoll);
     // Raise by the amount the lower runner would sink, so it stays on the snow and the other one lifts.
-    sm.lift.position.y = RUNNER_HALF_TRACK * Math.sin(Math.abs(liftRoll));
+    sm.lift.position.y = sm.runnerHalfTrack * Math.sin(Math.abs(liftRoll));
     sm.lift.scale.set(scaleXZ, scaleY, scaleXZ);
     sm.body.rotation.z = this.sleighBodyRoll;
-    // Santa counter-leans against the whole roll, ending up leaning into the turn.
-    sm.santa.rotation.z = -(this.sleighBodyRoll + liftRoll) * t.santaCounterLean;
+    if (sm.seatedSanta) {
+      // The hero sleigh is one mesh (runners included) rolling about its ground centre: raise it by
+      // what the low runner would sink, like the lift group does for runner lift.
+      sm.body.position.y = sm.runnerHalfTrack * Math.sin(Math.abs(this.sleighBodyRoll));
+      // Santa counter-leans through his spine (legs stay seated), on twos.
+      sm.seatedSanta.setPose(this.steppedSantaLean, this.steppedSantaBounce);
+    } else {
+      // Santa counter-leans against the whole roll, ending up leaning into the turn.
+      sm.santa.rotation.z = -(this.sleighBodyRoll + liftRoll) * t.santaCounterLean;
+    }
 
     // --- Rudolph ---
     rm.root.position.set(this.rx, this.height + bobRudolph, this.rz);
     rm.root.rotation.y = -this.rHeading;
     const rudolphWobble = this.wobbleAngle(this.rudolphWobbleAmp, this.rudolphWobbleTime);
-    rm.lean.rotation.set(this.rudolphPitch, rudolphWobble * 0.5, this.rudolphLean + rudolphWobble);
+    // The unrigged hero stag has no head pivot: a share of the head lead turns his whole body instead.
+    const bodyLead = rm.head ? 0 : this.headLead * MODEL_HEAD_LEAD_BODY_SHARE;
+    rm.lean.rotation.set(this.rudolphPitch, rudolphWobble * 0.5 + bodyLead, this.rudolphLean + rudolphWobble);
     rm.lean.scale.set(scaleXZ, scaleY, scaleXZ);
-    rm.head.rotation.y = this.headLead;
+    if (rm.head) rm.head.rotation.y = this.headLead;
+    if (rm.gait) {
+      // Stepped gallop (12 fps samples from updateSteppedPoses); nose-up = +X rotation for a -Z-facing actor.
+      rm.gait.position.y = this.steppedGallopBob;
+      rm.gait.rotation.x = this.steppedGallopRock;
+    }
     const swing = t.gallopLegSwing * Math.max(Math.min(Math.hypot(this.rvx, this.rvz) / GALLOP_FULL_SWING_SPEED, 1), this.glideBlend);
     for (let i = 0; i < rm.legs.length; i++) {
       const leg = rm.legs[i];
@@ -1427,6 +1530,10 @@ interface SleighModel {
   traceAnchors: readonly [THREE.Object3D, THREE.Object3D];
   /** Santa's hands where the reins start: [left, right]. */
   reinAnchors: readonly [THREE.Object3D, THREE.Object3D];
+  /** Lateral offset (m) of each runner from the centre line; the roll pivots' sink compensation. */
+  runnerHalfTrack: number;
+  /** The posed hero Santa (bone-driven lean/bounce), or null for the placeholder (group lean). */
+  seatedSanta: SeatedSanta | null;
 }
 
 /**
@@ -1512,7 +1619,7 @@ function buildSleighModel(kit: ModelKit): SleighModel {
     kit.anchor(santa, 0.3, 1.02 + sy, -0.38, 'reinAnchorR'),
   ] as const;
 
-  return { root, lift, body, santa, traceAnchors, reinAnchors };
+  return { root, lift, body, santa, traceAnchors, reinAnchors, runnerHalfTrack: RUNNER_HALF_TRACK, seatedSanta: null };
 }
 
 /** Animated parts of Rudolph's model. Local -Z is forward; origin = ground point under his centre. */
@@ -1521,10 +1628,12 @@ interface RudolphModel {
   root: THREE.Group;
   /** Lean, pitch, wobble and squash. */
   lean: THREE.Group;
-  /** Neck + head pivot (at the shoulders), yawed to lead the turn. */
-  head: THREE.Group;
-  /** Hip/shoulder pivots: [front-left, front-right, back-left, back-right]. */
+  /** Neck + head pivot (at the shoulders), yawed to lead the turn; null on the unrigged hero stag. */
+  head: THREE.Group | null;
+  /** Hip/shoulder pivots: [front-left, front-right, back-left, back-right]; empty on the hero stag. */
   legs: readonly THREE.Group[];
+  /** Hero stag only: stepped gallop bob/rock pivot under `lean`; null for the placeholder (leg swing instead). */
+  gait: THREE.Group | null;
   /** Harness attachment at his flanks: [left, right]. */
   traceAnchors: readonly [THREE.Object3D, THREE.Object3D];
   /** Rein attachment at his head: [left, right]. */
@@ -1590,7 +1699,102 @@ function buildRudolphModel(kit: ModelKit): RudolphModel {
     kit.anchor(head, 0.12, 0.3, -0.2, 'reinAnchorR'),
   ] as const;
 
-  return { root, lean, head, legs, traceAnchors, reinAnchors };
+  return { root, lean, head, legs, gait: null, traceAnchors, reinAnchors };
+}
+
+// =============================================================================
+// Hero models (loaded GLBs, fitted and posed by SleighModels.ts)
+// =============================================================================
+
+/**
+ * Wrap the loaded sleigh and Santa in the {@link SleighModel} hierarchy.
+ *
+ * The sleigh is a single mesh (runners included), so it rides in `body` and
+ * rolls with it; `body` pivots at the ground centre (see `syncModel`). Santa
+ * sits at the seat: the `santa` group sits at the seat-back/cushion corner.
+ */
+function buildHeroSleighModel(kit: ModelKit, sleighSource: THREE.Object3D, santaSource: THREE.Object3D): SleighModel {
+  const root = new THREE.Group();
+  root.name = 'sleigh';
+  const lift = new THREE.Group();
+  lift.name = 'sleighLift';
+  root.add(lift);
+  const body = new THREE.Group();
+  body.name = 'sleighBody';
+  lift.add(body);
+
+  // 3.0 m long, facing -Z, runners on y = 0 (SLEIGH_SCALE = 3.0 / 2.32 source length).
+  const sleighMesh = fitToRig(sleighSource, SLEIGH_SCALE);
+  sleighMesh.name = 'sleighModel';
+  body.add(sleighMesh);
+
+  // Seat-back/cushion corner: cushion top 0.905 m, back face 0.32 m forward of the sleigh centre.
+  const santa = new THREE.Group();
+  santa.name = 'santa';
+  santa.position.set(0, SLEIGH_LANDMARKS.seatY, SLEIGH_LANDMARKS.seatBackZ);
+  body.add(santa);
+  const seated = new SeatedSanta(santaSource);
+  seated.object.position.copy(SeatedSanta.hipsOffsetFromSeat);
+  santa.add(seated.object);
+
+  const trace = SLEIGH_LANDMARKS.traceAnchor;
+  const traceAnchors = [
+    kit.anchor(body, -trace.x, trace.y, trace.z, 'traceAnchorL'),
+    kit.anchor(body, trace.x, trace.y, trace.z, 'traceAnchorR'),
+  ] as const;
+
+  return {
+    root,
+    lift,
+    body,
+    santa,
+    traceAnchors,
+    reinAnchors: seated.hands,
+    runnerHalfTrack: SLEIGH_LANDMARKS.runnerHalfTrack,
+    seatedSanta: seated,
+  };
+}
+
+/**
+ * Wrap the loaded stag in the {@link RudolphModel} hierarchy and give him his
+ * glowing red nose. The stag is unrigged, so the gallop is a stepped bob/rock
+ * of the whole body (`gait`) instead of leg swings.
+ */
+function buildHeroRudolphModel(kit: ModelKit, source: THREE.Object3D): RudolphModel {
+  const root = new THREE.Group();
+  root.name = 'rudolph';
+  const lean = new THREE.Group();
+  lean.name = 'rudolphLean';
+  root.add(lean);
+  const gait = new THREE.Group();
+  gait.name = 'rudolphGait';
+  lean.add(gait);
+
+  // 2.1 m nose-to-tail, facing -Z, hooves on y = 0 (RUDOLPH_SCALE = 2.1 / 1.576 source length).
+  const stag = fitToRig(source, RUDOLPH_SCALE);
+  stag.name = 'rudolphModel';
+  gait.add(stag);
+
+  // The nose: emissive intensity > 1 so the post-process bloom picks it up at night. Centred just
+  // behind the measured snout tip so most of the sphere pokes out in front of the muzzle.
+  const noseMat = kit.material({ color: '#ff2a2a', emissive: '#ff1a1a', emissiveIntensity: 3, roughness: 0.3 });
+  const tip = RUDOLPH_LANDMARKS.noseTip;
+  const radius = RUDOLPH_LANDMARKS.noseRadius;
+  kit.mesh(gait, kit.geometry(new THREE.SphereGeometry(radius, 12, 10)), noseMat, tip.x, tip.y, tip.z - radius * 0.3, 'nose');
+
+  const trace = RUDOLPH_LANDMARKS.traceAnchor;
+  const traceAnchors = [
+    kit.anchor(gait, -trace.x, trace.y, trace.z, 'traceAnchorL'),
+    kit.anchor(gait, trace.x, trace.y, trace.z, 'traceAnchorR'),
+  ] as const;
+  const rein = RUDOLPH_LANDMARKS.reinCentre;
+  const spacing = RUDOLPH_LANDMARKS.reinHalfSpacing;
+  const reinAnchors = [
+    kit.anchor(gait, rein.x - spacing, rein.y, rein.z, 'reinAnchorL'),
+    kit.anchor(gait, rein.x + spacing, rein.y, rein.z, 'reinAnchorR'),
+  ] as const;
+
+  return { root, lean, head: null, legs: [], gait, traceAnchors, reinAnchors };
 }
 
 /** World-space straps between the two actors. */

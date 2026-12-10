@@ -3,6 +3,7 @@ import { InputController } from '../core/InputController';
 import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
+import type { SleighModels } from '../entities/SleighModels';
 import { CartoonNoirPipeline } from '../render/CartoonNoirPipeline';
 import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
@@ -20,7 +21,7 @@ import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
  * Twilight haze, colour-matched to the sky horizon (WorldBuilder's dome) so
  * distant blocks dissolve into the sky like a painted backdrop.
  */
-const FOG_COLOR = 0x56688a;
+const FOG_COLOR = 0x45597c;
 const FOG_NEAR = 120;
 const FOG_FAR = 650;
 
@@ -56,7 +57,7 @@ export class Game {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.5, 3000);
   private readonly input: InputController;
-  private readonly sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING);
+  private readonly sleigh: Sleigh;
   private readonly chaseCamera: ChaseCamera;
   private readonly hud = new Hud();
   private readonly stunts = new StuntTracker();
@@ -102,12 +103,15 @@ export class Game {
    * @param map - Processed OSM slice.
    * @param physics - Initialised static-world physics (Rapier); the Game
    *   registers the building colliders and owns stepping it.
+   * @param models - Loaded hero models for the rig; the Sleigh takes ownership.
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     map: GameMap,
     private readonly physics: PhysicsWorld,
+    models: SleighModels,
   ) {
+    this.sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING, models);
     this.renderer = createRenderer(canvas);
     this.renderer.toneMappingExposure = this.tuning.exposure;
     // Cartoon-noir frame: colour pass → normal/depth prepass → ink + grade.
@@ -143,6 +147,11 @@ export class Game {
     this.sleigh.sleighRoot.add(this.sleighGlow);
     this.scene.add(this.sleigh.group);
     this.chaseCamera = new ChaseCamera(this.camera);
+    // Spring arm: the camera pulls in front of buildings instead of clipping
+    // into them (Rapier sphere sweep from the sleigh to the camera).
+    this.chaseCamera.setOcclusionTest(
+      (from, to, radius) => this.physics.sweepSphere(from, to, radius)?.fraction ?? null,
+    );
     this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
 
     // Ambience.
