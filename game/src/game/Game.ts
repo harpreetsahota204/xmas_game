@@ -10,7 +10,7 @@ import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
 import type { PhysicsWorld } from '../systems/PhysicsWorld';
-import { SfxSynth } from '../systems/SfxSynth';
+import { SoundEffects } from '../systems/SoundEffects';
 import { StuntTracker } from '../systems/StuntTracker';
 import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
@@ -66,7 +66,7 @@ export class Game {
   private readonly chaseCamera: ChaseCamera;
   private readonly hud = new Hud();
   private readonly stunts = new StuntTracker();
-  private readonly sfx = new SfxSynth();
+  private readonly sfx = new SoundEffects(import.meta.env.BASE_URL);
   /** Elapsed time (s) before which no new popup/sound is announced. */
   private nextAnnounceAt = 0;
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.

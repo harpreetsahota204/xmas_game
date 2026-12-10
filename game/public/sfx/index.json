@@ -1,0 +1,25 @@
+{
+  "ride": [
+    "ride-1.mp3",
+    "ride-2.mp3",
+    "ride-3.mp3",
+    "ride-4.mp3"
+  ],
+  "stunt1": [
+    "stunt1-1.mp3",
+    "stunt1-2.mp3"
+  ],
+  "stunt2": [
+    "stunt2-1.mp3",
+    "stunt2-2.mp3"
+  ],
+  "stunt3": [
+    "stunt3-1.mp3"
+  ],
+  "best": [
+    "best-1.mp3"
+  ],
+  "rattle": [
+    "rattle-1.mp3"
+  ]
+}

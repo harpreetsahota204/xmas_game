@@ -1,0 +1,49 @@
+{
+  "$comment": "Sound effects, fetched and processed by scripts/build-sounds.mjs. Every source is a real studio recording from VSCO 2: Community Edition by Versilian Studios (CC0 1.0, https://github.com/sgossner/VSCO-2-CE). Each cue lists one or more takes; the game rotates through takes (round-robin) so repeats never sound identical. maxSeconds caps the length (with a short fade); peakDb is the normalized peak level.",
+  "license": "CC0-1.0",
+  "sourceBase": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/Miscellania%20Raw/Misc%202/",
+  "cues": [
+    {
+      "id": "ride",
+      "use": "Harness bells while driving (50 BPM, quiet)",
+      "takes": ["sleighbell1_hit_1", "sleighbell1_hit_2", "sleighbell1_hit_3", "sleighbell1_hit_quiet"],
+      "maxSeconds": 0.9,
+      "peakDb": -3
+    },
+    {
+      "id": "stunt1",
+      "use": "Nice stunt",
+      "takes": ["sleighbell2_hit_1", "sleighbell2_hit_2"],
+      "maxSeconds": 1.0,
+      "peakDb": -3
+    },
+    {
+      "id": "stunt2",
+      "use": "Great stunt",
+      "takes": ["sleighbell2_hit_loud", "sleighbell1_hit_loud_1"],
+      "maxSeconds": 1.2,
+      "peakDb": -2
+    },
+    {
+      "id": "stunt3",
+      "use": "Santa-stic stunt",
+      "takes": ["sleighbell1_shake1"],
+      "maxSeconds": 1.6,
+      "peakDb": -2
+    },
+    {
+      "id": "best",
+      "use": "Notable new best",
+      "takes": ["sleighbell2_shake1"],
+      "maxSeconds": 2.0,
+      "peakDb": -1.5
+    },
+    {
+      "id": "rattle",
+      "use": "Hard wall hit (layered on the synthesized thud)",
+      "takes": ["sleighbell1_hit_loud_2"],
+      "maxSeconds": 0.9,
+      "peakDb": -4
+    }
+  ]
+}
