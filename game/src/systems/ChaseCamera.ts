@@ -60,6 +60,11 @@ export const DEFAULT_CHASE_CAMERA_TUNING: ChaseCameraTuning = {
 /** Skip projection-matrix rebuilds for FOV changes smaller than this (degrees). */
 const FOV_EPSILON = 1e-3;
 
+/** Extra FOV (degrees) at full Santa-magic boost speed. */
+const BOOST_FOV = 9;
+/** Speed above the full-pull speed (m/s) over which the boost FOV ramps in (21 → 34 m/s). */
+const BOOST_SPEED_RANGE = 13;
+
 /** Peak camera displacement at full trauma, in metres. */
 const SHAKE_MAX_OFFSET = 0.6;
 /** Shake noise frequency (rad/s base); ~25 reads as a sharp jolt, not a sway. */
@@ -113,6 +118,8 @@ export class ChaseCamera {
   private followHeading = 0;
   /** Smoothed 0..1 speed fraction driving distance, height and FOV. */
   private speedFraction = 0;
+  /** Smoothed 0..1 share of the magic-boost speed range (extra FOV). */
+  private boostFraction = 0;
   private initialized = false;
   /**
    * Screen-shake "trauma" 0..1 (Squirrel Eiserloh's model): impacts add
@@ -141,6 +148,7 @@ export class ChaseCamera {
   snapTo(position: THREE.Vector3, heading: number): void {
     this.followHeading = heading;
     this.speedFraction = 0;
+    this.boostFraction = 0;
     this.trauma = 0;
     this.shakeOffset.set(0, 0, 0);
     this.computeIdeal(position, heading, scratchIdealPosition, scratchIdealLook);
@@ -194,8 +202,11 @@ export class ChaseCamera {
     this.resolveOcclusion(targetPosition);
     this.camera.lookAt(this.lookPoint);
 
-    // Stage 4: FOV kick with speed.
-    this.setFov(THREE.MathUtils.lerp(t.minFov, t.maxFov, this.speedFraction));
+    // Stage 4: FOV kick with speed, plus a boost widening above ground top
+    // speed (magic flight) so the extra speed is felt, not just read.
+    const boost = THREE.MathUtils.clamp((Math.abs(speed) - t.speedForFullPull) / BOOST_SPEED_RANGE, 0, 1);
+    this.boostFraction += (boost - this.boostFraction) * smoothingAlpha(t.speedSmoothing, dt);
+    this.setFov(THREE.MathUtils.lerp(t.minFov, t.maxFov, this.speedFraction) + BOOST_FOV * this.boostFraction);
 
     // Stage 5: impact shake, layered on after aiming so the jolt reads as
     // the camera being knocked, not the target moving.

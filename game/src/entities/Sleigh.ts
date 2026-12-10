@@ -119,6 +119,14 @@ export interface SleighTuning {
   /** Throttle authority in the air, as a fraction of ground acceleration (0..1). */
   airThrottleFactor: number;
   /**
+   * Santa-magic flight speed (m/s): while gliding with throttle held the rig
+   * accelerates past ground top speed up to this. The boost is the payoff for
+   * spending Christmas Spirit (playtest round 4: "flying should be faster").
+   */
+  glideMaxSpeed: number;
+  /** Forward acceleration while gliding with throttle (m/s²). */
+  glideAcceleration: number;
+  /**
    * Airborne "magic tow" rate (1/s): how fast the sleigh is pulled into line
    * directly behind Rudolph while airborne. High = no trailing swing in the
    * air (playtest: the sleigh lagging the deer mid-air felt wrong).
@@ -286,6 +294,8 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   airSteerFactor: 1.0, // playtest: magic makes the air easier to steer, not harder
   airLateralGrip: 6, // ~0.17 s for the flight path to follow Rudolph's nose
   airThrottleFactor: 0.5,
+  glideMaxSpeed: 34, // ~122 km/h vs 79 km/h on the ground (+55%)
+  glideAcceleration: 9, // ~1.3 s from ground top speed to full magic speed
   airAlignRate: 40, // sleigh locks in line behind Rudolph within ~0.1 s of takeoff and tracks his turns
 
   sleighGrip: 2.6,
@@ -1032,8 +1042,13 @@ export class Sleigh {
         vF *= scale;
         vL *= scale;
       }
-      if (throttle > 0 && vF < t.maxSpeed) {
-        vF = Math.min(t.maxSpeed, vF + t.acceleration * t.airThrottleFactor * throttle * h);
+      if (throttle > 0) {
+        // Gliding is Santa-magic flight: faster than the ground allows. On
+        // landing, the ground drive bleeds the extra speed off at the coast
+        // rate (~3 s), so a glide carries a burst of speed into the street.
+        const cap = this.gliding ? t.glideMaxSpeed : t.maxSpeed;
+        const accel = this.gliding ? t.glideAcceleration : t.acceleration * t.airThrottleFactor;
+        if (vF < cap) vF = Math.min(cap, vF + accel * throttle * h);
       }
       this.rvx = vF * sinH + vL * cosH;
       this.rvz = -vF * cosH + vL * sinH;
