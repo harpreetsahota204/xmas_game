@@ -1,9 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import type { CollisionBody } from '../entities/Sleigh';
 import { disposeObject3D } from '../utils/dispose';
 import type { GameMap, RoadSegment } from './MapData';
 import { DEFAULT_YETI_OPTIONS, Yeti, type YetiPath } from '../entities/Yeti';
-import type { HouseSite } from './HouseSites';
+import { BreakableProps, type BreakableKind, type BreakableLayer, type BreakStyle } from './BreakableProps';
+import type { HouseCollider, HouseSite } from './HouseSites';
+import { landmarkPlacements } from './Landmarks';
+import { DEFAULT_YETI_RIDER_OPTIONS, RIDER_BUMP_SPEED_LOSS, YetiRiders, type RiderBump } from './YetiRiders';
 import {
   CellGrid,
   cellKey,
@@ -57,6 +62,14 @@ import type { PropKit, PropModel, PropPart } from './PropKit';
 
 /** Chunk edge (m): ~a downtown block pair; small enough that off-screen chunks cull. */
 const CHUNK_SIZE = 250;
+/**
+ * Draw radius (m) of the pooled far pine and cottage proxies: at night in
+ * the 650 m fog a pine beyond ~500 m is gone; a cottage roof holds a little longer.
+ */
+const PINE_POOL_RADIUS = 500;
+const COTTAGE_POOL_RADIUS = 600;
+/** Far cottages' lit windows (m): panes are ~2 px beyond this; the warm dots fade into the fog. */
+const COTTAGE_WINDOW_RADIUS = 220;
 /** Chunks farther than this from the sleigh are hidden: the fog is opaque by 650 m. */
 const PROP_VIEW_DISTANCE = 680;
 /** Street furniture chunks hide beyond this (m): a 4.5 m post is ~10 px and half-fogged there. */
@@ -170,8 +183,8 @@ const PINE_BUILDING_CLEARANCE = 2.5;
 
 /** Snowmen: parks of at least this area (m²) within this distance of spawn get 1–2. */
 const SNOWMAN_MIN_PARK_AREA = 1500;
-const SNOWMAN_PARK_RADIUS = 1500;
-const SNOWMAN_CAP = 14;
+const SNOWMAN_PARK_RADIUS = 2200;
+const SNOWMAN_CAP = 30;
 
 /** Mailboxes at a random subset of downtown intersections. */
 const MAILBOX_RADIUS = 600;
@@ -221,17 +234,17 @@ const RINK_RESERVED_RADIUS = 22;
 // ---- Cottages (real houses on small OSM lots; see HouseSites.ts) -----------
 
 /**
- * Cottage LOD rings. Full detail (~4.6k tris, shadows) for the nearest 4
+ * Cottage LOD rings. Full detail (~4.6k tris, shadows) for the nearest 3
  * within 45 m — the houses beside the sleigh;
- * the ~1.3k-tri mid model for the next 16 within 110 m (no shadow pass:
+ * the ~1.3k-tri mid model for the next 10 within 95 m (no shadow pass:
  * mid houses are ≥ 1 block away, where the moon shadow is a few pixels);
  * the 16-tri gable proxy beyond, out to the fog, its lit windows (un-inked)
  * only within DETAIL_VIEW_DISTANCE.
  */
-const COTTAGE_NEAR_COUNT = 4;
+const COTTAGE_NEAR_COUNT = 3;
 const COTTAGE_NEAR_RADIUS = 45;
-const COTTAGE_MID_COUNT = 16;
-const COTTAGE_MID_RADIUS = 110;
+const COTTAGE_MID_COUNT = 10;
+const COTTAGE_MID_RADIUS = 95;
 
 // ---- The Forks: Santa's stable corner + ice fishing on the river -----------
 
@@ -293,27 +306,91 @@ const SIGNPOST_HEADING_COS = 0.7;
 
 /** Igloo houses (6 × 6 m with their snow apron): one per big park near the centre. */
 const IGLOO_MIN_PARK_AREA = 4000;
-const IGLOO_PARK_RADIUS = 1800;
-const IGLOO_CAP = 8;
+const IGLOO_PARK_RADIUS = 2000;
+const IGLOO_CAP = 24;
 /** Realistic snowmen (1.6 m): one per park, near a path or street so drivers see them. */
 const REAL_SNOWMAN_MIN_PARK_AREA = 1200;
 const REAL_SNOWMAN_PARK_RADIUS = 2000;
-const REAL_SNOWMAN_CAP = 14;
+const REAL_SNOWMAN_CAP = 30;
 /** Yeti loop: radius (m) and the clearance its park clearing needs (m). */
 const YETI_LOOP_RADIUS = 8;
 const YETI_CLEAR_RADIUS = 13;
-/** Yeti park must be at least this big (m²) and within this distance of spawn (m). */
+/** Yeti parks must be at least this big (m²) and within this distance of spawn (m). */
 const YETI_MIN_PARK_AREA = 2500;
-const YETI_PARK_RADIUS = 1200;
+const YETI_PARK_RADIUS = 1600;
+/** Walking yetis (playtest: "a couple of yetis walking around here and there"), at least this far apart (m). */
+const YETI_COUNT = 4;
+const YETI_SPACING = 220;
+/** Yetis riding snowmobiles round the streets (see YetiRiders). */
+const RIDER_COUNT = 5;
+
+// ---- More of everything (playtest round 5: "more trees, homes, sign posts…") --
+
+/** Cottage jitter: ± yaw (rad) and up to this share smaller than the fitted lot. */
+const COTTAGE_YAW_JITTER = 0.05;
+const COTTAGE_SCALE_SHRINK = 0.05;
+/**
+ * Cottage wall paints (sRGB): muted 1930s festive colours — barn red,
+ * cream, butter yellow, sage, powder blue, and the model's own fir green
+ * (weighted double so the original still leads).
+ */
+const COTTAGE_PAINTS = [0x2e5e45, 0x2e5e45, 0x9a4034, 0xd8c9a3, 0xd3b25c, 0x84966c, 0x7d9cb8, 0xa8645a];
+/** Set-piece search: streets walked, station spacing (m), kerb gap (m), spawn distance window (m). */
+const SETPIECE_CLASSES = new Set(['residential', 'unclassified', 'tertiary', 'secondary', 'primary']);
+const SETPIECE_STATION = 30;
+const SETPIECE_KERB_GAP = 3;
+const SETPIECE_MIN_SPAWN = 200;
+const SETPIECE_MAX_SPAWN = 1500;
+/** Set pieces keep this far (m) from each other, from cottages (beyond their radius) and from landmarks. */
+const SETPIECE_SPACING = 280;
+const SETPIECE_HOME_GAP = 6;
+const SETPIECE_LANDMARK_GAP = 45;
+/** Extra Christmas market clusters: count, clear radius (m), tree height (m), stall bearings (rad from the road side). */
+const MARKET_CLUSTER_CAP = 5;
+const MARKET_CLEAR_RADIUS = 13;
+const MARKET_CLUSTER_TREE_HEIGHT = 5.5;
+const MARKET_CLUSTER_STALL_ANGLES = [1.15, -1.15, 2.4, -2.4];
+/** Cluster nutcrackers: 0.4 m source × 7 = 2.8 m guards either side of the market's road opening. */
+const MARKET_CLUSTER_NUTCRACKER_SCALE = 7;
+/** Extra stable corners (with hay bales, a display sleigh and a sack). */
+const EXTRA_STABLE_CAP = 3;
+/** Gift sack scale: the 0.9 m source → a 1.1 m sack. */
+const SACK_SCALE = 1.2;
+/** Corner signposts: chance per intersection, cap, radius from spawn (m), distance from the crossing (m), scale (2.9 m). */
+const SIGNPOST_CHANCE = 0.28;
+const SIGNPOST_CAP = 48;
+const SIGNPOST_RADIUS = 1400;
+const SIGNPOST_CORNER_DISTANCE = 9.5;
+const CORNER_SIGNPOST_SCALE = 1;
+/** Verge pines along streets: classes, station spacing (m), acceptance, setback past the kerb (m) + jitter, caps. */
+const VERGE_PINE_CLASSES = new Set(['residential', 'unclassified', 'tertiary', 'secondary']);
+const VERGE_PINE_SPACING = 21;
+const VERGE_PINE_ACCEPT = 0.3;
+const VERGE_PINE_SETBACK = 4;
+const VERGE_PINE_SETBACK_JITTER = 4;
+const VERGE_PINE_MIN_SPAWN = 150;
+const VERGE_PINE_MAX_SPAWN = 1500;
+const VERGE_PINE_HOME_GAP = 7;
+const VERGE_PINE_CAP = 450;
+/** Yard dressing per cottage: decorated tree beside the porch, snowman in the front yard. */
+const YARD_TREE_CHANCE = 0.12;
+const YARD_TREE_HEIGHT = 2.9;
+const YARD_TREE_CAP = 160;
+const YARD_SNOWMAN_CHANCE = 0.07;
+const YARD_SNOWMAN_CAP = 120;
+/** Igloo villages: one igloo per this much park (m²), at most this many per park, this far apart (m). */
+const IGLOO_AREA_PER = 15000;
+const IGLOO_PER_PARK_MAX = 3;
+const IGLOO_SPACING = 12;
 
 // ---- Parked vehicles on residential kerbs ------------------------------------
 
 /** Kerbside stations every this many metres along residential streets. */
 const PARKED_SPACING = 55;
 /** Chance a station gets a snowmobile / a plow, and global caps. */
-const SNOWMOBILE_CHANCE = 0.22;
+const SNOWMOBILE_CHANCE = 0.3;
 const PLOW_CHANCE = 0.07;
-const SNOWMOBILE_CAP = 40;
+const SNOWMOBILE_CAP = 90;
 const PLOW_CAP = 14;
 /** Gap (m) between the road edge and the vehicle's street-side flank: parked at the kerb, off the lane. */
 const PARKED_KERB_GAP = 0.35;
@@ -351,9 +428,9 @@ const HALO_NEAR_SHOW = 9;
 const LAMP_LIGHT_COUNT = 6;
 const LAMP_LIGHT_COLOR = 0xffc477;
 /** Candela: ~1 lux on the snow under a 4 m head, ~2 on a wall 3 m away (moon key is 1.7). */
-const LAMP_LIGHT_INTENSITY = 16;
+const LAMP_LIGHT_INTENSITY = 22;
 /** Light reach (m) with physical decay 2. */
-const LAMP_LIGHT_DISTANCE = 14;
+const LAMP_LIGHT_DISTANCE = 18;
 /** Lights fade out between these sleigh distances (m) so reassignment never pops. */
 const LAMP_LIGHT_FULL = 16;
 const LAMP_LIGHT_FADE = 32;
@@ -377,8 +454,10 @@ export interface DressingStats {
   snowmen: number;
   mailboxes: number;
   stalls: number;
-  /** Cottages standing on converted OSM house lots. */
+  /** Cottages: converted OSM house lots plus infill homes. */
   cottages: number;
+  /** Of which infill homes on open land. */
+  infillCottages: number;
   igloos: number;
   realSnowmen: number;
   nutcrackers: number;
@@ -387,11 +466,21 @@ export interface DressingStats {
   hayBales: number;
   snowmobiles: number;
   plows: number;
-  /** 1 if placed, else 0. */
-  stable: number;
-  displaySleigh: number;
-  signpost: number;
-  yeti: number;
+  stables: number;
+  displaySleighs: number;
+  /** Christmas market clusters beyond Old Market Square. */
+  markets: number;
+  /** Decorated trees (market clusters + yards; Old Market Square's not counted). */
+  xmasTrees: number;
+  sacks: number;
+  signposts: number;
+  /** Walking yetis and snowmobile riders. */
+  yetis: number;
+  riders: number;
+  /** Breakable props by type. */
+  breakable: Record<string, number>;
+  /** Solid set-piece colliders (stalls, stables, …). */
+  colliders: number;
   /** Mesh objects created (upper bound on colour-pass draw calls; most are culled). */
   drawCalls: number;
   /** Total instances across all instanced meshes. */
@@ -409,7 +498,7 @@ export interface LandmarkSpot {
 export interface DressingLandmarks {
   stable: LandmarkSpot | null;
   signpost: LandmarkSpot | null;
-  /** Centre of the yeti's walking loop. */
+  /** Centre of the first yeti's walking loop. */
   yeti: LandmarkSpot | null;
   nutcracker: LandmarkSpot | null;
   fishingKit: LandmarkSpot | null;
@@ -417,15 +506,44 @@ export interface DressingLandmarks {
   realSnowman: LandmarkSpot | null;
   snowmobile: LandmarkSpot | null;
   plow: LandmarkSpot | null;
+  /** First extra market cluster / extra stable / corner signpost / yard tree / infill home. */
+  market: LandmarkSpot | null;
+  extraStable: LandmarkSpot | null;
+  cornerSignpost: LandmarkSpot | null;
+  yardTree: LandmarkSpot | null;
+  infillHome: LandmarkSpot | null;
+  /** Live snowmobile rider positions (updated every frame; QA captures read it). */
+  riders: LandmarkSpot[];
+}
+
+/** One frame's collision outcome from {@link StreetDressing.collide}. */
+export interface DressingHit {
+  /** What was hit: smashed props (by burst style) or a harmless yeti bump. */
+  effect: 'snow' | 'burst' | 'gifts' | 'bump';
+  /** Fraction of the sleigh's speed to remove (0..1). */
+  speedLoss: number;
+  /** Unit ground normal from the prop/yeti toward the sleigh. */
+  normalX: number;
+  normalZ: number;
+  /** Where it happened (prop foot) and the prop height (m). */
+  x: number;
+  z: number;
+  height: number;
+  /** 0..1 strength for shake and sound. */
+  strength: number;
+  /** Props broken this frame (0 for a bump). */
+  count: number;
 }
 
 /**
  * Builds and owns the festive street dressing.
  *
  * Usage (Game): construct before `toonifyScene`, add {@link group} to the
- * scene, register {@link edgeExcluded} with the ink pipeline, call
- * {@link update} every frame with the sleigh position, {@link dispose} on
- * teardown. Takes ownership of the kit's geometries and materials.
+ * scene, register {@link edgeExcluded} with the ink pipeline and
+ * {@link colliders} with the physics world, call {@link update} every frame
+ * with the sleigh position, {@link collide} with the sleigh's collision
+ * spheres, {@link resetProps} on a new shift, {@link dispose} on teardown.
+ * Takes ownership of the kit's geometries and materials.
  */
 export class StreetDressing {
   /** Root of everything the dressing draws (props, lights, decals). */
@@ -436,22 +554,46 @@ export class StreetDressing {
   readonly stats: DressingStats;
   /** Where the set pieces landed (QA captures and tests frame shots with these). */
   readonly landmarks: DressingLandmarks;
+  /**
+   * Solid set pieces (market stalls and trees, stables, display sleighs,
+   * parked plows, festoon-anchor lamps) as static boxes for the physics
+   * world: the sleigh bounces off these like buildings. Everything small is
+   * breakable instead (see {@link collide}).
+   */
+  readonly colliders: readonly HouseCollider[];
 
   private readonly chunks: Chunk[] = [];
   private readonly chunkByKey = new Map<number, Chunk>();
   private readonly layers: PropLayer[] = [];
   private readonly lampLights: THREE.PointLight[] = [];
-  /** The park yeti (one SkinnedMesh), or null if no park had a clearing. */
-  private readonly yeti: Yeti | null;
+  /** Park yetis (one SkinnedMesh each, cloned rig). */
+  private readonly yetis: Yeti[] = [];
+  /** Yetis riding snowmobiles round the streets. */
+  private readonly riders: YetiRiders;
+  /** Knock-over / burst-into-snow props. */
+  private readonly breakables = new BreakableProps();
   /** Lamp head positions, xyz per lamp (light anchors). */
   private readonly lampHeads: Float32Array;
   private readonly lampGrid: CellGrid<number>;
+  /** Per lamp: 1 while knocked over (dark: no halo, pool or light). */
+  private readonly lampBroken: Uint8Array;
+  /** Map-wide halo billboards (slot = lamp index). */
+  private readonly lampHalos: THREE.InstancedMesh | null;
+  /** Per lamp: its light-pool decal mesh, slot and matrix. */
+  private readonly poolMeshes: (THREE.InstancedMesh | undefined)[] = [];
+  private readonly poolSlots: Int32Array;
+  private readonly poolMatrices: Float32Array;
   private readonly poolTexture: THREE.CanvasTexture;
   private lastChunkX = Infinity;
   private lastChunkZ = Infinity;
-  // Scratch for nearest-lamp selection (no per-frame allocation).
+  // Scratch (no per-frame allocation).
   private readonly nearestLamp = new Int32Array(LAMP_LIGHT_COUNT);
   private readonly nearestDistance = new Float32Array(LAMP_LIGHT_COUNT);
+  private readonly lampScratch = new THREE.Matrix4();
+  private readonly bump: RiderBump = { x: 0, z: 0, normalX: 0, normalZ: 0 };
+  private readonly hit: DressingHit = {
+    effect: 'snow', speedLoss: 0, normalX: 0, normalZ: 0, x: 0, z: 0, height: 0, strength: 0, count: 0,
+  };
 
   /**
    * @param map - Processed OSM slice.
@@ -460,8 +602,9 @@ export class StreetDressing {
    * @param viewScale - Multiplier on all chunk view distances and LOD rings
    *   (1 = desktop; the Game passes ~0.55 on the mobile tier, with fog
    *   pulled in to match).
-   * @param houseSites - OSM house lots WorldBuilder left out of the extruded
-   *   buildings; a cottage is instanced on each.
+   * @param houseSites - Cottage sites (converted OSM house lots WorldBuilder
+   *   left out of the extruded buildings, plus infill homes); a cottage is
+   *   instanced on each.
    */
   constructor(map: GameMap, kit: PropKit, private readonly viewScale = 1, houseSites: readonly HouseSite[] = []) {
     this.group.name = 'StreetDressing';
@@ -470,22 +613,25 @@ export class StreetDressing {
     const models = kit.models;
 
     // --- Props (instanced, chunked, near/far LOD) ------------------------------
-    const addLayer = (model: PropModel, placements: Placement[], options: LayerOptions): void => {
-      if (placements.length === 0) return;
+    const addLayer = (model: PropModel, placements: Placement[], options: LayerOptions): PropLayer | null => {
+      if (placements.length === 0) return null;
       const layer = new PropLayer(
         model,
         placements,
         options,
         (x, z, glow) => {
-          const chunk = this.chunkAt(x, z);
-          if (glow && options.farGlowDetail) return chunk.detail;
+          if (glow && options.farGlowDetail) return this.chunkAt(x, z).detail;
           if (options.pooled) return this.group;
+          const chunk = this.chunkAt(x, z);
           return options.detail ? chunk.detail : chunk.props;
         },
         this.group,
+        (options.poolRadius ?? (options.detail ? DETAIL_VIEW_DISTANCE : PROP_VIEW_DISTANCE)) * this.viewScale,
+        (options.poolGlowRadius ?? options.poolRadius ?? (options.detail ? DETAIL_VIEW_DISTANCE : PROP_VIEW_DISTANCE)) * this.viewScale,
       );
       this.layers.push(layer);
       excluded.push(...layer.inkExcluded);
+      return layer;
     };
     // Near-detail budgets: every full-detail instance is drawn up to three
     // times (colour, ink prepass, moon shadow), so a 3,432-tri lamp costs
@@ -496,21 +642,50 @@ export class StreetDressing {
     // line) carries the read. Trees and set pieces stay visible to the fog.
     // Full-detail slot counts scale with the view tier (phones keep the
     // nearest few at full detail; the rest draw as cheap proxies).
+    // Layers new in round 5 (yard/market trees, signposts, sacks, extra
+    // stables) are pooled: one far mesh map-wide instead of one per chunk,
+    // since their proxies are a few dozen triangles and draw calls, not
+    // triangles, are the tighter budget. Pooled far meshes span the map, so
+    // they never cull against the moon's shadow camera: they cast no shadow.
     const near = (count: number): number => Math.max(1, Math.round(count * this.viewScale));
-    addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: near(10), nearRadius: 45 * this.viewScale, detail: true });
-    addLayer(models.pine, plan.pines, { castShadow: true, nearCount: near(10), nearRadius: 50 * this.viewScale, detail: false });
-    addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
-    addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true });
-    addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, detail: true });
+    const lamps = addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: near(10), nearRadius: 45 * this.viewScale, detail: true });
+    // Pines: 4k-tri model with shadows for the nearest few, the 900-tri lod1
+    // (no shadow) a block out, lathe proxies beyond. Far proxies skip the
+    // shadow pass and share one pooled mesh re-packed around the sleigh:
+    // verge pines line most streets, so per-chunk meshes cost a call each.
+    const pines = addLayer(models.pine, plan.pines, {
+      castShadow: true,
+      nearCount: near(4),
+      nearRadius: 35 * this.viewScale,
+      midCount: near(10),
+      midRadius: 100 * this.viewScale,
+      midCastShadow: false,
+      farCastShadow: false,
+      pooled: true,
+      poolRadius: PINE_POOL_RADIUS,
+      detail: false,
+    });
+    const drifts = addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
+    const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
+    const mailboxes = addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, detail: true });
     addLayer(models['xmas-tree'], [plan.marketTree], { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
     // Stalls (7.6k tris each) skip the shadow pass: at night their moon
-    // shadow is invisible under the warm market light anyway.
-    addLayer(models['market-stall'], plan.stalls, { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
+    // shadow is invisible under the warm market light anyway. With the
+    // market clusters there are ~25, so beyond a block they draw as boxes.
+    addLayer(models['market-stall'], plan.stalls, { castShadow: false, nearCount: near(6), nearRadius: 80 * this.viewScale, detail: false, pooled: true });
     addLayer(models['ice-star'], plan.star ? [plan.star] : [], { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
     addLayer(models.rink, [plan.rink], { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
 
     // Cottages: three LOD rings (see COTTAGE_* constants). Far proxies sit
     // in the fog-distance chunks like the extruded houses they replace.
+    // Each house gets its own wall paint (COTTAGE_PAINTS, hashed by position).
+    const paint = new THREE.Color();
+    const tints = new Float32Array(plan.cottages.length * 3);
+    plan.cottages.forEach((cottage, index) => {
+      const pick = Math.floor(hash01(Math.round(cottage.x * 4), Math.round(cottage.z * 4), 251) * COTTAGE_PAINTS.length);
+      paint.setHex(COTTAGE_PAINTS[pick]); // sRGB hex → linear
+      tints.set([paint.r, paint.g, paint.b], index * 3);
+    });
     addLayer(models['elf-cottage'], plan.cottages, {
       castShadow: true,
       nearCount: near(COTTAGE_NEAR_COUNT),
@@ -519,47 +694,89 @@ export class StreetDressing {
       midRadius: COTTAGE_MID_RADIUS * this.viewScale,
       midCastShadow: false,
       farCastShadow: false,
-      farGlowDetail: true,
       farGlowInk: false,
+      // Proxies and lit windows: one pooled mesh each, re-packed around the sleigh.
+      pooled: true,
+      poolRadius: COTTAGE_POOL_RADIUS,
+      poolGlowRadius: COTTAGE_WINDOW_RADIUS,
       detail: false,
+      tints,
     });
-    // Set pieces (one or two each, always full detail; chunk-culled).
-    const single = (placement: Placement | null): Placement[] => (placement ? [placement] : []);
-    addLayer(models['reindeer-stable'], single(plan.stable), { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
-    addLayer(models['display-sleigh'], single(plan.displaySleigh), { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
-    addLayer(models['hay-bale'], plan.hayBales, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
-    addLayer(models.nutcracker, plan.nutcrackers, { castShadow: true, nearCount: 2, nearRadius: 90 * this.viewScale, detail: false });
-    addLayer(models['north-pole-signpost'], single(plan.signpost), { castShadow: true, nearCount: 0, nearRadius: 0, detail: true });
+    // Set pieces: few each, full detail near the sleigh, box/lathe proxies beyond.
+    addLayer(models['reindeer-stable'], plan.stables, { castShadow: true, farCastShadow: false, nearCount: near(2), nearRadius: 90 * this.viewScale, detail: false, pooled: true });
+    addLayer(models['display-sleigh'], plan.displaySleighs, { castShadow: false, nearCount: near(2), nearRadius: 70 * this.viewScale, detail: true, pooled: true });
+    const hay = addLayer(models['hay-bale'], plan.hayBales, { castShadow: false, nearCount: near(6), nearRadius: 60 * this.viewScale, detail: true, pooled: true });
+    const nutcrackers = addLayer(models.nutcracker, plan.nutcrackers, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 90 * this.viewScale, detail: false, pooled: true });
+    const signposts = addLayer(models['north-pole-signpost'], plan.signposts, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 50 * this.viewScale, detail: true, pooled: true });
+    const trees = addLayer(models['xmas-tree'], plan.xmasTrees, { castShadow: true, farCastShadow: false, nearCount: near(1), nearRadius: 30 * this.viewScale, detail: true, pooled: true });
+    const sacks = addLayer(models.sack, plan.sacks, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
     // River camps: a handful of light props, full detail within the detail range.
     addLayer(models['ice-fishing-hole-kit'], plan.fishingKits, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
-    addLayer(models['ice-block'], plan.iceBlocks, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
+    const iceBlocks = addLayer(models['ice-block'], plan.iceBlocks, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
     // Park igloos (3k tris) swap to a dome proxy beyond a block.
-    addLayer(models['igloo-house'], plan.igloos, { castShadow: false, nearCount: near(3), nearRadius: 80 * this.viewScale, detail: false, pooled: true, farGlowInk: false });
+    const igloos = addLayer(models['igloo-house'], plan.igloos, { castShadow: false, nearCount: near(3), nearRadius: 55 * this.viewScale, detail: false, pooled: true, farGlowInk: false });
     // Realistic snowmen and parked vehicles: dozens spread over the map, so
     // near-detail slots + box/lathe proxies like the other street furniture.
     // Pooled: their far proxies share one mesh map-wide (see LayerOptions.pooled).
-    addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(3), nearRadius: 45 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
-    addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
+    const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(3), nearRadius: 45 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
+    const snowmobiles = addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
     addLayer(models['snow-plow'], plan.plows, { castShadow: false, nearCount: near(2), nearRadius: 50 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
 
-    // The yeti: one animated SkinnedMesh walking its park loop.
-    this.yeti = plan.yetiPath ? new Yeti(kit.yeti, plan.yetiPath, { ...DEFAULT_YETI_OPTIONS, viewDistance: DEFAULT_YETI_OPTIONS.viewDistance * this.viewScale }) : null;
-    if (this.yeti) this.group.add(this.yeti.object);
+    // --- Breakable props (see BreakableProps): radius/height in each model's own units ---
+    const kind = (model: PropModel, worldRadius: number, typicalScale: number, speedLoss: number, style: BreakStyle): BreakableKind =>
+      ({ radius: worldRadius / typicalScale, height: model.size.y, speedLoss, style });
+    const lampScale = plan.lamps[0]?.scale ?? 1;
+    this.breakables.register('lamp-post', lamps, kind(models['lamp-post'], 0.35, lampScale, 0.12, 'topple'),
+      (index) => !plan.anchorLamps.has(index), (index, broken) => this.setLampBroken(index, broken));
+    this.breakables.register('pine', pines, kind(models.pine, 0.9, 1, 0.15, 'topple'));
+    this.breakables.register('xmas-tree', trees, kind(models['xmas-tree'], 0.8, YARD_TREE_HEIGHT / models['xmas-tree'].size.y, 0.12, 'topple'),
+      (index) => index >= plan.solidTrees);
+    this.breakables.register('snow-drift', drifts, kind(models['snow-drift'], 1.1, 1, 0.06, 'burst'));
+    this.breakables.register('snowman', snowmen, kind(models.snowman, 0.55, 1, 0.1, 'burst'));
+    this.breakables.register('realistic-snowman', realSnowmen, kind(models['realistic-snowman'], 0.55, 1.15, 0.1, 'burst'));
+    this.breakables.register('mailbox', mailboxes, kind(models.mailbox, 0.4, 1, 0.08, 'topple'));
+    this.breakables.register('signpost', signposts, kind(models['north-pole-signpost'], 0.35, 1, 0.1, 'topple'));
+    this.breakables.register('nutcracker', nutcrackers, kind(models.nutcracker, 0.45, NUTCRACKER_SCALE, 0.15, 'topple'));
+    this.breakables.register('igloo', igloos, kind(models['igloo-house'], 2.7, 1, 0.3, 'burst'));
+    this.breakables.register('snowmobile', snowmobiles, kind(models.snowmobile, 1.0, 1, 0.12, 'topple'));
+    this.breakables.register('sack', sacks, kind(models.sack, 0.5, SACK_SCALE, 0.05, 'gifts'));
+    this.breakables.register('hay-bale', hay, kind(models['hay-bale'], 0.8, 1, 0.1, 'burst'));
+    this.breakables.register('ice-block', iceBlocks, kind(models['ice-block'], 0.6, 1, 0.08, 'burst'));
+    this.breakables.build();
+    this.group.add(this.breakables.group);
+
+    // --- Yetis: walkers in the parks (cloned rig each), riders on the streets ---
+    const yetiOptions = { ...DEFAULT_YETI_OPTIONS, viewDistance: DEFAULT_YETI_OPTIONS.viewDistance * this.viewScale };
+    plan.yetiPaths.forEach((path, index) => {
+      const rig = { scene: index === 0 ? kit.yeti.scene : cloneSkinned(kit.yeti.scene), animations: kit.yeti.animations };
+      const yeti = new Yeti(rig, path, yetiOptions);
+      this.yetis.push(yeti);
+      this.group.add(yeti.object);
+    });
+    this.riders = new YetiRiders(map, kit.riderYeti, models.snowmobile, {
+      ...DEFAULT_YETI_RIDER_OPTIONS,
+      count: RIDER_COUNT,
+      viewDistance: DEFAULT_YETI_RIDER_OPTIONS.viewDistance * this.viewScale,
+    });
+    this.group.add(this.riders.group);
 
     // --- Glow halos: camera-facing additive billboards (lamps + bulbs) ------
     const haloMaterial = createHaloMaterial();
     const haloGeometry = new THREE.PlaneGeometry(1, 1);
-    this.buildLampHalos(plan.lampHeads, haloGeometry, haloMaterial, excluded);
+    this.lampHeads = plan.lampHeads;
+    this.lampBroken = new Uint8Array(plan.lamps.length);
+    this.lampHalos = this.buildLampHalos(plan.lampHeads, haloGeometry, haloMaterial, excluded);
 
     // --- Strung lights: wires (merged per chunk) + bulbs (instanced per chunk) ---
     const bulbCount = this.buildSpans(plan.spans, haloGeometry, haloMaterial, excluded);
 
     // --- Fake light pools under every lamp -----------------------------------
     this.poolTexture = createPoolTexture();
+    this.poolSlots = new Int32Array(plan.lamps.length);
+    this.poolMatrices = new Float32Array(plan.lamps.length * 16);
     this.buildPools(plan.lamps, plan.lampStreetDirs, excluded);
 
     // --- Real light pool: PointLights re-assigned to the nearest lamps -------
-    this.lampHeads = plan.lampHeads;
     this.lampGrid = new CellGrid<number>(LAMP_GRID_CELL);
     for (let i = 0; i < plan.lamps.length; i++) {
       const x = plan.lampHeads[i * 3];
@@ -578,6 +795,13 @@ export class StreetDressing {
     for (const chunk of this.chunks) {
       this.group.add(chunk.props, chunk.detail, chunk.glow);
     }
+
+    // Bolted-down lamps (festoon anchors) are solid instead of breakable.
+    const colliders = [...plan.colliders];
+    for (const lamp of plan.anchorLamps) {
+      colliders.push({ x: plan.lamps[lamp].x, z: plan.lamps[lamp].z, yaw: 0, halfX: 0.3, halfZ: 0.3, height: LAMP_HEIGHT });
+    }
+    this.colliders = colliders;
 
     this.edgeExcluded = excluded;
     let drawCalls = 0;
@@ -600,6 +824,7 @@ export class StreetDressing {
       mailboxes: plan.mailboxes.length,
       stalls: plan.stalls.length,
       cottages: plan.cottages.length,
+      infillCottages: houseSites.filter((site) => site.infill).length,
       igloos: plan.igloos.length,
       realSnowmen: plan.realSnowmen.length,
       nutcrackers: plan.nutcrackers.length,
@@ -608,34 +833,48 @@ export class StreetDressing {
       hayBales: plan.hayBales.length,
       snowmobiles: plan.snowmobiles.length,
       plows: plan.plows.length,
-      stable: plan.stable ? 1 : 0,
-      displaySleigh: plan.displaySleigh ? 1 : 0,
-      signpost: plan.signpost ? 1 : 0,
-      yeti: this.yeti ? 1 : 0,
+      stables: plan.stables.length,
+      displaySleighs: plan.displaySleighs.length,
+      markets: plan.markets.length,
+      xmasTrees: plan.xmasTrees.length,
+      sacks: plan.sacks.length,
+      signposts: plan.signposts.length,
+      yetis: this.yetis.length,
+      riders: RIDER_COUNT,
+      breakable: this.breakables.counts,
+      colliders: colliders.length,
       drawCalls,
       instances,
     };
     const spot = (placement: Placement | null | undefined): LandmarkSpot | null =>
       placement ? { x: placement.x, z: placement.z, yaw: placement.yaw } : null;
+    const infill = houseSites.find((site) => site.infill);
     this.landmarks = {
       stable: spot(plan.stable),
-      signpost: spot(plan.signpost),
-      yeti: plan.yetiPath ? { x: plan.yetiPath.x, z: plan.yetiPath.z, yaw: 0 } : null,
+      signpost: spot(plan.signposts[0]),
+      yeti: plan.yetiPaths[0] ? { x: plan.yetiPaths[0].x, z: plan.yetiPaths[0].z, yaw: 0 } : null,
       nutcracker: spot(plan.nutcrackers[0]),
       fishingKit: spot(plan.fishingKits[0]),
       igloo: spot(plan.igloos[0]),
       realSnowman: spot(plan.realSnowmen[0]),
       snowmobile: spot(plan.snowmobiles[0]),
       plow: spot(plan.plows[0]),
+      market: spot(plan.markets[0]),
+      extraStable: spot(plan.stables[plan.stable ? 1 : 0]),
+      cornerSignpost: spot(plan.signposts[1]),
+      yardTree: spot(plan.xmasTrees[plan.solidTrees]),
+      infillHome: infill ? { x: infill.x, z: infill.z, yaw: infill.yaw } : null,
+      riders: Array.from({ length: RIDER_COUNT }, () => ({ x: 0, z: 0, yaw: 0 })),
     };
   }
 
   /**
    * Per-frame update: chunk visibility by distance, near/mid/far LOD swaps,
-   * the six warm PointLights and the yeti's walk. Allocation-free.
+   * the six warm PointLights, the yetis (walkers and riders) and breakable
+   * debris / respawns. Allocation-free.
    *
    * @param sleighPosition - Current sleigh position (world space).
-   * @param delta - Animation time step (s); 0 freezes the yeti (reduced motion, test states).
+   * @param delta - Animation time step (s); 0 freezes the yetis and debris (reduced motion, test states).
    */
   update(sleighPosition: THREE.Vector3, delta = 0): void {
     const x = sleighPosition.x;
@@ -663,12 +902,84 @@ export class StreetDressing {
 
     for (let i = 0; i < this.layers.length; i++) this.layers[i].update(x, z);
     this.updateLampLights(x, z);
-    this.yeti?.update(delta, x, z);
+    for (let i = 0; i < this.yetis.length; i++) this.yetis[i].update(delta, x, z);
+    this.riders.update(delta, x, z);
+    const riders = this.landmarks.riders;
+    for (let i = 0; i < riders.length; i++) {
+      riders[i].x = this.riders.positions[i * 2];
+      riders[i].z = this.riders.positions[i * 2 + 1];
+    }
+    this.breakables.update(delta, x, z);
+  }
+
+  /**
+   * Tests the sleigh's collision spheres against breakable props (which
+   * smash) and the yetis (a harmless bump: they hop and spin out).
+   *
+   * @param bodies - Sleigh collision spheres (`Sleigh.bodies`).
+   * @param velocityX - Sleigh velocity x (m/s).
+   * @param velocityZ - Sleigh velocity z (m/s).
+   * @returns This frame's outcome (a reused object), or null when nothing was hit.
+   */
+  collide(bodies: readonly CollisionBody[], velocityX: number, velocityZ: number): DressingHit | null {
+    const out = this.hit;
+    const smash = this.breakables.collide(bodies, velocityX, velocityZ);
+    if (smash) {
+      out.effect = smash.effect;
+      out.speedLoss = smash.speedLoss;
+      out.normalX = smash.normalX;
+      out.normalZ = smash.normalZ;
+      out.x = smash.x;
+      out.z = smash.z;
+      out.height = smash.height;
+      out.strength = smash.strength;
+      out.count = smash.count;
+      return out;
+    }
+    for (const body of bodies) {
+      const bottom = body.position.y - body.radius;
+      let bumped = this.riders.collide(body.position.x, body.position.z, bottom, body.radius, this.bump);
+      if (!bumped) {
+        for (const yeti of this.yetis) {
+          if (!yeti.collide(body.position.x, body.position.z, bottom, body.radius)) continue;
+          const dx = body.position.x - yeti.x;
+          const dz = body.position.z - yeti.z;
+          const length = Math.hypot(dx, dz) || 1;
+          this.bump.x = yeti.x;
+          this.bump.z = yeti.z;
+          this.bump.normalX = dx / length;
+          this.bump.normalZ = dz / length;
+          bumped = true;
+          break;
+        }
+      }
+      if (!bumped) continue;
+      out.effect = 'bump';
+      out.speedLoss = RIDER_BUMP_SPEED_LOSS;
+      out.normalX = this.bump.normalX;
+      out.normalZ = this.bump.normalZ;
+      out.x = this.bump.x;
+      out.z = this.bump.z;
+      out.height = 2.4;
+      out.strength = Math.min(1, 0.3 + Math.hypot(velocityX, velocityZ) / 30);
+      out.count = 0;
+      return out;
+    }
+    return null;
+  }
+
+  /** New shift: every knocked-over prop stands again, the yetis start their rounds afresh. */
+  resetProps(): void {
+    this.breakables.reset();
+    this.riders.reset();
+    for (const yeti of this.yetis) yeti.reset();
   }
 
   /** Frees every geometry, material, texture and instance buffer the dressing owns. */
   dispose(): void {
-    this.yeti?.dispose();
+    for (const yeti of this.yetis) yeti.dispose();
+    this.riders.dispose();
+    this.breakables.dispose();
     this.group.traverse((object) => {
       if (object instanceof THREE.InstancedMesh) object.dispose();
       if (object instanceof THREE.PointLight) object.dispose();
@@ -784,34 +1095,56 @@ export class StreetDressing {
     return total;
   }
 
-  /** One InstancedMesh per chunk of warm halo billboards around the lamp glass. */
+  /**
+   * One map-wide InstancedMesh of warm halo billboards around the lamp
+   * glass (slot = lamp index). A halo is 2 triangles and fades out with
+   * camera distance in its shader (HALO_FADE_FAR, inside the fog), so one
+   * draw call for all lamps beats one per chunk; a broken lamp's slot is
+   * collapsed ({@link setLampBroken}).
+   */
   private buildLampHalos(
     heads: Float32Array,
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     excluded: THREE.Object3D[],
-  ): void {
-    const byChunk = new Map<Chunk, number[]>();
-    for (let i = 0; i < heads.length / 3; i++) {
-      const chunk = this.chunkAt(heads[i * 3], heads[i * 3 + 2]);
-      const list = byChunk.get(chunk) ?? [];
-      list.push(i);
-      byChunk.set(chunk, list);
-    }
+  ): THREE.InstancedMesh | null {
+    const count = heads.length / 3;
+    if (count === 0) return null;
     const matrix = new THREE.Matrix4();
-    for (const [chunk, indices] of byChunk) {
-      const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
-      mesh.name = 'LampHalos';
-      indices.forEach((lamp, slot) => {
-        matrix.makeScale(LAMP_HALO_SIZE, LAMP_HALO_SIZE, LAMP_HALO_SIZE);
-        matrix.setPosition(heads[lamp * 3], heads[lamp * 3 + 1], heads[lamp * 3 + 2]);
-        mesh.setMatrixAt(slot, matrix);
-        mesh.setColorAt(slot, LAMP_HALO_COLOR);
-      });
-      mesh.computeBoundingSphere();
-      mesh.renderOrder = 2;
-      chunk.props.add(mesh);
-      excluded.push(mesh);
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
+    mesh.name = 'LampHalos';
+    for (let lamp = 0; lamp < count; lamp++) {
+      mesh.setMatrixAt(lamp, this.haloMatrix(heads, lamp, matrix));
+      mesh.setColorAt(lamp, LAMP_HALO_COLOR);
+    }
+    mesh.computeBoundingSphere();
+    mesh.renderOrder = 2;
+    this.group.add(mesh);
+    excluded.push(mesh);
+    return mesh;
+  }
+
+  /** Halo billboard matrix for one lamp head. */
+  private haloMatrix(heads: Float32Array, lamp: number, out: THREE.Matrix4): THREE.Matrix4 {
+    out.makeScale(LAMP_HALO_SIZE, LAMP_HALO_SIZE, LAMP_HALO_SIZE);
+    return out.setPosition(heads[lamp * 3], heads[lamp * 3 + 1], heads[lamp * 3 + 2]);
+  }
+
+  /** A knocked-over lamp goes dark: halo and light pool hidden, no PointLight assigned. */
+  private setLampBroken(lamp: number, broken: boolean): void {
+    this.lampBroken[lamp] = broken ? 1 : 0;
+    const matrix = this.lampScratch;
+    if (this.lampHalos) {
+      this.lampHalos.setMatrixAt(lamp, broken ? matrix.makeScale(0, 0, 0) : this.haloMatrix(this.lampHeads, lamp, matrix));
+      this.lampHalos.instanceMatrix.needsUpdate = true;
+    }
+    const pool = this.poolMeshes[lamp];
+    if (pool) {
+      const slot = this.poolSlots[lamp];
+      if (broken) matrix.makeScale(0, 0, 0);
+      else matrix.fromArray(this.poolMatrices, lamp * 16);
+      pool.setMatrixAt(slot, matrix);
+      pool.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -850,6 +1183,10 @@ export class StreetDressing {
         const z = lamp.z + streetDirs[lampIndex * 2 + 1] * POOL_STREET_SHIFT;
         matrix.makeTranslation(x, POOL_Y, z);
         mesh.setMatrixAt(slot, matrix);
+        // Remembered so a knocked-over lamp's pool can be hidden and restored.
+        this.poolMeshes[lampIndex] = mesh;
+        this.poolSlots[lampIndex] = slot;
+        matrix.toArray(this.poolMatrices, lampIndex * 16);
       });
       mesh.computeBoundingSphere();
       // Decals draw after the opaque world; they never cast or take shadows.
@@ -873,6 +1210,7 @@ export class StreetDressing {
         if (!cell) continue;
         for (let k = 0; k < cell.length; k++) {
           const lamp = cell[k];
+          if (this.lampBroken[lamp]) continue;
           const dx = this.lampHeads[lamp * 3] - x;
           const dz = this.lampHeads[lamp * 3 + 2] - z;
           const d2 = dx * dx + dz * dz;
@@ -937,6 +1275,14 @@ interface LayerOptions {
    */
   pooled?: boolean;
   /**
+   * Radius (m, before viewScale) within which a pooled layer's far
+   * instances are drawn (default: DETAIL_VIEW_DISTANCE for detail layers,
+   * PROP_VIEW_DISTANCE otherwise).
+   */
+  poolRadius?: number;
+  /** Radius (m, before viewScale) for a pooled layer's far glow parts (default: poolRadius). */
+  poolGlowRadius?: number;
+  /**
    * Put far glow parts in the chunk's detail group (culled at
    * DETAIL_VIEW_DISTANCE): lit windows beyond that are sub-pixel specks,
    * so the proxies carry the silhouette alone out to the fog.
@@ -948,6 +1294,11 @@ interface LayerOptions {
    * skipping the ink prepass saves a draw call per mesh.
    */
   farGlowInk?: boolean;
+  /**
+   * Per-instance colours (linear RGB, 3 per placement) for the model's
+   * {@link PropPart.tintable} parts (the cottage wall paint).
+   */
+  tints?: Float32Array;
 }
 
 /**
@@ -962,6 +1313,14 @@ interface FarSet {
   slot: Int32Array;
   /** Per bucket: one mesh per part. */
   meshes: THREE.InstancedMesh[][];
+  /**
+   * Map-wide pooled set (one bucket): instead of fixed slots, its meshes are
+   * re-packed with the far instances within the layer's pool radius on every
+   * LOD reselect (see PropLayer.packPooled).
+   */
+  pooled: boolean;
+  /** Pooled sets: squared draw radius (m²) around the sleigh. */
+  radius2: number;
 }
 
 /** Spatial chunk: three groups with their own cull distances. */
@@ -995,10 +1354,14 @@ interface Chunk {
  * instance is ever drawn twice. Reselection happens only after the sleigh
  * moves {@link LOD_RESELECT_DISTANCE}.
  */
-class PropLayer {
+class PropLayer implements BreakableLayer {
   private readonly matrices: Float32Array;
   private readonly xs: Float32Array;
   private readonly zs: Float32Array;
+  private readonly scales: Float32Array;
+  /** Per instance: 1 while broken (hidden at every LOD; see BreakableProps). */
+  private readonly broken: Uint8Array;
+  private readonly tints: Float32Array | null;
   /** Far meshes of each chunk bucket; an instance has the same slot in each of its bucket's meshes. */
   private readonly farSets: FarSet[] = [];
   /** Far glow meshes that should skip the ink prepass (see LayerOptions.farGlowInk). */
@@ -1023,16 +1386,21 @@ class PropLayer {
   private readonly scratch = new THREE.Matrix4();
 
   constructor(
-    model: PropModel,
+    readonly model: PropModel,
     placements: Placement[],
     options: LayerOptions,
     chunkGroupAt: (x: number, z: number, glow: boolean) => THREE.Group,
     nearParent: THREE.Group,
+    poolRadius = Infinity,
+    poolGlowRadius = poolRadius,
   ) {
     const count = placements.length;
     this.matrices = new Float32Array(count * 16);
     this.xs = new Float32Array(count);
     this.zs = new Float32Array(count);
+    this.scales = new Float32Array(count);
+    this.broken = new Uint8Array(count);
+    this.tints = options.tints ?? null;
     const lod = model.proxy !== null && options.nearCount > 0;
     const mid = lod && model.lod !== null && (options.midCount ?? 0) > 0;
     this.nearCapacity = lod ? options.nearCount : 0;
@@ -1060,6 +1428,7 @@ class PropLayer {
       this.scratch.toArray(this.matrices, index * 16);
       this.xs[index] = placement.x;
       this.zs[index] = placement.z;
+      this.scales[index] = placement.scale;
     });
 
     // Far layer: body parts (proxy, or the full model) and glow parts each
@@ -1070,7 +1439,8 @@ class PropLayer {
     const farShadow = options.farCastShadow ?? options.castShadow;
     for (const [parts, glow] of [[farBody, false], [farGlow, true]] as const) {
       if (parts.length === 0) continue;
-      const set: FarSet = { bucket: new Int32Array(count), slot: new Int32Array(count), meshes: [] };
+      const radius = glow ? poolGlowRadius : poolRadius;
+      const set: FarSet = { bucket: new Int32Array(count), slot: new Int32Array(count), meshes: [], pooled: false, radius2: radius * radius };
       const buckets = new Map<THREE.Group, number[]>();
       for (let i = 0; i < count; i++) {
         const group = chunkGroupAt(this.xs[i], this.zs[i], glow);
@@ -1091,6 +1461,7 @@ class PropLayer {
           indices.forEach((instance, slot) => {
             this.scratch.fromArray(this.matrices, instance * 16);
             mesh.setMatrixAt(slot, this.scratch);
+            if (mesh.instanceColor && this.tints) mesh.instanceColor.setXYZ(slot, this.tints[instance * 3], this.tints[instance * 3 + 1], this.tints[instance * 3 + 2]);
           });
           mesh.computeBoundingSphere();
           group.add(mesh);
@@ -1098,6 +1469,8 @@ class PropLayer {
           if (glow && options.farGlowInk === false) this.inkExcluded.push(mesh);
         }
         set.meshes.push(meshes);
+        // One map-wide bucket of a layer with LOD tiers: re-packed by distance in update().
+        if (group === nearParent && buckets.size === 1 && lod) set.pooled = true;
       }
       this.farSets.push(set);
     }
@@ -1120,7 +1493,49 @@ class PropLayer {
     const mesh = new THREE.InstancedMesh(part.geometry, part.material, count);
     mesh.castShadow = castShadow && part.kind !== 'glow';
     mesh.receiveShadow = part.kind !== 'glow';
+    // Wall paint per instance (tintable parts only: on others it would tint the whole prop).
+    if (part.tintable && this.tints) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     return mesh;
+  }
+
+  // ---- BreakableLayer ---------------------------------------------------------
+
+  get instanceCount(): number {
+    return this.xs.length;
+  }
+
+  instanceX(index: number): number {
+    return this.xs[index];
+  }
+
+  instanceZ(index: number): number {
+    return this.zs[index];
+  }
+
+  instanceScale(index: number): number {
+    return this.scales[index];
+  }
+
+  instanceMatrix(index: number, out: THREE.Matrix4): void {
+    out.fromArray(this.matrices, index * 16);
+  }
+
+  /**
+   * Hides (or restores) one instance at every level of detail. A broken
+   * instance is skipped by near/mid selection, so the next update drops it
+   * from those tiers too.
+   */
+  setBroken(index: number, broken: boolean): void {
+    if (this.broken[index] === (broken ? 1 : 0)) return;
+    this.broken[index] = broken ? 1 : 0;
+    const promoted = this.promoted.length > 0 && this.promoted[index] !== 0;
+    if (!promoted) {
+      if (broken) this.setFarMatrix(index, this.zeroMatrix);
+      else this.setFarMatrix(index, this.scratch.fromArray(this.matrices, index * 16));
+    }
+    // Force reselection on the next update (drops a broken near/mid instance at once).
+    this.lastX = Infinity;
+    this.lastZ = Infinity;
   }
 
   /** Re-selects the near and mid sets around (x, z) and swaps LODs (allocation-free). */
@@ -1136,6 +1551,7 @@ class PropLayer {
     // thousand points, and only every LOD_RESELECT_DISTANCE metres of travel).
     let found = 0;
     for (let i = 0; i < this.xs.length; i++) {
+      if (this.broken[i]) continue;
       const dx = this.xs[i] - x;
       const dz = this.zs[i] - z;
       const d2 = dx * dx + dz * dz;
@@ -1160,8 +1576,8 @@ class PropLayer {
     for (let j = 0; j < this.promotedCount; j++) {
       const id = this.promotedIds[j];
       if (this.promoted[id] === 1) {
-        this.scratch.fromArray(this.matrices, id * 16);
-        this.setFarMatrix(id, this.scratch);
+        // Dropped back to far: show its far copy again (a broken one stays hidden).
+        this.setFarMatrix(id, this.broken[id] ? this.zeroMatrix : this.scratch.fromArray(this.matrices, id * 16));
         this.promoted[id] = 0;
       }
     }
@@ -1171,6 +1587,44 @@ class PropLayer {
 
     this.fillTier(this.nearMeshes, this.nearIds, nearFound);
     this.fillTier(this.midMeshes, this.midIds, midFound);
+    for (let s = 0; s < this.farSets.length; s++) if (this.farSets[s].pooled) this.packPooled(this.farSets[s], x, z);
+  }
+
+  /**
+   * Re-packs a pooled far set with the instances that are far (not
+   * promoted), standing (not broken) and within the pool radius: a pooled
+   * mesh spans the map, so without this every instance would be drawn
+   * (colour + ink) from anywhere. Allocation-free; runs per LOD reselect.
+   */
+  private packPooled(set: FarSet, x: number, z: number): void {
+    const meshes = set.meshes[0];
+    let count = 0;
+    for (let i = 0; i < this.xs.length; i++) {
+      if (this.broken[i] || this.promoted[i] !== 0) continue;
+      const dx = this.xs[i] - x;
+      const dz = this.zs[i] - z;
+      if (dx * dx + dz * dz > set.radius2) continue;
+      for (let m = 0; m < meshes.length; m++) {
+        const mesh = meshes[m];
+        const array = mesh.instanceMatrix.array as Float32Array;
+        for (let k = 0; k < 16; k++) array[count * 16 + k] = this.matrices[i * 16 + k];
+        if (mesh.instanceColor && this.tints) {
+          const colors = mesh.instanceColor.array as Float32Array;
+          colors[count * 3] = this.tints[i * 3];
+          colors[count * 3 + 1] = this.tints[i * 3 + 1];
+          colors[count * 3 + 2] = this.tints[i * 3 + 2];
+        }
+      }
+      count++;
+    }
+    for (let m = 0; m < meshes.length; m++) {
+      const mesh = meshes[m];
+      mesh.count = count;
+      mesh.visible = count > 0;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
   }
 
   private markPromoted(id: number): void {
@@ -1187,6 +1641,15 @@ class PropLayer {
         const target = j * 16;
         for (let k = 0; k < 16; k++) array[target + k] = this.matrices[source + k];
       }
+      if (mesh.instanceColor && this.tints) {
+        const colors = mesh.instanceColor.array as Float32Array;
+        for (let j = 0; j < count; j++) {
+          colors[j * 3] = this.tints[ids[j] * 3];
+          colors[j * 3 + 1] = this.tints[ids[j] * 3 + 1];
+          colors[j * 3 + 2] = this.tints[ids[j] * 3 + 2];
+        }
+        mesh.instanceColor.needsUpdate = true;
+      }
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere(); // keeps frustum culling valid for the moving set
@@ -1197,6 +1660,7 @@ class PropLayer {
   private setFarMatrix(id: number, matrix: THREE.Matrix4): void {
     for (let s = 0; s < this.farSets.length; s++) {
       const set = this.farSets[s];
+      if (set.pooled) continue; // re-packed by update() (callers force a reselect)
       for (const mesh of set.meshes[set.bucket[id]]) {
         mesh.setMatrixAt(set.slot[id], matrix);
         mesh.instanceMatrix.needsUpdate = true;
@@ -1364,8 +1828,19 @@ interface DressingPlan {
   cottages: Placement[];
   /** Santa's stable corner at The Forks (stable, hay bales, display sleigh). */
   stable: Placement | null;
+  /** Every stable: The Forks one first, then the extra stable corners. */
+  stables: Placement[];
   hayBales: Placement[];
-  displaySleigh: Placement | null;
+  displaySleighs: Placement[];
+  /** Decorated trees: market-cluster centrepieces first ({@link solidTrees} of them), then yard trees. */
+  xmasTrees: Placement[];
+  solidTrees: number;
+  /** Centres of the extra Christmas market clusters. */
+  markets: Placement[];
+  /** Gift sacks at stables and markets. */
+  sacks: Placement[];
+  /** Signposts: the North Pole one on the spawn street first, then corner signposts. */
+  signposts: Placement[];
   /** Ice-fishing spots and cut ice blocks on the frozen river near The Forks. */
   fishingKits: Placement[];
   iceBlocks: Placement[];
@@ -1377,8 +1852,12 @@ interface DressingPlan {
   realSnowmen: Placement[];
   snowmobiles: Placement[];
   plows: Placement[];
-  /** The yeti's walking loop in a downtown park. */
-  yetiPath: YetiPath | null;
+  /** The yetis' walking loops in parks. */
+  yetiPaths: YetiPath[];
+  /** Lamp indices whose lamp top anchors a festoon: bolted down (solid), never knocked over. */
+  anchorLamps: Set<number>;
+  /** Solid set-piece colliders (stalls, stables, display sleighs, plows, market trees, anchor lamps). */
+  colliders: HouseCollider[];
 }
 
 /** A circle that scatter props keep out of (set pieces). */
@@ -1423,8 +1902,55 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   const nearestRoad: [number, number] = [0, 0];
   const stable = planStable(roadIndex, discClear, nearestRoad);
   if (stable) reserved.push({ x: stable.x, z: stable.z, radius: STABLE_CLEAR_RADIUS });
-  const yetiPath = planYetiPath(parks, roadIndex, discClear, fromSpawn);
-  if (yetiPath) reserved.push({ x: yetiPath.x, z: yetiPath.z, radius: YETI_CLEAR_RADIUS });
+  const yetiPaths = planYetiPaths(parks, roadIndex, discClear, fromSpawn);
+  for (const path of yetiPaths) reserved.push({ x: path.x, z: path.z, radius: YETI_CLEAR_RADIUS });
+
+  // ---- Extra set pieces in open land: market clusters and stable corners -----
+  const homes = new PointIndex(SETPIECE_HOME_GAP + MARKET_CLEAR_RADIUS);
+  for (const site of houseSites) homes.add(site.x, site.z);
+  const landmarkSpots = landmarkPlacements(map).filter((spot) => spot.insideBounds);
+  const nearLandmark = (x: number, z: number, radius: number): boolean =>
+    landmarkSpots.some((spot) => Math.hypot(x - spot.x, z - spot.z) < radius);
+  const setPieceSpots: { x: number; z: number }[] = [
+    { x: MARKET_CENTRE.x, z: MARKET_CENTRE.y },
+    { x: RINK_POSITION.x, z: RINK_POSITION.y },
+  ];
+  const findClearings = (radius: number, cap: number, salt: number): Placement[] => {
+    const candidates: { x: number; z: number; yaw: number; key: number }[] = [];
+    map.roads.forEach((road, roadId) => {
+      if (!SETPIECE_CLASSES.has(road.class)) return;
+      walkRoad(road, SETPIECE_STATION / 2, SETPIECE_STATION, (x, z, tx, tz, station) => {
+        for (const side of [1, -1]) {
+          const nx = -tz * side;
+          const nz = tx * side;
+          const offset = road.width / 2 + SETPIECE_KERB_GAP + radius;
+          const cx = x + nx * offset;
+          const cz = z + nz * offset;
+          const distance = fromSpawn(cx, cz);
+          if (distance < SETPIECE_MIN_SPAWN || distance > SETPIECE_MAX_SPAWN) continue;
+          if (roadIndex.surfaceDistance(cx, cz) < radius + 0.5) continue;
+          if (inReserved(cx, cz, radius) || homes.hasWithin(cx, cz, radius + SETPIECE_HOME_GAP)) continue;
+          if (nearLandmark(cx, cz, radius + SETPIECE_LANDMARK_GAP) || !discClear(cx, cz, radius)) continue;
+          candidates.push({ x: cx, z: cz, yaw: Math.atan2(-nx, -nz), key: hash01(roadId, station * 2 + (side > 0 ? 0 : 1), salt) });
+        }
+      });
+    });
+    candidates.sort((a, b) => a.key - b.key);
+    const chosen: Placement[] = [];
+    for (const candidate of candidates) {
+      if (chosen.length >= cap) break;
+      if (setPieceSpots.some((spot) => Math.hypot(spot.x - candidate.x, spot.z - candidate.z) < SETPIECE_SPACING)) continue;
+      // Re-check against set pieces reserved since the scan (markets before stables).
+      if (inReserved(candidate.x, candidate.z, radius)) continue;
+      setPieceSpots.push(candidate);
+      reserved.push({ x: candidate.x, z: candidate.z, radius });
+      chosen.push({ x: candidate.x, y: 0, z: candidate.z, yaw: candidate.yaw, scale: 1 });
+    }
+    return chosen;
+  };
+  if (stable) setPieceSpots.push(stable);
+  const markets = findClearings(MARKET_CLEAR_RADIUS, MARKET_CLUSTER_CAP, 161);
+  const extraStables = findClearings(STABLE_CLEAR_RADIUS + 1, EXTRA_STABLE_CAP, 162);
 
   // ---- Lamps (+ strung light spans) ----------------------------------------
   const lampModel = kit.models['lamp-post'];
@@ -1499,6 +2025,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   // both carriageways (median lamps are skipped), and on a street whose
   // ways were split the partner may belong to another way.
   const spanPairs = new Set<string>();
+  const anchorLamps = new Set<number>();
   const attachA = new THREE.Vector3();
   const attachB = new THREE.Vector3();
   /**
@@ -1565,6 +2092,9 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     const b = facadeAttach(partner, attachB);
     if (!a && !b) continue;
     spanPairs.add(key);
+    // A lamp whose top holds the wire is bolted down (never knocked over).
+    if (!a) anchorLamps.add(anchor);
+    if (!b) anchorLamps.add(partner);
     const span: Span = {
       ax: attachA.x, ay: attachA.y, az: attachA.z,
       bx: attachB.x, by: attachB.y, bz: attachB.z,
@@ -1642,6 +2172,32 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
       placed++;
     }
   }
+  // Verge and vacant-lot pines along the streets (playtest: "more trees").
+  let vergePines = 0;
+  map.roads.forEach((road, roadId) => {
+    if (!VERGE_PINE_CLASSES.has(road.class)) return;
+    walkRoad(road, VERGE_PINE_SPACING / 2, VERGE_PINE_SPACING, (x, z, tx, tz, station) => {
+      for (const side of [1, -1]) {
+        if (vergePines >= VERGE_PINE_CAP) return;
+        const salt = station * 2 + (side > 0 ? 0 : 1);
+        if (hash01(roadId, salt, 221) > VERGE_PINE_ACCEPT) continue;
+        const offset = road.width / 2 + VERGE_PINE_SETBACK + hash01(roadId, salt, 222) * VERGE_PINE_SETBACK_JITTER;
+        const px = x - tz * side * offset;
+        const pz = z + tx * side * offset;
+        const distance = fromSpawn(px, pz);
+        if (distance < VERGE_PINE_MIN_SPAWN || distance > VERGE_PINE_MAX_SPAWN) continue;
+        if (roadIndex.surfaceDistance(px, pz) < PINE_ROAD_CLEARANCE) continue;
+        if (buildings.blocked(px, pz, PINE_BUILDING_CLEARANCE) || water.blocked(px, pz, 1)) continue;
+        if (inReserved(px, pz, 3) || homes.hasWithin(px, pz, VERGE_PINE_HOME_GAP) || pinePoints.hasWithin(px, pz, PINE_SPACING)) continue;
+        if (lampPoints.hasWithin(px, pz, 3) || nearLandmark(px, pz, 45)) continue;
+        pinePoints.add(px, pz);
+        const scale = PINE_SCALE_MIN + hash01(roadId, salt, 223) * (PINE_SCALE_MAX - PINE_SCALE_MIN);
+        pines.push({ x: px, y: 0, z: pz, yaw: hash01(roadId, salt, 224) * Math.PI * 2, scale });
+        vergePines++;
+      }
+    });
+  });
+
   for (const park of parks) {
     if (snowmen.length >= SNOWMAN_CAP) break;
     if (park.area < SNOWMAN_MIN_PARK_AREA) continue;
@@ -1675,7 +2231,10 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     if (igloos.length >= IGLOO_CAP) break;
     if (park.area < IGLOO_MIN_PARK_AREA || fromSpawn(park.centre[0], park.centre[1]) > IGLOO_PARK_RADIUS) continue;
     const [minX, minZ, maxX, maxZ] = polygonBounds(park.points);
-    for (let attempt = 0; attempt < 80; attempt++) {
+    // Big parks get a little igloo village (one per IGLOO_AREA_PER of park).
+    const wanted = Math.min(IGLOO_PER_PARK_MAX, 1 + Math.floor(park.area / IGLOO_AREA_PER), IGLOO_CAP - igloos.length);
+    let placedIgloos = 0;
+    for (let attempt = 0; attempt < 80 * wanted && placedIgloos < wanted; attempt++) {
       const x = minX + hash01(park.id, attempt, 71) * (maxX - minX);
       const z = minZ + hash01(park.id, attempt, 72) * (maxZ - minZ);
       // The igloo and its snow apron are ~6 m across: 4 m inside the park
@@ -1684,9 +2243,10 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
       const roadGap = roadIndex.surfaceDistance(x, z);
       if (roadGap < 5 || roadGap > 35) continue;
       if (pinePoints.hasWithin(x, z, 5.5) || inReserved(x, z, 4) || !discClear(x, z, 4)) continue;
+      if (igloos.some((other) => Math.hypot(other.x - x, other.z - z) < IGLOO_SPACING)) continue;
       pinePoints.add(x, z);
       igloos.push({ x, y: 0, z, yaw: faceRoad(x, z, hash01(park.id, attempt, 73) * Math.PI * 2), scale: 1 });
-      break;
+      placedIgloos++;
     }
   }
   const realSnowmen: Placement[] = [];
@@ -1787,25 +2347,92 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     !buildings.blocked(x, z, 1.2) && !water.blocked(x, z, 0) && !inReserved(x, z, 1.5) &&
     !lampPoints.hasWithin(x, z, 3) && !intersections.hasWithin(x, z, INTERSECTION_CLEARANCE));
 
+  // ---- Corner signposts (playtest: "more … sign posts") ------------------------
+  const signposts: Placement[] = signpost ? [signpost] : [];
+  intersections.forEach((ix, iz, id) => {
+    if (signposts.length >= SIGNPOST_CAP) return;
+    if (fromSpawn(ix, iz) > SIGNPOST_RADIUS || hash01(id, 0, 191) > SIGNPOST_CHANCE) return;
+    const startAngle = hash01(id, 0, 192) * Math.PI * 2;
+    for (let k = 0; k < 8; k++) {
+      const angle = startAngle + (k * Math.PI) / 4;
+      const x = ix + Math.cos(angle) * SIGNPOST_CORNER_DISTANCE;
+      const z = iz + Math.sin(angle) * SIGNPOST_CORNER_DISTANCE;
+      const roadGap = roadIndex.surfaceDistance(x, z);
+      if (roadGap < 1.4 || roadGap > 3.5) continue;
+      if (buildings.blocked(x, z, 1.2) || water.blocked(x, z, 0) || inReserved(x, z, 1.5)) continue;
+      if (lampPoints.hasWithin(x, z, 2.5) || homes.hasWithin(x, z, 6)) continue;
+      if (mailboxes.some((mailbox) => Math.hypot(mailbox.x - x, mailbox.z - z) < 3)) continue;
+      if (roadIndex.surfaceDistance(x + Math.cos(angle) * MEDIAN_PROBE, z + Math.sin(angle) * MEDIAN_PROBE) < 0) continue;
+      // Arms toward the crossing, as a fingerpost would stand.
+      signposts.push({ x, y: 0, z, yaw: Math.atan2(ix - x, iz - z), scale: CORNER_SIGNPOST_SCALE });
+      break;
+    }
+  });
+
   // ---- The Forks rink --------------------------------------------------------
   const rink: Placement = { x: RINK_POSITION.x, y: 0, z: RINK_POSITION.y, yaw: RINK_YAW, scale: RINK_SCALE };
 
-  // ---- Santa's stable corner: hay bales and the display sleigh ----------------
+  // ---- Stable corners: hay bales, the display sleigh, a gift sack -------------
   const hayBales: Placement[] = [];
-  let displaySleigh: Placement | null = null;
-  if (stable) {
-    const cos = Math.cos(stable.yaw);
-    const sin = Math.sin(stable.yaw);
+  const displaySleighs: Placement[] = [];
+  const sacks: Placement[] = [];
+  const colliders: HouseCollider[] = [];
+  /** Solid box for a set piece, from its model's footprint (shrunk to the solid core). */
+  const solid = (placement: Placement, size: THREE.Vector3, shrink: number): void => {
+    colliders.push({
+      x: placement.x, z: placement.z, yaw: placement.yaw,
+      halfX: (size.x / 2) * placement.scale * shrink, halfZ: (size.z / 2) * placement.scale * shrink,
+      height: size.y * placement.scale,
+    });
+  };
+  /** Stable/market frame → world: R_y(yaw)·(x, 0, z) + origin. */
+  const local = (origin: Placement, x: number, z: number): [number, number] => {
+    const cos = Math.cos(origin.yaw);
+    const sin = Math.sin(origin.yaw);
+    return [origin.x + x * cos + z * sin, origin.z - x * sin + z * cos];
+  };
+  const stables: Placement[] = stable ? [stable, ...extraStables] : [...extraStables];
+  stables.forEach((stablePlacement, stableIndex) => {
     for (const item of STABLE_DRESSING) {
-      // Stable frame → world: R_y(yaw)·(x, 0, z).
-      const x = stable.x + item.x * cos + item.z * sin;
-      const z = stable.z - item.x * sin + item.z * cos;
+      const [x, z] = local(stablePlacement, item.x, item.z);
       if (roadIndex.surfaceDistance(x, z) < 1.5 || !discClear(x, z, 1)) continue;
-      const placement = { x, y: 0, z, yaw: stable.yaw + item.yaw, scale: item.scale };
+      const placement = { x, y: 0, z, yaw: stablePlacement.yaw + item.yaw, scale: item.scale };
       if (item.id === 'hay-bale') hayBales.push(placement);
-      else displaySleigh = placement;
+      else displaySleighs.push(placement);
     }
-  }
+    const [sx, sz] = local(stablePlacement, 3.2 + hash01(stableIndex, 0, 171), 5.4);
+    if (roadIndex.surfaceDistance(sx, sz) > 1.5 && discClear(sx, sz, 0.6)) {
+      sacks.push({ x: sx, y: 0, z: sz, yaw: hash01(stableIndex, 0, 172) * Math.PI * 2, scale: SACK_SCALE });
+    }
+  });
+  for (const placement of stables) solid(placement, kit.models['reindeer-stable'].size, 0.92);
+  for (const placement of displaySleighs) solid(placement, kit.models['display-sleigh'].size, 0.8);
+
+  // ---- Christmas market clusters: tree, stalls, festoons, nutcrackers, sacks ---
+  const xmasTrees: Placement[] = [];
+  const clusterTreeScale = MARKET_CLUSTER_TREE_HEIGHT / treeModel.size.y;
+  markets.forEach((market, marketIndex) => {
+    xmasTrees.push({ x: market.x, y: 0, z: market.z, yaw: hash01(marketIndex, 0, 181) * Math.PI * 2, scale: clusterTreeScale });
+    colliders.push({ x: market.x, z: market.z, yaw: 0, halfX: 1.3, halfZ: 1.3, height: MARKET_CLUSTER_TREE_HEIGHT });
+    const top = MARKET_CLUSTER_TREE_HEIGHT * 0.86;
+    MARKET_CLUSTER_STALL_ANGLES.forEach((angle, k) => {
+      // Angle 0 points at the road (market.yaw): the road side stays open.
+      const [x, z] = local(market, Math.sin(angle) * MARKET_STALL_RING, Math.cos(angle) * MARKET_STALL_RING);
+      if (roadIndex.surfaceDistance(x, z) < stallHalfDiagonal + 0.5 || buildings.blocked(x, z, stallHalfDiagonal + 0.3)) return;
+      const stall = { x, y: 0, z, yaw: Math.atan2(market.x - x, market.z - z), scale: 1 };
+      stalls.push(stall);
+      spans.push({ ax: market.x, ay: top, az: market.z, bx: x, by: roofHeight, bz: z, sag: 0.5, colorPhase: (k + marketIndex) % BULB_COLORS.length });
+    });
+    for (const side of [-1, 1]) {
+      const [x, z] = local(market, side * 3.4, 5.2);
+      if (roadIndex.surfaceDistance(x, z) < 1.2 || buildings.blocked(x, z, 1)) continue;
+      nutcrackers.push({ x, y: 0, z, yaw: market.yaw, scale: MARKET_CLUSTER_NUTCRACKER_SCALE });
+    }
+    const [sx, sz] = local(market, -2.6, 2.2);
+    sacks.push({ x: sx, y: 0, z: sz, yaw: hash01(marketIndex, 0, 182) * Math.PI * 2, scale: SACK_SCALE });
+  });
+  for (const stall of stalls) solid(stall, stallModel.size, 0.85);
+  const solidTrees = xmasTrees.length;
 
   // ---- Ice fishing on the frozen river by The Forks ----------------------------
   const fishingKits: Placement[] = [];
@@ -1875,8 +2502,58 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     });
   });
 
-  // ---- Cottages on converted house lots ----------------------------------------
-  const cottages: Placement[] = houseSites.map((site) => ({ x: site.x, y: 0, z: site.z, yaw: site.yaw, scale: site.scale }));
+  for (const plow of plows) solid(plow, kit.models['snow-plow'].size, 0.9);
+
+  // ---- Cottages (converted lots + infill homes) and their yards ----------------
+  // Small per-house jitter so rows of cottages don't read as copies: a few
+  // degrees of yaw and up to 5 % smaller (never larger than the fitted lot).
+  const cottages: Placement[] = houseSites.map((site, index) => ({
+    x: site.x,
+    y: 0,
+    z: site.z,
+    yaw: site.yaw + (hash01(index, 0, 231) * 2 - 1) * COTTAGE_YAW_JITTER,
+    scale: site.scale * (1 - hash01(index, 0, 232) * COTTAGE_SCALE_SHRINK),
+  }));
+  // Yard dressing: a decorated tree beside some porches, a snowman in some front yards.
+  const yardTreeScale = YARD_TREE_HEIGHT / treeModel.size.y;
+  const yardSpots = new PointIndex(4);
+  let yardSnowmen = 0;
+  houseSites.forEach((site, index) => {
+    const roll = hash01(index, 0, 241);
+    const tree = roll < YARD_TREE_CHANCE;
+    const snowman = !tree && roll < YARD_TREE_CHANCE + YARD_SNOWMAN_CHANCE;
+    if (!tree && !snowman) return;
+    if (tree && xmasTrees.length - solidTrees >= YARD_TREE_CAP) return;
+    if (snowman && yardSnowmen >= YARD_SNOWMAN_CAP) return;
+    const side = hash01(index, 0, 242) < 0.5 ? -1 : 1;
+    const box = site.collider;
+    // Site frame: +X right of the front door, +Z out of the front door.
+    const lx = side * (box.halfX + (tree ? 1.8 : -1.2));
+    const lz = box.halfZ + (tree ? -0.8 : 2.2);
+    const cos = Math.cos(site.yaw);
+    const sin = Math.sin(site.yaw);
+    const x = site.x + lx * cos + lz * sin;
+    const z = site.z - lx * sin + lz * cos;
+    if (roadIndex.surfaceDistance(x, z) < 1.6 || buildings.blocked(x, z, 0.8) || water.blocked(x, z, 0)) return;
+    if (lampPoints.hasWithin(x, z, 2) || driftPoints.hasWithin(x, z, 2.5) || yardSpots.hasWithin(x, z, 3) || inReserved(x, z, 1)) return;
+    // Clear of every other cottage (the house itself is at least half a width away by construction).
+    let clash = false;
+    for (const other of houseSites) {
+      if (other === site || Math.abs(other.x - x) > 8 || Math.abs(other.z - z) > 8) continue;
+      if (Math.hypot(other.x - x, other.z - z) < Math.max(other.collider.halfX, other.collider.halfZ) + 0.8) clash = true;
+    }
+    if (clash) return;
+    yardSpots.add(x, z);
+    if (tree) {
+      xmasTrees.push({ x, y: 0, z, yaw: hash01(index, 0, 243) * Math.PI * 2, scale: yardTreeScale });
+    } else {
+      const placement = { x, y: 0, z, yaw: site.yaw + (hash01(index, 0, 244) - 0.5), scale: 1 };
+      // Alternate the two snowman models down the street.
+      if (index % 2 === 0) snowmen.push(placement);
+      else realSnowmen.push({ ...placement, scale: 1.1 });
+      yardSnowmen++;
+    }
+  });
 
   return {
     lamps,
@@ -1893,8 +2570,14 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     rink,
     cottages,
     stable,
+    stables,
     hayBales,
-    displaySleigh,
+    displaySleighs,
+    xmasTrees,
+    solidTrees,
+    markets,
+    sacks,
+    signposts,
     fishingKits,
     iceBlocks,
     nutcrackers,
@@ -1903,7 +2586,9 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     realSnowmen,
     snowmobiles,
     plows,
-    yetiPath,
+    yetiPaths,
+    anchorLamps,
+    colliders,
   };
 }
 
@@ -1945,19 +2630,22 @@ function planStable(
 }
 
 /**
- * Picks the yeti's loop: in the nearest park to spawn (within
- * {@link YETI_PARK_RADIUS}, at least {@link YETI_MIN_PARK_AREA}) that has a
- * clearing whose whole loop stays inside the park, off roads and out of
- * buildings and water. Pines are planted afterwards around the reserved loop.
+ * Picks the yetis' loops: one per park, nearest parks to spawn first (within
+ * {@link YETI_PARK_RADIUS}, at least {@link YETI_MIN_PARK_AREA}, loops at
+ * least {@link YETI_SPACING} apart), each in a clearing whose whole loop
+ * stays inside the park, off roads and out of buildings and water. Pines
+ * are planted afterwards around the reserved loops.
  */
-function planYetiPath(
+function planYetiPaths(
   parks: readonly { id: number; points: [number, number][]; area: number; centre: [number, number] }[],
   roadIndex: RoadSurfaceIndex,
   discClear: (x: number, z: number, radius: number) => boolean,
   fromSpawn: (x: number, z: number) => number,
-): YetiPath | null {
+): YetiPath[] {
   const reach = YETI_LOOP_RADIUS + 2.5; // loop + the yeti's half-width + a step
+  const paths: YetiPath[] = [];
   for (const park of parks) {
+    if (paths.length >= YETI_COUNT) break;
     if (park.area < YETI_MIN_PARK_AREA || fromSpawn(park.centre[0], park.centre[1]) > YETI_PARK_RADIUS) continue;
     const [minX, minZ, maxX, maxZ] = polygonBounds(park.points);
     for (let attempt = 0; attempt < 120; attempt++) {
@@ -1965,10 +2653,12 @@ function planYetiPath(
       const z = minZ + hash01(park.id, attempt, 112) * (maxZ - minZ);
       if (!pointInPolygon(x, z, park.points) || ringDistance(x, z, park.points) < reach) continue;
       if (roadIndex.surfaceDistance(x, z) < reach || !discClear(x, z, reach)) continue;
-      return { x, z, radius: YETI_LOOP_RADIUS, phase: hash01(park.id, attempt, 113) * Math.PI * 2 };
+      if (paths.some((path) => Math.hypot(path.x - x, path.z - z) < YETI_SPACING)) break; // this park is taken
+      paths.push({ x, z, radius: YETI_LOOP_RADIUS, phase: hash01(park.id, attempt, 113) * Math.PI * 2 });
+      break;
     }
   }
-  return null;
+  return paths;
 }
 
 /**

@@ -122,7 +122,16 @@
       "aiContent": false,
       "targetTriangles": 4000,
       "textureSize": 512,
-      "use": "Park trees (instanced)"
+      "use": "Park and verge pines (instanced; lod1 is the mid ring a block away)",
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 900,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ]
     },
     {
       "id": "snowman",
@@ -197,9 +206,13 @@
       "license": "CC0-1.0",
       "origin": "ai-assisted",
       "aiContent": true,
-      "targetTriangles": 5000,
-      "textureSize": 1024,
-      "use": "Santa's gift sack (throw source)"
+      "targetTriangles": 2000,
+      "textureSize": 512,
+      "use": "Gift sacks at the stables and market clusters (instanced, breakable: bursts into gifts)",
+      "simplifyError": 0.1,
+      "simplifyFlags": [
+        "Permissive"
+      ]
     },
     {
       "id": "elf-cottage",
@@ -213,9 +226,10 @@
       "use": "Real houses: replaces small OSM house footprints (instanced, 3 LODs)",
       "dropNodes": [
         "elf-cottage_interior",
-        "elf-cottage_window_glass"
+        "elf-cottage_window_glow"
       ],
       "simplifyError": 0.06,
+      "simplifyKeepNodes": ["elf-cottage_window_glass"],
       "lods": [
         {
           "suffix": "lod1",
@@ -385,8 +399,17 @@
       "aiContent": true,
       "targetTriangles": 10000,
       "textureSize": 1024,
-      "use": "Wandering yeti in a downtown park (SkinnedMesh, walk clip)",
-      "simplifyError": 0.05
+      "use": "Yetis wandering the parks (SkinnedMesh, walk clip); lod1 is the yeti baked onto the snowmobile riders",
+      "simplifyError": 0.05,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 4000,
+          "textureSize": 512,
+          "simplifyError": 0.2,
+          "simplifyFlags": ["Permissive"]
+        }
+      ]
     }
   ]
 }

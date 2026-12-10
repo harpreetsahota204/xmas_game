@@ -1,5 +1,6 @@
+import { landmarkPlacements } from './Landmarks';
 import type { BuildingRecord, GameMap } from './MapData';
-import { hash01, PolygonIndex, polygonArea, RoadSurfaceIndex } from './MapSpatial';
+import { hash01, PointIndex, PolygonIndex, polygonArea, RoadSurfaceIndex } from './MapSpatial';
 
 /**
  * Chooses which OSM buildings become real `elf-cottage` houses instead of
@@ -25,6 +26,13 @@ import { hash01, PolygonIndex, polygonArea, RoadSurfaceIndex } from './MapSpatia
  *   sizes; a lot that would push the cottage onto a road or into a
  *   neighbouring building is not converted (it stays an extruded house).
  *
+ * **Infill homes** ({@link findInfillSites}, playtest round 5: "place more
+ * homes everywhere … in empty areas"): new cottages on open frontage along
+ * residential and minor streets — never on a road, in a building, a park,
+ * the river or a landmark's grounds — facing the street with a front yard.
+ * They have no OSM building (`buildingIndex` -1, `infill` true) but are
+ * otherwise identical sites: drawn, collided with and deliverable.
+ *
  * Coordinates: local metres, +x east, +z south. Yaw rotates model +Z to
  * world direction (sin yaw, cos yaw), matching StreetDressing placements.
  */
@@ -37,6 +45,8 @@ export interface HouseModelFrame {
   readonly depth: number;
   /** Ridge height (the solid roof line; the chimney pokes above it). */
   readonly ridgeHeight: number;
+  /** Full model height including the chimney (defaults to the ridge height). */
+  readonly height?: number;
 }
 
 /** Oriented box collider for one cottage (world space). */
@@ -53,10 +63,14 @@ export interface HouseCollider {
   readonly yaw: number;
 }
 
-/** One building converted to a cottage. */
+/** One cottage: a converted OSM building, or a new infill home on open land. */
 export interface HouseSite {
-  /** Index into `map.buildings`. */
+  /** Index into `map.buildings`, or -1 for an infill home (no OSM building). */
   readonly buildingIndex: number;
+  /** True for a new home on open land (see {@link findInfillSites}). */
+  readonly infill: boolean;
+  /** Height of the model's top (chimney) above the ground (m). */
+  readonly roofHeight: number;
   /** Cottage origin (centre of its bounds, on the ground). */
   readonly x: number;
   readonly z: number;
@@ -108,14 +122,28 @@ const NEIGHBOUR_TOLERANCE = 0.3;
 /** "Faces a road" search: roads beyond this many metres from the centre don't count. */
 const ROAD_SEARCH = 30;
 
+/** Options for {@link findHouseSites}. */
+export interface HouseSiteOptions {
+  /** Also add infill homes on open frontage (default true). */
+  infill?: boolean;
+}
+
 /**
- * Picks the buildings to convert and fits a cottage to each.
+ * Picks the buildings to convert, fits a cottage to each, then (by default)
+ * adds infill homes on open frontage.
  *
  * @param map - Processed OSM slice.
  * @param frame - The cottage model's footprint at scale 1.
- * @returns One site per converted building, in building order.
+ * @param options - See {@link HouseSiteOptions}.
+ * @returns Converted lots in building order, then infill homes in road order.
  */
-export function findHouseSites(map: GameMap, frame: HouseModelFrame): HouseSite[] {
+export function findHouseSites(map: GameMap, frame: HouseModelFrame, options: HouseSiteOptions = {}): HouseSite[] {
+  const lots = findLotSites(map, frame);
+  return options.infill === false ? lots : lots.concat(findInfillSites(map, frame, lots));
+}
+
+/** Converts small OSM house buildings into cottage sites (see module doc). */
+function findLotSites(map: GameMap, frame: HouseModelFrame): HouseSite[] {
   const roads = new RoadSurfaceIndex(map.roads);
   const footprints = map.buildings.map((building) => building.footprint);
   const buildings = new PolygonIndex(footprints, 20, 3);
@@ -198,6 +226,8 @@ export function findHouseSites(map: GameMap, frame: HouseModelFrame): HouseSite[
 
     sites.push({
       buildingIndex: index,
+      infill: false,
+      roofHeight: (frame.height ?? frame.ridgeHeight) * scale,
       x: box.x,
       z: box.z,
       yaw,
@@ -217,6 +247,147 @@ export function findHouseSites(map: GameMap, frame: HouseModelFrame): HouseSite[
   });
   return sites;
 }
+
+// ---- Infill homes (new cottages on open frontage) ---------------------------
+
+/** Streets that get infill homes: neighbourhood and collector streets, not arterials. */
+const INFILL_CLASSES = new Set(['residential', 'unclassified', 'living_street', 'tertiary', 'secondary']);
+/** Candidate stations along each street (m): one cottage plus a side yard per ~17 m of frontage. */
+const INFILL_SPACING = 17;
+/** Share of clear stations that get a home: leaves some open snow between houses. */
+const INFILL_ACCEPT = 0.72;
+/** Front yard depth (m) between the road edge and the cottage's porch: sidewalk + a little lawn. */
+const INFILL_FRONT_YARD = 4;
+/** Infill scale range: bungalow to storey-and-a-half (see MIN_SCALE / MAX_SCALE). */
+const INFILL_SCALE_MIN = 0.82;
+const INFILL_SCALE_MAX = 1.05;
+/** Clearances (m) the fitted cottage keeps: to buildings, roads (porch corners), water. */
+const INFILL_BUILDING_GAP = 1.5;
+const INFILL_ROAD_GAP = 1.0;
+const INFILL_WATER_GAP = 3;
+/** Minimum centre distance (m) between any two cottages (8 m houses with side yards). */
+const INFILL_MIN_SPACING = 13;
+/** Keep-outs (m): spawn street, the Old Market Square market, The Forks rink lawn, landmark grounds. */
+const INFILL_SPAWN_CLEAR = 200;
+const INFILL_KEEP_OUT: readonly [number, number, number][] = [
+  [-363, -599, 30], // Old Market Square market (StreetDressing MARKET_CENTRE)
+  [340, 640, 90], // The Forks rink + Santa's stable corner (StreetDressing RINK_POSITION)
+];
+const INFILL_LANDMARK_CLEAR = 75;
+/** Upper bound on infill homes (instance and collider budget). */
+const INFILL_CAP = 900;
+
+/**
+ * Places new cottages on open frontage (see module doc): walks every
+ * eligible street both sides every {@link INFILL_SPACING} m, fits a cottage
+ * whose porch sits {@link INFILL_FRONT_YARD} m behind the road edge, and
+ * keeps it only if its whole (padded) footprint is clear of roads,
+ * buildings, parks, water, landmark grounds and other cottages.
+ *
+ * @param map - Processed OSM slice.
+ * @param frame - The cottage model's footprint at scale 1.
+ * @param existing - Sites already placed (converted lots); infill keeps its distance.
+ * @returns New sites (deterministic): road order, or nearest-to-spawn first when capped.
+ */
+export function findInfillSites(map: GameMap, frame: HouseModelFrame, existing: readonly HouseSite[]): HouseSite[] {
+  const [spawnX, spawnZ] = map.meta.spawn;
+  const roads = new RoadSurfaceIndex(map.roads);
+  const buildings = new PolygonIndex(map.buildings.map((building) => building.footprint), 20, INFILL_BUILDING_GAP);
+  const parks = new PolygonIndex(map.parks.map((park) => park.points), 50, 1);
+  const water = new PolygonIndex(map.water.map((area) => area.points), 50, INFILL_WATER_GAP);
+  const keepOut: [number, number, number][] = [...INFILL_KEEP_OUT];
+  for (const landmark of landmarkPlacements(map)) {
+    if (landmark.insideBounds) keepOut.push([landmark.x, landmark.z, INFILL_LANDMARK_CLEAR]);
+  }
+  const homes = new PointIndex(INFILL_MIN_SPACING);
+  for (const site of existing) homes.add(site.x, site.z);
+
+  const sites: HouseSite[] = [];
+  map.roads.forEach((road, roadId) => {
+    if (!INFILL_CLASSES.has(road.class)) return;
+    const points = road.points;
+    let travelled = 0;
+    let next = INFILL_SPACING / 2;
+    let station = 0;
+    for (let i = 0; i + 1 < points.length; i++) {
+      const [ax, az] = points[i];
+      const [bx, bz] = points[i + 1];
+      const length = Math.hypot(bx - ax, bz - az);
+      if (length < 1e-6) continue;
+      const tx = (bx - ax) / length;
+      const tz = (bz - az) / length;
+      for (; next <= travelled + length; next += INFILL_SPACING, station++) {
+        const along = next - travelled;
+        for (const side of [1, -1]) {
+          if (hash01(roadId, station * 2 + (side > 0 ? 0 : 1), 211) > INFILL_ACCEPT) continue;
+          const scale = INFILL_SCALE_MIN + hash01(roadId, station * 2 + (side > 0 ? 0 : 1), 212) * (INFILL_SCALE_MAX - INFILL_SCALE_MIN);
+          const halfX = (frame.width / 2) * scale;
+          const halfZ = (frame.depth / 2) * scale;
+          // Away from the street: n = left normal × side; the front door faces back along -n.
+          const nx = -tz * side;
+          const nz = tx * side;
+          const offset = road.width / 2 + INFILL_FRONT_YARD + halfZ;
+          const x = ax + tx * along + nx * offset;
+          const z = az + tz * along + nz * offset;
+          if (Math.hypot(x - spawnX, z - spawnZ) < INFILL_SPAWN_CLEAR) continue;
+          if (keepOut.some(([kx, kz, radius]) => Math.hypot(x - kx, z - kz) < radius)) continue;
+          if (homes.hasWithin(x, z, INFILL_MIN_SPACING)) continue;
+          const frontX = -nx;
+          const frontZ = -nz;
+          if (!infillClear(x, z, frontX, frontZ, halfX, halfZ, roads, buildings, parks, water)) continue;
+          homes.add(x, z);
+          const yaw = Math.atan2(frontX, frontZ);
+          sites.push({
+            buildingIndex: -1,
+            infill: true,
+            roofHeight: (frame.height ?? frame.ridgeHeight) * scale,
+            x,
+            z,
+            yaw,
+            scale,
+            facesRoad: true,
+            collider: { x, z, halfX, halfZ, height: frame.ridgeHeight * scale, yaw },
+          });
+        }
+      }
+      travelled += length;
+    }
+  });
+  if (sites.length <= INFILL_CAP) return sites;
+  // Over budget: keep the homes nearest spawn, where the shifts are driven.
+  const distance = (site: HouseSite): number => Math.hypot(site.x - spawnX, site.z - spawnZ);
+  return sites.sort((a, b) => distance(a) - distance(b)).slice(0, INFILL_CAP);
+}
+
+/** True if a cottage footprint (padded by 0.5 m) at (x, z) facing (frontX, frontZ) is open land. */
+function infillClear(
+  x: number,
+  z: number,
+  frontX: number,
+  frontZ: number,
+  halfX: number,
+  halfZ: number,
+  roads: RoadSurfaceIndex,
+  buildings: PolygonIndex,
+  parks: PolygonIndex,
+  water: PolygonIndex,
+): boolean {
+  const rightX = frontZ;
+  const rightZ = -frontX;
+  for (const [sx, sz] of INFILL_PROBES) {
+    const px = x + rightX * (halfX + 0.5) * sx + frontX * (halfZ + 0.5) * sz;
+    const pz = z + rightZ * (halfX + 0.5) * sx + frontZ * (halfZ + 0.5) * sz;
+    if (roads.surfaceDistance(px, pz) < INFILL_ROAD_GAP) return false;
+    if (buildings.blocked(px, pz, INFILL_BUILDING_GAP)) return false;
+    if (parks.blocked(px, pz, 0) || water.blocked(px, pz, INFILL_WATER_GAP)) return false;
+  }
+  return true;
+}
+
+/** Centre, corners and edge midpoints (half-extent units) for the infill footprint test. */
+const INFILL_PROBES: readonly [number, number][] = [
+  [0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1], [0, -1], [1, 0], [-1, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5],
+];
 
 /** Corner and edge-midpoint probes of the fitted cottage, in half-extent units. */
 const PROBES: readonly [number, number][] = [

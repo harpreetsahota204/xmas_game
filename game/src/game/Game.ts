@@ -262,6 +262,8 @@ export class Game {
     // Cottages replaced their extruded houses: each gets a box collider.
     this.physics.addStaticBoxes(this.world.houseSites.map((site) => site.collider));
     this.physics.addStaticBoxes(this.world.landmarks.colliders);
+    // Solid set pieces (market stalls/trees, stables, plows); small props are breakable instead.
+    this.physics.addStaticBoxes(this.dressing.colliders);
 
     // Vehicle + camera. The lantern rides the sleigh body (sleighRoot), not
     // the rig's identity-transform group.
@@ -404,6 +406,7 @@ export class Game {
     this.trackLanding();
 
     this.resolveWallCollisions();
+    this.resolvePropHits();
     this.updateRampPads();
 
     this.stunts.update(delta, {
@@ -505,6 +508,24 @@ export class Game {
         this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
       }
     }
+  }
+
+  /**
+   * Small props smash (knocked over / burst into snow) and yetis get a
+   * harmless bump: a little speed loss and wobble, a puff, a thud and a
+   * touch of shake. No Spirit cost (playtest round 5).
+   */
+  private resolvePropHits(): void {
+    const hit = this.dressing.collide(this.sleigh.bodies, this.sleigh.velocityX, this.sleigh.velocityZ);
+    if (!hit) return;
+    this.sleigh.applySpeedLoss(hit.speedLoss, hit.normalX, hit.normalZ);
+    this.chaseCamera.addTrauma(0.1 + 0.2 * hit.strength);
+    this.sfx.bounce(0.25 + 0.4 * hit.strength, false);
+    const point = this.scratchPoint.set(hit.x, 0, hit.z);
+    // Snow flies on, away from the sleigh.
+    this.vfx.wallHit(point, -hit.normalX, -hit.normalZ, hit.strength);
+    if (hit.effect === 'burst') this.vfx.landing(point, 0.4 + 0.25 * hit.height);
+    else if (hit.effect === 'gifts') this.vfx.delivery(point, 'gift');
   }
 
   /** Pushes vehicle + stunt state to the HUD. */
@@ -819,6 +840,7 @@ export class Game {
     // Run the position-driven systems once now: screenshot/test states may
     // freeze the update loop before its first frame, and these decide what
     // is drawn (dressing chunk culling + LOD, minimap).
+    this.dressing.resetProps(); // knocked-over props stand again, yetis restart
     this.dressing.update(this.sleigh.position);
     this.updateMinimap(0);
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
