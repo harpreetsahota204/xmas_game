@@ -279,12 +279,12 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   handbrakeDrag: 2,
 
   gravity: 24,
-  hopImpulse: 5.4, // 2 · 5.4 / 24 = 0.45 s airtime
-  glideGravityScale: 0.05,
-  glideSinkSpeed: 0.5,
-  glideLiftResponse: 2.5, // ~0.4 s ease-in; settles at 0.5 + 24·0.05/2.5 ≈ 0.98 m/s sink
+  hopImpulse: 7.6, // 2 · 7.6 / 24 ≈ 0.63 s airtime, apex ≈ 1.2 m (playtest: 0.45 s hop felt too small)
+  glideGravityScale: 0.02,
+  glideSinkSpeed: 0.2,
+  glideLiftResponse: 2.5, // ~0.4 s ease-in; settles at 0.2 + 24·0.02/2.5 ≈ 0.39 m/s sink (playtest: glide felt heavy)
   glideMinMagicToStart: 0.05,
-  glideDrainPerSecond: 0.4, // 2.5 s glide from a full gauge
+  glideDrainPerSecond: 0.25, // 4 s glide from a full gauge (playtest: 2.5 s felt short)
   glideSteerFactor: 0.55,
   magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
   slideRechargeMultiplier: 2.5, // 5 s to refill while sliding

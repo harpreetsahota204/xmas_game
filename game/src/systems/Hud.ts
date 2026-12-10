@@ -1,4 +1,4 @@
-import type { BankedStunt, StuntTracker } from './StuntTracker';
+import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './StuntTracker';
 
 /**
  * HUD: speed, magic gauge, status line, live stunt counter, banked-stunt
@@ -35,6 +35,9 @@ export class Hud {
   private readonly bestAir = this.getElement('#best-air');
   private readonly bounceCount = this.getElement('#bounce-count');
 
+  /** Tier shown on the live counter last frame (drives the tier-up pop). */
+  private lastLiveTier = 0;
+
   /** Last written strings, to skip redundant DOM writes. */
   private readonly lastText = new Map<HTMLElement, string>();
 
@@ -55,13 +58,36 @@ export class Hud {
     );
 
     // Live counter: airtime wins over a slide that carried into the jump.
-    const live =
-      stunts.airSeconds > 0.2
-        ? `Air ${stunts.airSeconds.toFixed(1)} s`
-        : stunts.slideMetres > 2
-          ? `Slide ${Math.round(stunts.slideMetres)} m`
-          : '';
+    // It grows and changes colour as the stunt climbs through rating tiers,
+    // so the player feels it building before it banks.
+    const inAir = stunts.airSeconds > 0.2;
+    const sliding = stunts.slideMetres > 2;
+    const live = inAir
+      ? `Air ${stunts.airSeconds.toFixed(1)} s`
+      : sliding
+        ? `Slide ${Math.round(stunts.slideMetres)} m`
+        : '';
     this.setText(this.stuntLive, live);
+    const liveTier = inAir
+      ? stuntTier('air', stunts.airSeconds)
+      : sliding
+        ? stuntTier('slide', stunts.slideMetres)
+        : 0;
+    if (liveTier !== this.lastLiveTier) {
+      this.stuntLive.dataset.tier = String(liveTier);
+      // Tier-up pop: a quick overshoot scale so each new rating lands.
+      if (liveTier > this.lastLiveTier) {
+        this.stuntLive.animate(
+          [
+            { transform: 'translateX(-50%) scale(1)' },
+            { transform: 'translateX(-50%) scale(1.35)' },
+            { transform: 'translateX(-50%) scale(1)' },
+          ],
+          { duration: 260, easing: 'ease-out' },
+        );
+      }
+      this.lastLiveTier = liveTier;
+    }
 
     this.setText(this.bestSlide, `${Math.round(stunts.bestSlideMetres)} m`);
     this.setText(this.bestAir, `${stunts.bestAirSeconds.toFixed(1)} s`);
@@ -80,7 +106,9 @@ export class Hud {
       stunt.kind === 'slide'
         ? `${Math.round(stunt.value)} m slide`
         : `${stunt.value.toFixed(1)} s air`;
-    this.popup(stunt.best ? `New best! ${label}` : label, stunt.best);
+    const rating = stunt.tier > 0 ? `${TIER_NAMES[stunt.tier]}! ` : '';
+    this.stuntBanked.dataset.tier = String(stunt.tier);
+    this.popup(stunt.best ? `New best! ${rating}${label}` : `${rating}${label}`, stunt.best);
   }
 
   private popup(text: string, best: boolean): void {
@@ -90,8 +118,8 @@ export class Hud {
     // Pop in, hold, float up and fade — a quick title-card beat.
     this.stuntBanked.animate(
       [
-        { opacity: 0, transform: 'translateX(-50%) scale(0.7)' },
-        { opacity: 1, transform: 'translateX(-50%) scale(1.08)', offset: 0.12 },
+        { opacity: 0, transform: 'translateX(-50%) scale(0.5) rotate(-4deg)' },
+        { opacity: 1, transform: 'translateX(-50%) scale(1.25) rotate(2deg)', offset: 0.12 },
         { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.7 },
         { opacity: 0, transform: 'translateX(-50%) translateY(-14px) scale(1)' },
       ],

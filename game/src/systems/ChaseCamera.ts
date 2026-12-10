@@ -39,10 +39,12 @@ export interface ChaseCameraTuning {
 
 /** Default chase-camera tuning for the M1 sleigh (max speed ~21 m/s). */
 export const DEFAULT_CHASE_CAMERA_TUNING: ChaseCameraTuning = {
-  minDistance: 9,
-  maxDistance: 13,
-  minHeight: 4,
-  maxHeight: 5,
+  // Playtest: the rig read as a tiny ink blob at 9-13 m. Closer and lower
+  // makes Santa and Rudolph the hero of the frame, like the reference art.
+  minDistance: 6.5,
+  maxDistance: 9,
+  minHeight: 2.6,
+  maxHeight: 3.4,
   speedForFullPull: 21,
   lookAhead: 4,
   lookHeight: 1.2,
