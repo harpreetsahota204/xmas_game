@@ -886,9 +886,10 @@ kbd {
   dominant-baseline: middle;
 }
 
+/* The 'magic' zone: speed only reachable by gliding on Christmas Spirit. */
 .gauge-redline {
   fill: none;
-  stroke: #c62f2a;
+  stroke: #e6b04a;
   stroke-width: 5;
 }
 

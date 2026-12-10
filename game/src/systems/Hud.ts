@@ -25,12 +25,14 @@ const CLOCK_CIRCUMFERENCE = 2 * Math.PI * 18;
 
 /**
  * Speed gauge geometry (SVG viewBox units, centre 70,70). The dial sweeps
- * 240° from -120° (0 km/h, lower left) to +120° (max, lower right); top speed
- * is ~79 km/h (22 m/s), so the dial runs to 90 with a redline from 75.
+ * 240° from -120° (0 km/h, lower left) to +120° (max, lower right). Ground
+ * top speed is ~79 km/h; Santa-magic flight reaches ~122 km/h, so the dial
+ * runs to 130 with a gold "magic" zone from 80 — speed you only get by
+ * spending Christmas Spirit.
  */
 const GAUGE_CENTER = 70;
-const GAUGE_MAX_KMH = 90;
-const GAUGE_REDLINE_KMH = 75;
+const GAUGE_MAX_KMH = 130;
+const GAUGE_REDLINE_KMH = 80;
 const GAUGE_SWEEP_DEG = 240;
 const GAUGE_START_DEG = -120;
 /** Cog: teeth count and radii; spins with speed for a steampunk feel. */
@@ -265,10 +267,10 @@ export class Hud {
     }
     this.gaugeCog.setAttribute('d', `M${points.join('L')}Z`);
 
-    // Ticks every 5 km/h (major every 10 with numerals every 20).
+    // Ticks every 10 km/h (major every 20, numerals every 40 so 0-120 stays legible).
     const ticks = this.getElement('#gauge-ticks');
-    for (let kmh = 0; kmh <= GAUGE_MAX_KMH; kmh += 5) {
-      const major = kmh % 10 === 0;
+    for (let kmh = 0; kmh <= GAUGE_MAX_KMH; kmh += 10) {
+      const major = kmh % 20 === 0;
       const angle = this.gaugeAngle(kmh);
       const [x1, y1] = polar(major ? 34 : 37, angle);
       const [x2, y2] = polar(41, angle);
@@ -279,7 +281,7 @@ export class Hud {
       line.setAttribute('y2', y2.toFixed(1));
       line.setAttribute('stroke-width', major ? '2' : '1');
       ticks.append(line);
-      if (kmh % 20 === 0) {
+      if (kmh % 40 === 0) {
         const [tx, ty] = polar(26, angle);
         const label = document.createElementNS(SVG_NS, 'text');
         label.setAttribute('x', tx.toFixed(1));

@@ -332,7 +332,9 @@ export class Game {
 
     this.stunts.update(delta, {
       speed: this.sleigh.speed,
-      sliding: this.sleigh.isSliding,
+      // Only handbrake drifts count as slides (playtest round 4): ordinary
+      // cornering also swings the sleigh past the slip threshold.
+      sliding: this.sleigh.isSliding && intent.drift,
       airborne: this.sleigh.isAirborne,
     });
     // Announce only rated stunts (Nice and up), outside the cooldown, so
