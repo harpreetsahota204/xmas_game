@@ -15,7 +15,9 @@ import { StuntTracker } from '../systems/StuntTracker';
 import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
 import type { GameMap } from '../world/MapData';
+import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
+import { StreetDressing } from '../world/StreetDressing';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 
 /**
@@ -72,6 +74,8 @@ export class Game {
   // Mutable: the seed() test hook rebuilds snowfall from a fresh seed.
   private snow: Snowfall;
   private readonly world: WorldBuild;
+  /** Festive street props, strung lights and lamp light pools. */
+  private readonly dressing: StreetDressing;
   private readonly loop = new Loop(
     (delta, elapsed) => this.update(delta, elapsed),
     () => this.render(),
@@ -112,12 +116,14 @@ export class Game {
    * @param physics - Initialised static-world physics (Rapier); the Game
    *   registers the building colliders and owns stepping it.
    * @param models - Loaded hero models for the rig; the Sleigh takes ownership.
+   * @param props - Loaded street-prop kit; the StreetDressing takes ownership.
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     map: GameMap,
     private readonly physics: PhysicsWorld,
     models: SleighModels,
+    props: PropKit,
   ) {
     this.sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING, models);
     this.renderer = createRenderer(canvas);
@@ -143,6 +149,11 @@ export class Game {
     this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR);
     this.spawn = map.meta.spawn;
     this.spawnHeading = map.meta.spawnHeading;
+
+    // Street dressing: lamps, strung lights, drifts, park trees, set pieces.
+    // Built before toonifyScene so its standard materials get cel-shaded.
+    this.dressing = new StreetDressing(map, props);
+    this.scene.add(this.dressing.group);
 
     // Collision: buildings become one static Rapier trimesh built from the
     // exact rendered geometry.
@@ -173,6 +184,8 @@ export class Game {
     // The sky dome never takes ink: the skyline line comes from cleared depth.
     // (Snow is THREE.Points, which the pipeline skips automatically.)
     this.pipeline.setEdgeExcluded(this.world.sky, true);
+    // Light-pool decals and glowing bulbs take no ink either.
+    for (const object of this.dressing.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
 
     this.resize(true);
     this.updateHud();
@@ -193,6 +206,7 @@ export class Game {
     this.physics.dispose();
     this.sfx.dispose();
     disposeObject3D(this.world.group);
+    this.dressing.dispose();
     this.pipeline.dispose();
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
@@ -234,6 +248,8 @@ export class Game {
     }
     this.physics.step(delta);
     this.updateMoonLight();
+    // Near-detail LOD swaps + warm lamp lights follow the sleigh.
+    this.dressing.update(this.sleigh.position);
 
     this.chaseCamera.update(delta, this.sleigh.position, this.sleigh.heading, this.sleigh.speed);
 

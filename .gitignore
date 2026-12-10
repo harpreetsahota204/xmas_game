@@ -31,3 +31,6 @@ image_*.md
 /glbs/
 # Model pipeline download cache (regenerable via game/scripts/build-models.mjs)
 game/assets/.cache/
+
+# Canvas-inspector reports (regenerable via npm run inspect:canvas)
+artifacts/canvas-inspection/
