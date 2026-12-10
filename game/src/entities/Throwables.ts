@@ -1,22 +1,24 @@
 import * as THREE from 'three';
 import type { ThrowItem } from '../game/RunState';
 import { getToonGradient } from '../render/ToonMaterials';
-import type { PhysicsWorld } from '../systems/PhysicsWorld';
+import { DYNAMIC_BALL_LINEAR_DAMPING, type PhysicsWorld } from '../systems/PhysicsWorld';
 import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
 
 /**
- * Thrown gifts and coal: Rapier rigid bodies with a light aim assist.
+ * Thrown gifts and coal: Rapier rigid bodies with a guided aim assist.
  *
  * A throw is a lob from Santa's seat: the sleigh's momentum plus a fixed
- * toss (speed and arc). Light aim assist (user decision, DESIGN.md
- * "Controls") only turns the toss toward the nearest undelivered house if it
- * is roughly ahead; it does NOT solve the arc. Where the item lands therefore
- * depends on speed and release timing — the player must lead the target, the
- * Paperboy skill (playtest round 4: the old perfect ballistic solve made
- * throwing "too easy"). Bodies tumble, bounce off walls and land on the snow;
- * the first touchdown point is hit-tested against the route.
+ * toss (speed and arc). The aim lock (`aimTarget`, shown in the world as a
+ * ring at the doorstep) is the nearest undelivered house within range and a
+ * wide cone around the travel direction, preferring houses ahead. A throw
+ * turns toward it and removes `rangeAssist` of the landing-distance error.
+ * History: round 4 found a perfect ballistic solve "too easy"; rounds 5 and
+ * 6 found timing-only throws "too hard", so the assist is now strong (0.9)
+ * and visible, while picking gift vs coal and being in range stay the skill.
+ * Bodies tumble, bounce off walls and land on the snow; hitting the home or
+ * landing near its doorstep counts.
  *
- * Owned by Game: `throw()` on J/K, `update()` after `physics.step()`, which
+ * Owned by Game: `aimTarget()` each frame for the reticle, `throw()` on J/K, `update()` after `physics.step()`, which
  * returns the landings for the run rules and feedback to consume.
  */
 
@@ -61,8 +63,10 @@ export const DEFAULT_THROW_TUNING: ThrowTuning = {
   assistRangePerSpeed: 2.2, // 22 m/s -> 93 m, 42 m/s (boost) -> 137 m
   // r4: timing-only throws 'too hard' once boost raised speeds (0.5); r5: still 'too hard' (measured
   // ~10 m / 0.45 s release window at 79 km/h) -> 0.75 roughly doubles the window.
-  rangeAssist: 0.75,
-  assistAngle: THREE.MathUtils.degToRad(30),
+  // r6: 'still too hard, can we guide it more' -> 0.9, with the aim-lock reticle showing the target.
+  rangeAssist: 0.9,
+  // r6: houses sit beside the street, so a 30° cone missed the one being passed; 70° locks onto it.
+  assistAngle: THREE.MathUtils.degToRad(70),
   tossSpeed: 9,
   tossUp: 6,
   releaseHeight: 2.4,
@@ -85,8 +89,8 @@ const COAL_RADIUS = 0.25;
 const TOUCHDOWN_CLEARANCE = 0.12;
 /** Ignore touchdown in the first instants after release (s). */
 const MIN_FLIGHT_BEFORE_LANDING = 0.15;
-/** Items that never settle are resolved after this long (s). */
-const MAX_FLIGHT_SECONDS = 4;
+/** Items that never settle are resolved after this long (s): long enough for a drop from the 85 m flight ceiling (~4.8 s). */
+const MAX_FLIGHT_SECONDS = 8;
 
 /** One live item. */
 interface LiveItem {
@@ -147,6 +151,23 @@ export class Throwables {
   }
 
   /**
+   * The house a throw released now would be assisted toward (the aim lock),
+   * or null for a free lob. Game shows it as the reticle every frame.
+   *
+   * @param sleighPosition - Sleigh ground point.
+   * @param sleighVelocity - Sleigh velocity (m/s, horizontal).
+   * @param heading - Sleigh heading (rad, 0 = -Z, clockwise +).
+   */
+  aimTarget(sleighPosition: THREE.Vector3, sleighVelocity: THREE.Vector3, heading: number): DeliveryHouse | null {
+    const t = this.tuning;
+    // Assist cone follows where the sleigh is travelling (its facing when slow).
+    if (sleighVelocity.lengthSq() > 4) scratchForward.set(sleighVelocity.x, 0, sleighVelocity.z).normalize();
+    else scratchForward.set(Math.sin(heading), 0, -Math.cos(heading));
+    const range = t.assistRange + t.assistRangePerSpeed * Math.hypot(sleighVelocity.x, sleighVelocity.z);
+    return this.route.findAssistTarget(sleighPosition, scratchForward, range, t.assistAngle);
+  }
+
+  /**
    * Throws an item from the sleigh.
    *
    * @param item - Gift (J) or coal (K).
@@ -162,11 +183,7 @@ export class Throwables {
 
     const origin = sleighPosition.clone();
     origin.y += t.releaseHeight;
-    // Assist cone follows where the sleigh is travelling (its facing when slow).
-    if (sleighVelocity.lengthSq() > 4) scratchForward.set(sleighVelocity.x, 0, sleighVelocity.z).normalize();
-    else scratchForward.set(Math.sin(heading), 0, -Math.cos(heading));
-    const range = t.assistRange + t.assistRangePerSpeed * Math.hypot(sleighVelocity.x, sleighVelocity.z);
-    const target = this.route.findAssistTarget(origin, scratchForward, range, t.assistAngle);
+    const target = this.aimTarget(sleighPosition, sleighVelocity, heading);
 
     // Toss direction: toward the assist target if there is one, else forward.
     if (target) {
@@ -186,8 +203,12 @@ export class Throwables {
       // the distance error — a wider release window, but timing still counts.
       const drop = origin.y - radius;
       const flight = (t.tossUp + Math.sqrt(t.tossUp * t.tossUp + 2 * GRAVITY * drop)) / GRAVITY;
-      const exactX = (target.target.x - origin.x) / flight;
-      const exactZ = (target.target.z - origin.z) / flight;
+      // Air drag: with damping c a launch speed v covers v·(1 − e^(−cT))/c, so scale up to
+      // cover the full distance (long throws otherwise fell 2-5 m short).
+      const c = DYNAMIC_BALL_LINEAR_DAMPING;
+      const dragBoost = (c * flight) / (1 - Math.exp(-c * flight));
+      const exactX = ((target.target.x - origin.x) / flight) * dragBoost;
+      const exactZ = ((target.target.z - origin.z) / flight) * dragBoost;
       scratchVelocity.x += (exactX - scratchVelocity.x) * t.rangeAssist;
       scratchVelocity.z += (exactZ - scratchVelocity.z) * t.rangeAssist;
     }

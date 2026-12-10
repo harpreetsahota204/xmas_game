@@ -118,6 +118,17 @@ interface BeaconVisual {
   fade: number;
 }
 
+/** Aim-lock reticle: ring radii (m, ~the doorstep hit radius), height over the snow, colours (linear HDR: the ring just catches the bloom). */
+const LOCK_RING_INNER = 2.6;
+const LOCK_RING_OUTER = 3.4;
+const LOCK_RING_Y = 0.45; // above kerb snowbanks and yard dressing
+const LOCK_COLOR_NICE = new THREE.Color(0x7fe08a).multiplyScalar(1.25);
+const LOCK_COLOR_NAUGHTY = new THREE.Color(0xff5a2a).multiplyScalar(1.25);
+/** Roof beacon icon scale while its house is aim-locked. */
+const LOCK_ICON_SCALE = 1.6;
+/** Assist target choice: extra effective distance for houses off to the side (×(1 − cos)). */
+const AHEAD_BIAS = 0.6;
+
 export class DeliveryRoute {
   readonly tuning: DeliveryRouteTuning;
   readonly houses: DeliveryHouse[] = [];
@@ -129,6 +140,14 @@ export class DeliveryRoute {
   private readonly visuals: BeaconVisual[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
+  /**
+   * Aim-lock reticle (playtest: throwing 'still too hard, can we guide it
+   * more'): a ring on the snow at the doorstep of the house a throw would go
+   * to right now, coloured for the item it wants (gold-green gift, ember coal).
+   */
+  private readonly lockRing: THREE.Mesh;
+  private readonly lockMaterial: THREE.MeshBasicMaterial;
+  private locked: DeliveryHouse | null = null;
 
   /**
    * @param map - Processed OSM slice.
@@ -163,6 +182,41 @@ export class DeliveryRoute {
       this.houses.push({ index, household, target: candidate.target, beaconPosition, delivered: false, lot: candidate.lot });
       this.visuals.push(this.buildBeacon(household, beaconPosition, geometry, random() * Math.PI * 2));
     });
+
+    const ringGeometry = new THREE.RingGeometry(LOCK_RING_INNER, LOCK_RING_OUTER, 48);
+    ringGeometry.rotateX(-Math.PI / 2);
+    this.lockMaterial = new THREE.MeshBasicMaterial({
+      color: LOCK_COLOR_NICE,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.lockRing = new THREE.Mesh(ringGeometry, this.lockMaterial);
+    this.lockRing.name = 'AimLock';
+    this.lockRing.visible = false;
+    this.lockRing.renderOrder = 2;
+    this.geometries.push(ringGeometry);
+    this.materials.push(this.lockMaterial);
+    this.group.add(this.lockRing);
+    this.edgeExcluded.push(this.lockRing);
+  }
+
+  /** The house the aim lock is on (null when no throw would be guided). */
+  get lockedHouse(): DeliveryHouse | null {
+    return this.locked;
+  }
+
+  /**
+   * Shows the aim-lock reticle on `house` (null hides it). Called every frame
+   * with the house a throw would go to right now.
+   */
+  setLocked(house: DeliveryHouse | null): void {
+    this.locked = house && !house.delivered ? house : null;
+    this.lockRing.visible = this.locked !== null;
+    if (!this.locked) return;
+    this.lockRing.position.set(this.locked.target.x, LOCK_RING_Y, this.locked.target.z);
+    this.lockMaterial.color.copy(this.locked.household === 'nice' ? LOCK_COLOR_NICE : LOCK_COLOR_NAUGHTY);
   }
 
   /** Houses not yet delivered to. */
@@ -184,18 +238,23 @@ export class DeliveryRoute {
     maxAngle: number,
   ): DeliveryHouse | null {
     let best: DeliveryHouse | null = null;
-    let bestDistance = maxDistance;
+    let bestScore = Infinity;
     const cosLimit = Math.cos(maxAngle);
     for (const house of this.houses) {
       if (house.delivered) continue;
       const dx = house.target.x - origin.x;
       const dz = house.target.z - origin.z;
       const distance = Math.hypot(dx, dz);
-      if (distance > bestDistance || distance < 1e-3) continue;
+      if (distance > maxDistance || distance < 1e-3) continue;
       const cos = (dx * forward.x + dz * forward.z) / (distance * Math.hypot(forward.x, forward.z) || 1);
       if (cos < cosLimit) continue;
-      best = house;
-      bestDistance = distance;
+      // Nearest wins, but a house off to the side counts as a bit further than one dead ahead,
+      // so the wide cone still prefers what the player is driving at.
+      const score = distance * (1 + AHEAD_BIAS * (1 - cos));
+      if (score < bestScore) {
+        best = house;
+        bestScore = score;
+      }
     }
     return best;
   }
@@ -252,6 +311,11 @@ export class DeliveryRoute {
    * @param elapsed - Total time (s).
    */
   update(deltaSeconds: number, elapsed: number): void {
+    if (this.locked) {
+      // Gentle breathing pulse so the lock reads as 'live', not a decal.
+      const pulse = 1 + 0.08 * Math.sin(elapsed * 6);
+      this.lockRing.scale.set(pulse, 1, pulse);
+    }
     this.visuals.forEach((visual, index) => {
       const house = this.houses[index];
       if (house.delivered) visual.fade = Math.min(1, visual.fade + deltaSeconds * 2.5);
@@ -260,15 +324,18 @@ export class DeliveryRoute {
       if (!visual.root.visible) return;
 
       const t = elapsed + visual.phase;
+      // The locked house's roof icon swells (aim lock; readable from far down the street, where the
+      // doorstep ring is a sliver).
+      const lockScale = house === this.locked ? LOCK_ICON_SCALE : 1;
       if (visual.household === 'nice') {
         // Steady: slow spin, gentle 0.9 Hz twinkle.
         visual.icon.rotation.y = t * 1.2;
-        visual.icon.scale.setScalar((1 + Math.sin(t * 5.6) * 0.06) * alive);
+        visual.icon.scale.setScalar((1 + Math.sin(t * 5.6) * 0.06) * alive * lockScale);
       } else {
         // Irregular flicker: two incommensurate sines, like a guttering coal.
         visual.icon.rotation.y = t * 0.5;
         const flicker = 0.75 + 0.25 * Math.sin(t * 13) * Math.sin(t * 7.3 + 1.1);
-        visual.icon.scale.setScalar((0.95 + 0.1 * flicker) * alive);
+        visual.icon.scale.setScalar((0.95 + 0.1 * flicker) * alive * lockScale);
         (visual.icon.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.2 + 1.6 * flicker;
       }
       visual.column.scale.set(alive, 1, alive);

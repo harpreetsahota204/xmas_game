@@ -71,3 +71,31 @@ describe('DeliveryRoute with cottage homes (the in-game path)', () => {
     expect(route.houseAt(house.target)).toBe(house);
   });
 });
+
+describe('DeliveryRoute aim lock', () => {
+  const route = new DeliveryRoute(map, 7);
+  const house = route.houses[0];
+  const deg = THREE.MathUtils.degToRad;
+  /** A sleigh origin `distance` m from the house, with the house `angle` off the forward direction. */
+  function originFor(distance: number, angle: number): { origin: THREE.Vector3; forward: THREE.Vector3 } {
+    const forward = new THREE.Vector3(1, 0, 0);
+    const toHouse = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+    return { origin: house.target.clone().addScaledVector(toHouse, -distance), forward };
+  }
+
+  it('locks onto a house beside the street (60° off the travel direction), not just dead ahead', () => {
+    const { origin, forward } = originFor(15, deg(60));
+    expect(route.findAssistTarget(origin, forward, 45, deg(70))).toBe(house);
+    expect(route.findAssistTarget(origin, forward, 45, deg(30))).toBeNull();
+  });
+
+  it('shows the reticle only on an undelivered locked house', () => {
+    route.setLocked(house);
+    const ring = route.group.getObjectByName('AimLock');
+    expect(ring?.visible).toBe(true);
+    expect(ring?.position.x).toBeCloseTo(house.target.x);
+    route.setLocked(null);
+    expect(ring?.visible).toBe(false);
+  });
+});
+

@@ -36,20 +36,20 @@ describe('Throwables (Rapier, real map)', () => {
     physics = await PhysicsWorld.create();
   });
 
-  it('timing matters: only releases at the right lead distance hit at speed', () => {
+  it('guided throws: any release in the near window hits at speed, long shots still miss', () => {
     // Sweep release distances while driving at 15 m/s toward the house.
     const hits = [];
-    for (let distance = 6; distance <= 60; distance += 2) {
+    for (let distance = 6; distance <= 100; distance += 4) {
       if (throwFrom(physics, distance, 15)[0]?.house) hits.push(distance);
     }
-    // Some window hits (the throw is fair)...
-    expect(hits.length).toBeGreaterThan(0);
-    // ...but it is a window, not 'anywhere ahead' (the throw is a skill). Playtest r5 widened it
-    // (rangeAssist 0.75): ~26 m of the 6-60 m sweep at 15 m/s.
-    expect(hits.length).toBeLessThan(16);
-    // At 15 m/s the window sits well ahead of the house: the player must lead.
-    expect(Math.min(...hits)).toBeGreaterThan(15);
-    // 28 full Rapier throw simulations on the real map: ~2.6 s idle, past the default 5 s on a busy machine.
+    // Playtest r6 ('still too hard, can we guide it more'): with rangeAssist 0.9 and drag-compensated
+    // aim, a locked house is hit from close in out to ~58 m at 15 m/s (r5 at 0.75 needed a 16-40 m lead)...
+    expect(hits).toContain(10);
+    expect(hits).toContain(30);
+    expect(Math.max(...hits)).toBeGreaterThanOrEqual(50);
+    // ...but range still matters: lobs from much further out land short of the doorstep.
+    expect(Math.max(...hits)).toBeLessThan(70);
+    // 24 full Rapier throw simulations on the real map: ~2.5 s idle, past the default 5 s on a busy machine.
   }, 30_000);
 
   it('throws facing away from every house fly free and miss', () => {
