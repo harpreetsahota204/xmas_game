@@ -168,6 +168,9 @@ export const RUDOLPH_LANDMARKS = {
   reinHalfSpacing: 0.07,
 } as const;
 
+/** Cartoon proportions: a bigger head (antlers and nose ride along) reads at chase-camera distance. */
+const RUDOLPH_HEAD_SCALE = 1.18;
+
 /** Time (s) in `Gallop_Jump` of the full-stretch leap (forelegs reaching, hind legs trailing): Rudolph's flying pose. */
 const RUDOLPH_FLIGHT_POSE_TIME = 0.46;
 
@@ -304,6 +307,7 @@ export class GallopingRudolph {
     this.gallopAction.time = THREE.MathUtils.euclideanModulo(pose.gallopPhase, 1) * this.gallopAction.getClip().duration;
     this.mixer.update(0);
     this.body.position.copy(this.bodyRest);
+    this.head.scale.setScalar(RUDOLPH_HEAD_SCALE); // after the clips, in case they key bone scale
     if (pose.headYaw !== 0) this.neck.quaternion.premultiply(scratchQ.setFromAxisAngle(this.neckYawAxis, pose.headYaw));
   }
 
@@ -358,6 +362,59 @@ const LEAN_SHARES: ReadonlyArray<readonly [bone: string, share: number]> = [
   ['Spine', 0.35],
   ['Head', 0.2],
 ];
+/**
+ * Cartoon proportions (character restyle): a bigger head (and so hat and
+ * beard) and chunkier mittens read at chase-camera distance, the 1930s way.
+ */
+const SANTA_HEAD_SCALE = 1.25;
+const SANTA_HAND_SCALE = 1.35;
+/** Value levels per texture after posterizing: flat cel colour fields instead of the baked photo shading. */
+const POSTERIZE_LEVELS = 6;
+/** Saturation boost applied while posterizing (1 = unchanged). */
+const POSTERIZE_SATURATION = 1.12;
+
+/**
+ * Posterize a texture's colour into flat bands (value quantized to
+ * {@link POSTERIZE_LEVELS}, hue kept, saturation nudged up), returning a new
+ * texture with the same sampling settings. The AI-textured source bakes soft
+ * photographic shading into its albedo, which fights the cel lighting.
+ * Returns null when the image cannot be read back (e.g. not yet decoded).
+ */
+function posterizeTexture(texture: THREE.Texture): THREE.Texture | null {
+  const image = texture.image as CanvasImageSource & { width: number; height: number };
+  if (!image || !image.width || !image.height || typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  const data = pixels.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const max = Math.max(r, g, b);
+    if (max === 0) continue;
+    const mean = (r + g + b) / 3;
+    // Snap the value to a band (rounding up a half step keeps the bands bright), then rescale the pixel.
+    const value = Math.min(1, Math.ceil((max / 255) * POSTERIZE_LEVELS - 0.35) / POSTERIZE_LEVELS);
+    const gain = (value * 255) / max;
+    data[i] = Math.min(255, (mean + (r - mean) * POSTERIZE_SATURATION) * gain);
+    data[i + 1] = Math.min(255, (mean + (g - mean) * POSTERIZE_SATURATION) * gain);
+    data[i + 2] = Math.min(255, (mean + (b - mean) * POSTERIZE_SATURATION) * gain);
+  }
+  context.putImageData(pixels, 0, 0);
+  const result = new THREE.CanvasTexture(canvas);
+  result.colorSpace = texture.colorSpace;
+  result.flipY = texture.flipY;
+  result.wrapS = texture.wrapS;
+  result.wrapT = texture.wrapT;
+  result.anisotropy = texture.anisotropy;
+  return result;
+}
+
 /** Forward nod (rad) of the upper spine per metre of seat bounce: he jostles with the bump. */
 const BOUNCE_NOD_PER_METRE = 2.5;
 
@@ -495,6 +552,24 @@ export class SeatedSanta {
       return anchor;
     };
     this.hands = [makeHand('LeftHand'), makeHand('RightHand')];
+
+    // Cartoon restyle: proportions through the bones (the seated pose only rotates them, so scale sticks),
+    // and flat posterized colour.
+    bone('Head').scale.setScalar(SANTA_HEAD_SCALE);
+    bone('LeftHand').scale.setScalar(SANTA_HAND_SCALE);
+    bone('RightHand').scale.setScalar(SANTA_HAND_SCALE);
+    source.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        const map = (material as THREE.MeshStandardMaterial).map;
+        if (!map) continue;
+        const flat = posterizeTexture(map);
+        if (!flat) continue;
+        map.dispose();
+        (material as THREE.MeshStandardMaterial).map = flat;
+        material.needsUpdate = true;
+      }
+    });
   }
 
   /**
