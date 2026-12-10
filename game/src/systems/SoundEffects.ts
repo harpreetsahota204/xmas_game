@@ -27,8 +27,16 @@ type CueId = 'ride' | 'stunt1' | 'stunt2' | 'stunt3' | 'best' | 'rattle';
 /** Master volume (0..1). */
 const MASTER_GAIN = 0.6;
 
-/** Ride jingle: shakes per second — 50 BPM, a gentle sway (playtest). */
-const RIDE_SHAKES_PER_SECOND = 50 / 60;
+/**
+ * Ride jingle: average shakes per second — 30 BPM, one every ~2 s (playtest
+ * round 3: 50 BPM grew tiresome over a few minutes).
+ */
+const RIDE_SHAKES_PER_SECOND = 30 / 60;
+/**
+ * Random spread (±) on each interval between ride shakes, so the jingle
+ * breathes like real harness bells instead of ticking like a metronome.
+ */
+const RIDE_INTERVAL_JITTER = 0.25;
 /** Speed (m/s) below which the harness bells fall silent. */
 const RIDE_MIN_SPEED = 2;
 /** Speed (m/s) at which the ride jingle reaches its full level. */
@@ -61,7 +69,7 @@ export class SoundEffects {
   }
 
   /**
-   * Advances the ride jingle: one soft harness-bell shake at 50 BPM while
+   * Advances the ride jingle: one soft harness-bell shake about every 2 s while
    * moving on the ground, louder with speed; silent when stopped or airborne.
    *
    * @param deltaSeconds - Frame time.
@@ -75,7 +83,9 @@ export class SoundEffects {
     }
     this.rideTimer -= deltaSeconds;
     if (this.rideTimer <= 0) {
-      this.rideTimer = 1 / RIDE_SHAKES_PER_SECOND;
+      // Ambience variation, not gameplay — no need for the seeded RNG.
+      const jitter = 1 + (Math.random() * 2 - 1) * RIDE_INTERVAL_JITTER;
+      this.rideTimer = jitter / RIDE_SHAKES_PER_SECOND;
       const pace = Math.min(speed / RIDE_FULL_SPEED, 1);
       this.play('ride', RIDE_LEVEL * (0.5 + 0.5 * pace));
     }

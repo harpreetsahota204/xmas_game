@@ -51,7 +51,7 @@ peak-normalize → MP3. Sources are cached in `game/assets/.cache/audio/`
 
 | Cue | Use | Source takes (VSCO-2-CE `Miscellania Raw/Misc 2/`) |
 |---|---|---|
-| `ride` | Harness bells while driving (50 BPM) | `sleighbell1_hit_1`, `_hit_2`, `_hit_3`, `_hit_quiet` |
+| `ride` | Harness bells while driving (~30 BPM) | `sleighbell1_hit_1`, `_hit_2`, `_hit_3`, `_hit_quiet` |
 | `stunt1` | Nice stunt | `sleighbell2_hit_1`, `sleighbell2_hit_2` |
 | `stunt2` | Great stunt | `sleighbell2_hit_loud`, `sleighbell1_hit_loud_1` |
 | `stunt3` | Santa-stic stunt | `sleighbell1_shake1` |
