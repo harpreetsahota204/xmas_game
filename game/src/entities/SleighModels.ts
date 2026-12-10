@@ -26,6 +26,8 @@ export interface SleighModels {
   rudolph: THREE.Object3D;
   /** Rigged Santa (`santa.glb`), a SkinnedMesh on a 24-bone Mixamo-style skeleton. */
   santa: THREE.Object3D;
+  /** Gift box (`gift.glb`), the throwable; scaled to ~0.6 m and centred. */
+  gift: THREE.Object3D;
 }
 
 /**
@@ -40,11 +42,26 @@ export async function loadSleighModels(baseUrl: string): Promise<SleighModels> {
   const loader = new GLTFLoader();
   // The optimized GLBs use EXT_meshopt_compression + KHR_mesh_quantization.
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const [sleigh, rudolph, santa] = await Promise.all(
+  const [sleigh, rudolph, santa, gift] = await Promise.all(
     // Verified load: retries once if any embedded texture failed (see utils/loadModel.ts).
-    ['sleigh', 'rudolph', 'santa'].map((id) => loadModelVerified(loader, `${baseUrl}models/${id}.glb`)),
+    ['sleigh', 'rudolph', 'santa', 'gift'].map((id) => loadModelVerified(loader, `${baseUrl}models/${id}.glb`)),
   );
-  return { sleigh: sleigh.scene, rudolph: rudolph.scene, santa: santa.scene };
+  return { sleigh: sleigh.scene, rudolph: rudolph.scene, santa: santa.scene, gift: fitGift(gift.scene) };
+}
+
+/**
+ * Wraps the gift so its centre is the origin (it tumbles about its middle as
+ * a thrown body) and scales the 0.26 m source to ~0.6 m so it reads at speed.
+ */
+function fitGift(source: THREE.Object3D): THREE.Object3D {
+  const box = new THREE.Box3().setFromObject(source);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  source.position.sub(center);
+  const wrapper = new THREE.Group();
+  wrapper.add(source);
+  wrapper.scale.setScalar(0.6 / Math.max(size.x, size.y, size.z, 1e-3));
+  return wrapper;
 }
 
 // =============================================================================

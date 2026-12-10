@@ -650,6 +650,16 @@ export class Sleigh {
   }
 
   /** Sleigh horizontal speed (m/s). */
+  /** Sleigh body velocity x (m/s), horizontal. */
+  get velocityX(): number {
+    return this.svx;
+  }
+
+  /** Sleigh body velocity z (m/s), horizontal. */
+  get velocityZ(): number {
+    return this.svz;
+  }
+
   get speed(): number {
     return Math.hypot(this.svx, this.svz);
   }
@@ -681,6 +691,17 @@ export class Sleigh {
   /** Magic gauge (0..1) spent by gliding. */
   get magic(): number {
     return this.magicLevel;
+  }
+
+  /**
+   * Adds (or removes, if negative) Christmas Spirit — the one meter that is
+   * both the glide fuel and the score multiplier (user decision). Deliveries
+   * call this; recharge and glide drain stay in the simulation.
+   *
+   * @param delta - Change as a fraction of the full meter (-1..1).
+   */
+  adjustMagic(delta: number): void {
+    this.magicLevel = THREE.MathUtils.clamp(this.magicLevel + delta, 0, 1);
   }
 
   /**

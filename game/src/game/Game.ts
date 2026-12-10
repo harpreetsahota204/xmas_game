@@ -4,16 +4,21 @@ import { Loop } from '../core/Loop';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
 import type { SleighModels } from '../entities/SleighModels';
+import { Throwables } from '../entities/Throwables';
 import { CartoonNoirPipeline } from '../render/CartoonNoirPipeline';
 import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
 import { DebugTools, type DebugTuning } from '../systems/DebugTools';
-import { Hud } from '../systems/Hud';
+import { Hud, type HudShiftState } from '../systems/Hud';
+import { Minimap, type MinimapMarker } from '../systems/Minimap';
 import type { PhysicsWorld } from '../systems/PhysicsWorld';
 import { SoundEffects } from '../systems/SoundEffects';
 import { StuntTracker } from '../systems/StuntTracker';
 import { disposeObject3D } from '../utils/dispose';
 import { createSeededRandom } from '../utils/random';
+import { SleighVfx } from '../vfx/SleighVfx';
+import { DeliveryRoute, type DeliveryHouse } from '../world/DeliveryRoute';
+import { RunState, type ThrowItem } from './RunState';
 import type { GameMap } from '../world/MapData';
 import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
@@ -46,18 +51,21 @@ const BOUNCE_ANNOUNCE_SPEED = 9;
 const TRAUMA_PER_IMPACT_SPEED = 1 / 25;
 
 /**
- * Game shell: driving playground with the physics pass.
+ * Game shell: one delivery shift through real Winnipeg (M2).
  *
- * Owns the scene, the update order, and the integration of the world
- * (WorldBuilder), the articulated vehicle (Sleigh), static-world collision
- * (PhysicsWorld, Rapier), stunt meters (StuntTracker), the chase camera,
- * the input adapter (InputController → DriveIntent), the HUD, snowfall, and
- * the deterministic test hooks the QA tooling relies on.
+ * Owns the scene, the update order, and the integration of: the world
+ * (WorldBuilder + StreetDressing), the articulated vehicle (Sleigh),
+ * static-world collision and thrown bodies (PhysicsWorld, Throwables),
+ * the shift rules (RunState) and route (DeliveryRoute), stunts
+ * (StuntTracker), VFX (SleighVfx), the chase camera, HUD + minimap,
+ * audio, snowfall, and the deterministic test hooks the QA tooling uses.
  *
- * Still a free-driving playground: no clock, scoring, or failure state —
- * those arrive in M2 per TECH.md. The update order each frame is fixed:
- * input intent → vehicle → wall collisions → ramp pads → stunts → physics
- * step → moon-light follow → camera → snow → HUD → diagnostics → render.
+ * Flow: playing → (Esc) paused → playing; clock or cleared list → results
+ * → (R / Enter / button) a new shift with a fresh seeded route.
+ * Update order while playing: input intent → vehicle → throws → landing
+ * tracking → wall collisions → ramp pads → stunts → physics step →
+ * throw landings + run rules → moon follow → dressing → camera → snow,
+ * VFX, beacons, minimap → audio → HUD → diagnostics → render.
  */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -76,6 +84,33 @@ export class Game {
   private readonly world: WorldBuild;
   /** Festive street props, strung lights and lamp light pools. */
   private readonly dressing: StreetDressing;
+
+  // ---- M2 delivery loop ----------------------------------------------------
+  private readonly map: GameMap;
+  /** This shift's houses + beacons (rebuilt with a new seed each shift). */
+  private route: DeliveryRoute;
+  /** Gifts/coal in flight (Rapier bodies). */
+  private readonly throwables: Throwables;
+  /** Shift rules: clock, score, combo, outcome matrix. */
+  private run: RunState;
+  private readonly minimap: Minimap;
+  private readonly vfx: SleighVfx;
+  /** Game flow: driving a shift, paused, or on the results screen. */
+  private state: 'playing' | 'paused' | 'results' = 'playing';
+  /** Route seed; advances each shift so every shift has a new list. */
+  private routeSeed = 1;
+  /** Elapsed time when the sleigh left the ground (-1 = grounded), for landing puffs. */
+  private airStartedAt = -1;
+  /** Reused minimap marker list (no per-frame allocation). */
+  private readonly markers: MinimapMarker[] = [];
+  private readonly scratchVelocity = new THREE.Vector3();
+  private readonly scratchPoint = new THREE.Vector3();
+  /** Shift HUD state, reused every frame. */
+  private readonly shiftHud: HudShiftState = {
+    timeLeft: 0, shiftSeconds: 0, score: 0, comboMultiplier: 1,
+    niceLeft: 0, naughtyLeft: 0, nearest: null, throwReady: true,
+  };
+  private readonly nearestHud = { bearing: 0, distance: 0 };
   private readonly loop = new Loop(
     (delta, elapsed) => this.update(delta, elapsed),
     () => this.render(),
@@ -103,7 +138,6 @@ export class Game {
 
   private frame = 0;
   private elapsed = 0;
-  private complete = false;
   private pausedForScreenshot = false;
   private reducedMotion = false;
   // ALL gameplay randomness flows through this seeded generator (never
@@ -155,6 +189,22 @@ export class Game {
     this.dressing = new StreetDressing(map, props);
     this.scene.add(this.dressing.group);
 
+    // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
+    this.map = map;
+    this.route = new DeliveryRoute(map, this.routeSeed);
+    this.scene.add(this.route.group);
+    toonifyScene(models.gift); // the gift template is cloned per throw, never in the scene itself
+    this.throwables = new Throwables(physics, models.gift, this.route);
+    this.scene.add(this.throwables.group);
+    this.run = new RunState(this.route.houses.length);
+    this.vfx = new SleighVfx(1);
+    this.scene.add(this.vfx.group);
+    this.minimap = new Minimap(
+      this.getElement('#minimap') as HTMLCanvasElement,
+      this.getElement('#street-name'),
+      map,
+    );
+
     // Collision: buildings become one static Rapier trimesh built from the
     // exact rendered geometry.
     this.physics.addStaticMesh(this.world.buildingGeometry);
@@ -186,6 +236,14 @@ export class Game {
     this.pipeline.setEdgeExcluded(this.world.sky, true);
     // Light-pool decals and glowing bulbs take no ink either.
     for (const object of this.dressing.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
+    // Beacon light columns are additive volumes: no ink.
+    for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
+
+    // Flow controls: Esc/P pause, R restart (paused/results), Enter = another shift.
+    window.addEventListener('keydown', this.onFlowKey);
+    this.getElement('#resume-button').addEventListener('click', this.onResume);
+    this.getElement('#pause-restart-button').addEventListener('click', this.onRestart);
+    this.getElement('#restart-button').addEventListener('click', this.onRestart);
 
     this.resize(true);
     this.updateHud();
@@ -207,6 +265,13 @@ export class Game {
     this.sfx.dispose();
     disposeObject3D(this.world.group);
     this.dressing.dispose();
+    this.route.dispose();
+    this.throwables.dispose();
+    this.vfx.dispose();
+    window.removeEventListener('keydown', this.onFlowKey);
+    this.getElement('#resume-button').removeEventListener('click', this.onResume);
+    this.getElement('#pause-restart-button').removeEventListener('click', this.onRestart);
+    this.getElement('#restart-button').removeEventListener('click', this.onRestart);
     this.pipeline.dispose();
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
@@ -219,14 +284,23 @@ export class Game {
       this.publishDiagnostics();
       return;
     }
-    this.elapsed += delta;
-
     this.resize(false);
+    // Paused or on the results screen: the world holds still but keeps rendering.
+    if (this.state !== 'playing') {
+      this.input.endFrame();
+      this.publishDiagnostics();
+      return;
+    }
+    this.elapsed += delta;
 
     // Fixed update order (see class doc).
     const intent = this.readIntent();
     this.sleigh.update(delta, intent);
+    // Throws read their own keys before the frame's press edges are cleared.
+    if (this.input.consumePress('KeyJ')) this.throwItem('gift');
+    if (this.input.consumePress('KeyK')) this.throwItem('coal');
     this.input.endFrame();
+    this.trackLanding();
 
     this.resolveWallCollisions();
     this.updateRampPads();
@@ -247,6 +321,8 @@ export class Game {
       this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
     }
     this.physics.step(delta);
+    for (const landing of this.throwables.update(delta)) this.resolveLanding(landing.item, landing.house, landing.point);
+    if (this.run.tick(delta) || (this.run.finished && this.state === 'playing')) this.finishShift();
     this.updateMoonLight();
     // Near-detail LOD swaps + warm lamp lights follow the sleigh.
     this.dressing.update(this.sleigh.position);
@@ -256,6 +332,17 @@ export class Game {
     // Reduced motion freezes ambience so screenshot baselines stay stable.
     const animDelta = this.reducedMotion ? 0 : delta;
     this.snow.update(animDelta, this.sleigh.position, this.elapsed);
+    this.vfx.update(animDelta, {
+      position: this.sleigh.position,
+      velocityX: this.sleigh.velocityX,
+      velocityZ: this.sleigh.velocityZ,
+      speed: this.sleigh.speed,
+      slideAngle: this.sleigh.slideAngle,
+      grounded: !this.sleigh.isAirborne,
+      gliding: this.sleigh.isGliding,
+    });
+    this.route.update(animDelta, this.elapsed);
+    this.updateMinimap(delta);
     // Harness bells jingle with speed while on the ground.
     this.sfx.update(delta, this.sleigh.speed, !this.sleigh.isAirborne);
 
@@ -305,6 +392,7 @@ export class Game {
       // Every counted bounce shakes the camera and thuds; only hard hits
       // outside the cooldown get the popup and bell rattle.
       this.chaseCamera.addTrauma(strength);
+      this.vfx.wallHit(this.scratchPoint.set(safeX, 0, safeZ), normal.x / length, normal.z / length, strength);
       const announce = impact >= BOUNCE_ANNOUNCE_SPEED && this.elapsed >= this.nextAnnounceAt;
       this.sfx.bounce(strength, announce);
       if (announce) {
@@ -325,7 +413,140 @@ export class Game {
         magic: this.sleigh.magic,
       },
       this.stunts,
+      this.collectShiftHud(),
     );
+  }
+
+  /** Fills the reused shift-HUD state from the run, route and throwables. */
+  private collectShiftHud(): HudShiftState {
+    const hud = this.shiftHud;
+    hud.timeLeft = this.run.timeLeft;
+    hud.shiftSeconds = this.run.tuning.shiftSeconds;
+    hud.score = this.run.score;
+    hud.comboMultiplier = this.run.comboMultiplier;
+    hud.throwReady = this.throwables.ready;
+    hud.niceLeft = 0;
+    hud.naughtyLeft = 0;
+    let nearestDistance = Infinity;
+    for (const house of this.route.houses) {
+      if (house.delivered) continue;
+      if (house.household === 'nice') hud.niceLeft += 1;
+      else hud.naughtyLeft += 1;
+      const dx = house.target.x - this.sleigh.position.x;
+      const dz = house.target.z - this.sleigh.position.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        // Bearing relative to the sleigh's heading (0 = ahead, + = right),
+        // matching the heading-up minimap.
+        const bearing = Math.atan2(dx, -dz) - this.sleigh.heading;
+        this.nearestHud.bearing = Math.atan2(Math.sin(bearing), Math.cos(bearing));
+        this.nearestHud.distance = distance;
+      }
+    }
+    hud.nearest = Number.isFinite(nearestDistance) ? this.nearestHud : null;
+    return hud;
+  }
+
+  /** Feeds the minimap the sleigh pose and the undelivered houses. */
+  private updateMinimap(delta: number): void {
+    let count = 0;
+    for (const house of this.route.houses) {
+      if (house.delivered) continue;
+      const marker = this.markers[count] ?? (this.markers[count] = { x: 0, z: 0, household: 'nice' });
+      marker.x = house.target.x;
+      marker.z = house.target.z;
+      marker.household = house.household;
+      count += 1;
+    }
+    this.markers.length = count;
+    this.minimap.update(delta, this.sleigh.position.x, this.sleigh.position.z, this.sleigh.heading, this.markers);
+  }
+
+  /** Throws a gift (J) or coal (K) from Santa's seat. */
+  private throwItem(item: ThrowItem): void {
+    if (!this.throwables.ready) return;
+    this.scratchVelocity.set(this.sleigh.velocityX, 0, this.sleigh.velocityZ);
+    this.throwables.throw(item, this.sleigh.position, this.scratchVelocity, this.sleigh.heading);
+    this.hud.flashThrow(item);
+  }
+
+  /**
+   * Applies one landed throw: scores it against the outcome matrix, moves
+   * Christmas Spirit, retires the beacon and plays the matching feedback.
+   * Misses only get a quiet nudge (and respect the announcement cooldown).
+   */
+  private resolveLanding(item: ThrowItem, house: DeliveryHouse | null, point: THREE.Vector3): void {
+    if (!house) {
+      if (this.elapsed >= this.nextAnnounceAt) {
+        this.hud.showMiss();
+        this.nextAnnounceAt = this.elapsed + 1;
+      }
+      return;
+    }
+    const result = this.run.deliver(item, house.household, this.sleigh.magic);
+    this.sleigh.adjustMagic(result.spiritDelta);
+    this.route.markDelivered(house);
+    // Delivery feedback always shows (it is the core loop), and resets the
+    // stunt-announcement cooldown so a stunt banner can't stomp on it.
+    this.hud.showDelivery(result, item, house.household);
+    this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
+    if (result.correct) {
+      this.vfx.delivery(point, item);
+      this.sfx.stunt(result.combo >= 3 ? 3 : 2);
+    } else {
+      this.vfx.delivery(point, 'wrong');
+      this.sfx.bounce(result.outcome === 'coal-nice' ? 0.8 : 0.4, false);
+      if (result.outcome === 'coal-nice') this.chaseCamera.addTrauma(0.35);
+    }
+  }
+
+  /** Spawns a landing puff when the sleigh touches down, sized by airtime. */
+  private trackLanding(): void {
+    if (this.sleigh.isAirborne) {
+      if (this.airStartedAt < 0) this.airStartedAt = this.elapsed;
+    } else if (this.airStartedAt >= 0) {
+      const airtime = this.elapsed - this.airStartedAt;
+      this.airStartedAt = -1;
+      if (airtime > 0.25) this.vfx.landing(this.sleigh.position, airtime);
+    }
+  }
+
+  /** Ends the shift: results screen with grade, score and high score. */
+  private finishShift(): void {
+    if (this.state === 'results') return;
+    this.run.finished = true;
+    this.state = 'results';
+    let storage: Pick<Storage, 'getItem' | 'setItem'> | null = null;
+    try {
+      storage = window.localStorage;
+    } catch {
+      // Private mode / sandboxed frames may throw; the run still summarizes.
+    }
+    const summary = this.run.summarize(this.sleigh.magic, storage);
+    this.hud.showResults(summary, this.stunts);
+    if (summary.newHighScore || summary.grade === 'S' || summary.grade === 'A') this.sfx.best();
+  }
+
+  /** Esc/P toggles pause; R restarts from pause or results; Enter starts another shift from results. */
+  private readonly onFlowKey = (event: KeyboardEvent): void => {
+    if (event.repeat) return;
+    if (event.code === 'Escape' || event.code === 'KeyP') {
+      if (this.state === 'playing') this.setPaused(true);
+      else if (this.state === 'paused') this.setPaused(false);
+    } else if (event.code === 'KeyR' && this.state !== 'playing') {
+      this.resetRun();
+    } else if (event.code === 'Enter' && this.state === 'results') {
+      this.resetRun();
+    }
+  };
+
+  private readonly onResume = (): void => this.setPaused(false);
+  private readonly onRestart = (): void => this.resetRun();
+
+  private setPaused(paused: boolean): void {
+    this.state = paused ? 'paused' : 'playing';
+    this.hud.setPaused(paused);
   }
 
   private render(): void {
@@ -405,6 +626,7 @@ export class Game {
     window.__THREE_GAME_TEST_HOOKS__ = {
       seed: (value: number) => {
         this.rng = createSeededRandom(value);
+        this.vfx.reset(value);
         // Rebuild the snowfield from the new seed so ambience baselines are
         // reproducible too.
         this.scene.remove(this.snow.object);
@@ -418,9 +640,8 @@ export class Game {
           throw new Error(`Unknown test state: ${name}`);
         }
         this.resetRun();
-        // M1 has no completion state; 'complete' just marks diagnostics so
-        // the shared QA tooling can exercise its usual states.
-        this.complete = name === 'complete';
+        // 'complete' is the real end-of-shift results screen.
+        if (name === 'complete') this.finishShift();
         this.render();
         this.publishDiagnostics();
         return { state: name };
@@ -439,11 +660,30 @@ export class Game {
     };
   }
 
-  /** Restores the starting state: spawn, camera, clock, ramp cooldowns. */
+  /**
+   * Starts a new shift: fresh seeded route and rules, spawn, camera, clock,
+   * ramp cooldowns, stunts, VFX; closes pause/results.
+   */
   private resetRun(): void {
     this.elapsed = 0;
     this.nextAnnounceAt = 0;
-    this.complete = false;
+    this.airStartedAt = -1;
+
+    // New route for the new shift (swap beacons + their ink exclusions).
+    for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, false);
+    this.scene.remove(this.route.group);
+    this.route.dispose();
+    this.routeSeed += 1;
+    this.route = new DeliveryRoute(this.map, this.routeSeed);
+    toonifyScene(this.route.group);
+    this.scene.add(this.route.group);
+    for (const object of this.route.edgeExcluded) this.pipeline.setEdgeExcluded(object, true);
+    this.throwables.setRoute(this.route);
+    this.run = new RunState(this.route.houses.length);
+    this.vfx.reset(this.routeSeed);
+    this.state = 'playing';
+    this.hud.setPaused(false);
+    this.hud.hideResults();
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
     for (const pad of this.world.ramps) pad.readyAt = 0;
@@ -456,10 +696,9 @@ export class Game {
     window.__THREE_GAME_DIAGNOSTICS__ = {
       frame: this.frame,
       elapsed: this.elapsed,
-      // M1 has no scoring; kept for the shared diagnostics contract.
-      score: 0,
-      targetScore: 0,
-      complete: this.complete,
+      score: this.run.score,
+      targetScore: this.run.total,
+      complete: this.state === 'results',
       player: {
         position: {
           x: this.sleigh.position.x,

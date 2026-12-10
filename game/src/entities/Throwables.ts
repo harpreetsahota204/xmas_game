@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ThrowItem } from '../game/RunState';
+import { getToonGradient } from '../render/ToonMaterials';
 import type { PhysicsWorld } from '../systems/PhysicsWorld';
 import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
 
@@ -102,7 +103,7 @@ export class Throwables {
   private readonly live: LiveItem[] = [];
   private readonly landings: ThrowLanding[] = [];
   private readonly coalGeometry: THREE.BufferGeometry;
-  private readonly coalMaterial: THREE.MeshStandardMaterial;
+  private readonly coalMaterial: THREE.MeshToonMaterial;
   private cooldown = 0;
 
   /**
@@ -114,14 +115,21 @@ export class Throwables {
   constructor(
     private readonly physics: PhysicsWorld,
     private readonly giftModel: THREE.Object3D,
-    private readonly route: DeliveryRoute,
+    private route: DeliveryRoute,
     tuning: Partial<ThrowTuning> = {},
   ) {
     this.tuning = { ...DEFAULT_THROW_TUNING, ...tuning };
     physics.addGround();
     // Coal: a small dark faceted lump (the GLB is a whole pile, not a lump).
     this.coalGeometry = new THREE.IcosahedronGeometry(COAL_RADIUS * 1.15, 0);
-    this.coalMaterial = new THREE.MeshStandardMaterial({ color: 0x1d1a18, roughness: 0.85, flatShading: true });
+    // Toon directly: coal meshes are created after the scene's one-time toonify pass.
+    this.coalMaterial = new THREE.MeshToonMaterial({ color: 0x1d1a18, gradientMap: getToonGradient() });
+  }
+
+  /** Points throws at a new shift's route (run restart) and clears live items. */
+  setRoute(route: DeliveryRoute): void {
+    this.clear();
+    this.route = route;
   }
 
   /** Whether a throw is allowed right now (cooldown and active cap). */
