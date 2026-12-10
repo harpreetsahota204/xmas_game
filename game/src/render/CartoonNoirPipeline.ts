@@ -63,7 +63,7 @@ export interface CartoonNoirOptions {
    * palette gets richer without the snow turning yellow.
    */
   warmVibrance: number;
-  /** Tint multiplied into deep shadows of geometry (never the sky): a warm plum-brown. */
+  /** Tint multiplied into dim, non-warm geometry (never the sky): deep navy for the night grade. */
   shadowTint: THREE.Color;
   /** How far deep shadows move toward {@link shadowTint}, 0..1. */
   shadowTintStrength: number;
@@ -123,12 +123,12 @@ export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
   // compensates ACES desaturation. Warmth 0.15 + warm vibrance answer the
   // "warmer and cozier" note (2026-12-10) without turning snow into sand.
   saturation: 1.05,
-  warmth: 0.15,
-  warmVibrance: 0.25,
-  // Plum-brown: red kept, green pulled most, blue a little, so night shadows
-  // read as warm umber ink wash (reference's brick shadows), not cold grey.
-  shadowTint: new THREE.Color(1.0, 0.86, 0.9),
-  shadowTintStrength: 0.6,
+  warmth: 0.3,
+  warmVibrance: 0.4,
+  // Navy: red and green pulled, blue lifted, so the moonlit world reads as
+  // deep blue night (playtest round 5: "deep night") against warm lamp light.
+  shadowTint: new THREE.Color(0.62, 0.78, 1.18),
+  shadowTintStrength: 0.7,
   grainAmount: 0.045,
   // With the umber tint below, 0.5 darkens corners about as much as the old
   // neutral 0.4 did, but toward brown instead of grey.
@@ -137,9 +137,9 @@ export const DEFAULT_CARTOON_NOIR_OPTIONS: CartoonNoirOptions = {
   bloomEnabled: true,
   // Restrained: StreetDressing already draws soft halo billboards around
   // lamps and bulbs, so bloom only adds the hot core's spill.
-  bloomStrength: 0.45,
+  bloomStrength: 0.85,
   bloomThreshold: 1.05,
-  bloomRadius: 0.45,
+  bloomRadius: 0.62,
 };
 
 /** Number of bloom mips: 1/2, 1/4, 1/8, 1/16 resolution. Four levels give a ~30 px halo at 1080p. */
@@ -427,18 +427,24 @@ const COMPOSITE_FRAGMENT_SHADER = /* glsl */ `
     float vibranceMask = warmHue * geometryMask * (1.0 - smoothstep(0.6, 1.5, luma));
     color = mix(vec3(luma), color, 1.0 + warmVibrance * vibranceMask);
 
-    // Warm/sepia lift: ramps in from deep shadow (0.05) to mid-grey (0.6).
-    // Channel weights approximate a sepia tint (red up most, green a
-    // little, blue down).
-    // Halved again in HDR highlights (luma 1..3) for the same reason.
-    float warmMask = warmth * smoothstep(0.05, 0.6, luma) * (1.0 - 0.5 * smoothstep(1.0, 3.0, luma));
+    // Warm/sepia lift on light, not on darkness: ramps in from dim (0.04) to
+    // mid-grey (0.45) and is gated by hue, so lamp pools, lit windows and
+    // brick turn rich amber while moonlit snow keeps its cool night blue
+    // (split toning: warm lights, navy shadows). Channel weights approximate
+    // a sepia tint (red up most, green a little, blue down). Halved again in
+    // HDR highlights (luma 1..3) so lamp glass stays a light, not orange.
+    float warmMask = warmth * smoothstep(0.04, 0.45, luma) * mix(0.1, 1.0, warmHue)
+                   * (1.0 - 0.5 * smoothstep(1.0, 3.0, luma));
     color *= vec3(1.0 + warmMask, 1.0 + 0.4 * warmMask, 1.0 - 0.6 * warmMask);
 
-    // Warm night shadows: below ~0.12 linear (the darkest cel band and ink
-    // wash) geometry is multiplied toward a plum-brown tint, so shadows read
-    // deep and warm rather than cold grey. A tint multiply (not an additive
+    // Night shadows: dim geometry (below ~0.22 linear: everything the moon
+    // alone lights, plus the cel shadow band and ink wash) is multiplied
+    // toward the navy shadow tint, so darkness reads as deep blue night
+    // rather than grey. Warm pixels (lamp spill on brick, wood) are spared
+    // so pools of light keep their amber edge. A multiply (not an additive
     // lift) keeps blacks black, so nothing turns muddy.
-    float shadowMask = (1.0 - smoothstep(0.0, 0.12, luma)) * shadowTintStrength * geometryMask;
+    float shadowMask = (1.0 - smoothstep(0.0, 0.22, luma)) * (1.0 - 0.7 * warmHue)
+                     * shadowTintStrength * geometryMask;
     color *= mix(vec3(1.0), shadowTint, shadowMask);
     color = max(color, 0.0);
 

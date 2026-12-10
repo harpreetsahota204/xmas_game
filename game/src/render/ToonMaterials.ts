@@ -144,13 +144,15 @@ export const DEFAULT_FACADE_TUNING: FacadeTuning = {
   windowSpacingRange: [2.6, 4.2],
   storeyHeightRange: [3.2, 4.4],
   corniceDepthRange: [0.5, 1.2],
-  litFraction: 0.2,
-  shopLitFraction: 0.55,
+  // Deep-night pass (playtest round 5): more of the city is home and lit,
+  // so the dark navy blocks are dotted with warm windows.
+  litFraction: 0.3,
+  shopLitFraction: 0.65,
   curtainFraction: 0.35,
-  // 1.35 lifts the pane cores just past the pipeline's 1.05 bloom threshold
-  // (max channel), so lit windows get a soft warm glow; storefronts (x0.8)
-  // stay at ~1.08 and only bloom faintly, so rows of shops never haze over.
-  litIntensity: 1.35,
+  // 1.55 lifts the pane cores clearly past the pipeline's 1.05 bloom
+  // threshold (max channel), so lit windows glow warm against the night;
+  // storefronts (x0.8) reach ~1.24 and bloom softly without hazing over.
+  litIntensity: 1.55,
   awningFraction: 0.4,
   ghostSignFraction: 0.15,
   contactHeight: 0.6,

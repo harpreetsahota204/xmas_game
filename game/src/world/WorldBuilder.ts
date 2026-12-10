@@ -72,9 +72,9 @@ const MIXED_TYPES = new Set(['apartments', 'residential', 'dormitory', 'retail',
  */
 const WAREHOUSE_SHARE_MIXED = 0.7;
 const WAREHOUSE_SHARE_STONE = 0.25;
-/** Twilight-noir sky: deep teal-navy zenith, dusty blue horizon (see reference art). */
-const SKY_TOP_COLOR = 0x1b2a4a;
-const SKY_BOTTOM_COLOR = 0x45597c;
+/** Deep-night sky: near-black navy zenith, a slightly lifted navy horizon glow (matches the Game's fog). */
+const SKY_TOP_COLOR = 0x070d22;
+const SKY_BOTTOM_COLOR = 0x1a2748;
 
 /**
  * A jump pad: a visual ramp plus the trigger the Game polls each frame.
@@ -254,7 +254,7 @@ function createSkyDome(): THREE.Mesh {
         // additive colour, so a deep green reads better than a bright one.
         vec3 auroraColor = mix(vec3(0.05, 0.62, 0.3), vec3(0.04, 0.45, 0.5), smoothstep(0.25, 0.7, rise));
         auroraColor = mix(auroraColor, vec3(0.42, 0.18, 0.62), smoothstep(0.65, 1.0, rise));
-        color += auroraColor * level * 0.55;
+        color += auroraColor * level * 0.32;
 
         gl_FragColor = vec4(color, 1.0);
         // Uniform colours are linear (three's colour management); without
@@ -674,17 +674,19 @@ function createRamps(map: GameMap): { rampGroup: THREE.Group; pads: RampPad[] } 
 }
 
 /**
- * Creates the twilight lighting rig: a generous hemisphere fill — cool sky
- * above, warm bounce from below (cel shading needs real light for its bands
- * to read) — plus a neutral moonlight key whose shadow camera the Game keeps
- * local to the sleigh. Global light stays neutral so snow reads cream with
- * cool shadows, as in the reference; warmth is local (lamps, lit windows,
- * brick). A warm global key turns the snow into desert sand.
+ * Creates the deep-night lighting rig (playtest round 5): a dim hemisphere
+ * fill (blue-grey sky, a lilac bounce off the snow so walls keep some form)
+ * plus a faint cool moonlight key whose shadow camera the Game keeps local
+ * to the sleigh. Global light is low and only mildly blue: the pipeline's
+ * navy shadow grade supplies the night colour while sparing warm materials,
+ * so brick stays dark maroon instead of black. The light you actually see
+ * by is local and warm (lamps, lit windows, string lights, the sleigh
+ * lantern, Rudolph's nose). A warm global key turns the snow into desert sand.
  */
 function createLights(): { hemisphere: THREE.HemisphereLight; moon: THREE.DirectionalLight } {
-  const hemisphere = new THREE.HemisphereLight(0xb4c2de, 0x6e5a4c, 0.9);
+  const hemisphere = new THREE.HemisphereLight(0x7080b0, 0x605870, 0.45);
 
-  const moon = new THREE.DirectionalLight(0xeef0ff, 1.7);
+  const moon = new THREE.DirectionalLight(0x9fb0e8, 0.45);
   moon.position.set(60, 90, 40);
   moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);

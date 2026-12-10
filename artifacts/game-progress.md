@@ -160,6 +160,22 @@ retune without a new playtest.
   notice frequency, audio mix. Changed: ride jingle 50 → ~30 BPM with ±25 %
   interval jitter (measured 32 BPM, gaps 1.6–2.3 s).
 
+- **Round 5 (art pass, 2026-12-10)** — locked: rigged Rudolph gait (idle →
+  walk → gallop), character caricature (Santa head/mittens, Rudolph
+  head/nose), building-only collisions felt fine. Changed / requested:
+  - Rudolph's legs keep galloping while flying (no static leap pose).
+  - Grade "not enough": warmer/richer, **deep night** (dark navy world lit
+    by lamps, windows and the nose); Rudolph's nose brighter.
+  - Ground dressing too subtle: stronger ruts, kerbs, banks.
+  - Props: cottages too samey (tint variety) and want MORE: trees,
+    cottages, signposts, several yetis, igloos, snowmen, snowmobiles; yetis
+    riding snowmobiles cruising streets — **just for fun** (harmless bounce).
+  - Landmarks good, want more. **Cookie trail** lights the way to the next
+    house (Santa's magic).
+  - Small props (trees, posts, signs, snowmen) **breakable**: knock over /
+    burst into snow with a small speed loss.
+  - Frame pacing: **hitches** reported → profile.
+
 ## M2 — delivery loop (design artifacts per threejs-gameplay-systems)
 
 **Core loop contract:** The player *drives and throws* (verbs: steer, slide, hop/glide,

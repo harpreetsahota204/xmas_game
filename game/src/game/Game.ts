@@ -38,18 +38,20 @@ declare global {
 }
 
 /**
- * Twilight haze, colour-matched to the sky horizon (WorldBuilder's dome) so
- * distant blocks dissolve into the sky like a painted backdrop.
+ * Night haze, close to the navy sky horizon (WorldBuilder's dome) so distant
+ * blocks dissolve into the dark like a painted backdrop.
  */
-const FOG_COLOR = 0x45597c;
-const FOG_NEAR = 120;
-const FOG_FAR = 650;
+const FOG_COLOR = 0x18223d;
+const FOG_NEAR = 90;
+const FOG_FAR = 600;
 
 /** Warm lantern riding with the sleigh (colour, candela, reach in metres). */
-const SLEIGH_GLOW_COLOR = 0xffd9a0;
-// 7 (was 12): at 12 a wall beside the sleigh lit past the bloom threshold and washed flat gold.
-const SLEIGH_GLOW_INTENSITY = 7;
-const SLEIGH_GLOW_DISTANCE = 24;
+const SLEIGH_GLOW_COLOR = 0xffc27a;
+// 9: in the deep-night grade the lantern pool is the sleigh's own warm island
+// of light. (At 12 under the old bright moon a wall beside the sleigh lit
+// past the bloom threshold and washed flat gold; the dim moon leaves headroom.)
+const SLEIGH_GLOW_INTENSITY = 9;
+const SLEIGH_GLOW_DISTANCE = 26;
 
 /** Offset of the moon light from the sleigh, keeping its shadow camera local. */
 const MOON_OFFSET = new THREE.Vector3(60, 90, 40);
