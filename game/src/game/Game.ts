@@ -268,6 +268,7 @@ export class Game {
     // Flow controls: Esc/P pause, R restart (paused/results), Enter = another shift.
     window.addEventListener('keydown', this.onFlowKey);
     this.getElement('#mute-button').addEventListener('click', this.onToggleMute);
+    this.getElement('#skip-button').addEventListener('click', this.onSkipTrack);
     // Music: random track per shift; credit card on each new track.
     this.music.onTrackStart = (track) => {
       this.hud.showNowPlaying(track.credit);
@@ -305,6 +306,7 @@ export class Game {
     this.vfx.dispose();
     window.removeEventListener('keydown', this.onFlowKey);
     this.getElement('#mute-button').removeEventListener('click', this.onToggleMute);
+    this.getElement('#skip-button').removeEventListener('click', this.onSkipTrack);
     this.music.dispose();
     this.getElement('#resume-button').removeEventListener('click', this.onResume);
     this.getElement('#pause-restart-button').removeEventListener('click', this.onRestart);
@@ -579,8 +581,12 @@ export class Game {
       this.resetRun();
     } else if (event.code === 'KeyM') {
       this.onToggleMute();
+    } else if (event.code === 'KeyN') {
+      this.onSkipTrack();
     }
   };
+
+  private readonly onSkipTrack = (): void => this.music.skip();
 
   private readonly onToggleMute = (): void => {
     this.hud.setMusicMuted(this.music.toggleMute());
