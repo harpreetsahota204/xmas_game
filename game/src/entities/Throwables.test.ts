@@ -49,7 +49,8 @@ describe('Throwables (Rapier, real map)', () => {
     expect(hits.length).toBeLessThan(16);
     // At 15 m/s the window sits well ahead of the house: the player must lead.
     expect(Math.min(...hits)).toBeGreaterThan(15);
-  });
+    // 28 full Rapier throw simulations on the real map: ~2.6 s idle, past the default 5 s on a busy machine.
+  }, 30_000);
 
   it('throws facing away from every house fly free and miss', () => {
     const route = new DeliveryRoute(map, 7);
