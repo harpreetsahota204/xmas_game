@@ -34,10 +34,15 @@ decorated trees, a skating rink in the square.
 
 ## Controls
 
-- **Driving:** momentum-based — accelerate, steer, drift (powerslide), jump.
-- **Throwing:** gift on one input, coal on a *distinct* input. Light forward-cone aim
-  assist toward the nearest beacon — not full auto-aim.
-- **Camera:** 3D chase-cam.
+- **Driving:** W/S throttle, A/D steer, Space handbrake slide. The sleigh is
+  articulated (Rudolph tows, the sleigh swings) on icy, low-grip runners.
+- **Air:** Shift = hop; ramps launch; hold Shift in the air = Santa-magic glide
+  (drains Christmas Spirit). Air control is strong — it's magic.
+- **Throwing (decided 2026-12-10):** **J = gift, K = coal.** Separate inputs, so a
+  wrong item is the player's mistake. **Light aim assist**: a throw leans toward the
+  nearest beacon only if the player is roughly pointed at it; misses are possible at
+  speed.
+- **Camera:** 3D chase-cam, close and low (6.5–9 m back) with a wall-aware spring arm.
 
 ## Scoring
 
@@ -71,7 +76,11 @@ decorated trees, a skating rink in the square.
 
 ## Christmas Spirit meter
 
-- Rises with correct deliveries and combos; drops on stumbles and wrong throws; decays slowly.
+- **One meter (decided 2026-12-10):** Christmas Spirit *is* the glide fuel — the
+  former Magic bar is merged into it. Good play earns flight; mistakes cost air.
+- Rises with correct deliveries and combos, and recharges while driving/sliding
+  (the playtest-locked Magic recharge rates carry over); drops on stumbles and
+  wrong throws; drains while gliding.
 - **Floors at zero** — never fails the run on its own.
 - Drives the **town's mood**: low = gray, dark, flat snow; high = windows glowing, lights on,
   sparkle, music swelling. Feedback and theme in one system.

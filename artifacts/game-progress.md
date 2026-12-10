@@ -159,3 +159,28 @@ retune without a new playtest.
 - **Round 3** — locked: hop (0.8 s, ~1.9 m), glide (~6.7 s), bell timbre,
   notice frequency, audio mix. Changed: ride jingle 50 → ~30 BPM with ±25 %
   interval jitter (measured 32 BPM, gaps 1.6–2.3 s).
+
+## M2 — delivery loop (design artifacts per threejs-gameplay-systems)
+
+**Core loop contract:** The player *drives and throws* (verbs: steer, slide, hop/glide,
+throw gift J / coal K) to *deliver the right item to each beaconed house on the list*
+while *the shift clock and their own speed* create risk (fast = misreads and missed
+throws); success gives *points × combo × Spirit multiplier, time back, Spirit (glide
+fuel)*; failure (wrong item, coal-to-nice worst) costs *combo, Spirit and seconds*,
+never the run. The clock ending the shift is the only end state; restart is one key.
+
+**Design brief (M2 slice):** promise — "Santa's night shift through real Winnipeg."
+Repeats every 5–30 s: spot beacon → line up → throw → feedback. Across 1–5 min:
+route planning across the list, Spirit rising/falling, clock pressure. Better
+players chain combos, keep Spirit high for glide shortcuts, read beacons at speed.
+Next decision is communicated by beacons (shape + colour + motion) and a HUD list
+with direction hints. Non-goals: traffic, hazards, multiple towns, mobile throw UI.
+
+**Level plan:** start at Old Market Square; 10 delivery houses chosen per run
+(seeded) from buildings fronting drivable streets within ~600 m, mixed ~60 % nice /
+40 % naughty; first house visible from spawn; escalation = clock pressure + distance
+between remaining houses; recovery = time-back on hits; telegraph = beacon colour,
+shape and flicker (colour-blind safe).
+
+**Decisions (user, 2026-12-10):** one meter (Spirit = glide fuel), J/K throw keys,
+light aim assist.
