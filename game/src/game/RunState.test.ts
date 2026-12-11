@@ -44,7 +44,7 @@ describe('RunState perfect streak', () => {
     const results = Array.from({ length: 6 }, (_, i) => run.deliver(i % 2 ? 'coal' : 'gift', i % 2 ? 'naughty' : 'nice', 0));
     expect(results.map((r) => r.streakBonus)).toEqual([0, 0, 15, 0, 0, 15]);
     expect(results.map((r) => r.timeDelta)).toEqual([6, 6, 21, 6, 6, 21]);
-    expect(run.timeLeft).toBe(150 + 6 * 6 + 2 * 15);
+    expect(run.timeLeft).toBe(300 + 6 * 6 + 2 * 15);
   });
 
   it('restarts the count after a mistake', () => {
@@ -69,7 +69,7 @@ describe('RunState shift', () => {
   it('ends when the clock runs out', () => {
     const run = new RunState(10);
     let ended = false;
-    for (let frame = 0; frame < 200 * 60 && !ended; frame++) ended = run.tick(1 / 60);
+    for (let frame = 0; frame < 400 * 60 && !ended; frame++) ended = run.tick(1 / 60);
     expect(ended).toBe(true);
     expect(run.timeLeft).toBe(0);
   });
