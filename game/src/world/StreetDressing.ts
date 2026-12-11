@@ -238,8 +238,8 @@ const MARKET_STAR_RING = 6.2;
  * More ice stars, one per park (nearest to spawn first, parks of at least
  * ICE_STAR_MIN_PARK_AREA m²), set back 4–25 m from the road so they're seen.
  */
-const ICE_STAR_EXTRA = 10;
-const ICE_STAR_MIN_PARK_AREA = 2000;
+const ICE_STAR_EXTRA = 30;
+const ICE_STAR_MIN_PARK_AREA = 1000;
 const ICE_STAR_SCALE = 1.6;
 /**
  * Ice-star glow, soft and warm (playtest: "illuminate, but soft and warm"):
