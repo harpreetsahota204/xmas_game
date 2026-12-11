@@ -387,6 +387,13 @@ const ICE_STAR_INNER_GLOW = new THREE.Color(0xffb060).multiplyScalar(0.22);
  */
 const TEXTURE_BULB_IDS: readonly PropId[] = ['xmas-tree', 'lamp-post'];
 /**
+ * Night fill for the nutcracker: its texture (deep crimson, navy, black) is
+ * added back as emissive at this strength so the uniform reads under the
+ * night light (playtest: "the nutcrackers all look dark"). Its brightest
+ * texels (white, gold) stay well under the bloom threshold.
+ */
+const NUTCRACKER_SELF_LIGHT = 0.3;
+/**
  * A bulb texel: bright (sRGB max channel), saturated, and not the green /
  * teal of the foliage. Snow and grey stone fail the saturation test, bark
  * and soot the brightness test.
@@ -443,6 +450,7 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
   models['elf-cottage'] = withWallTint(models['elf-cottage']);
   withInnerGlow(models['ice-star'], ICE_STAR_INNER_GLOW);
   for (const id of TEXTURE_BULB_IDS) withTextureBulbs(models[id]);
+  withSelfLight(models.nutcracker, NUTCRACKER_SELF_LIGHT);
   models['hex-tile'] = flattenY(models['hex-tile'], HEX_TILE_THICKNESS / models['hex-tile'].size.y);
   const cottage = models['elf-cottage'].size;
   return {
@@ -730,6 +738,16 @@ function swellBulbs(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
     }
   }
   return geometry;
+}
+
+/** Adds a prop's own texture back as emissive at `strength` on its textured parts (toonify keeps it). */
+function withSelfLight(model: PropModel, strength: number): void {
+  for (const part of [...model.parts, ...(model.lod ?? [])]) {
+    const material = part.material;
+    if (part.kind !== 'textured' || !(material instanceof THREE.MeshStandardMaterial) || !material.map) continue;
+    material.emissiveMap = material.map;
+    material.emissive.setScalar(strength);
+  }
 }
 
 /** Adds a uniform emissive to a prop's textured parts (toonify keeps it). */
