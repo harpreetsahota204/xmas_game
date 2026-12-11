@@ -281,7 +281,7 @@ export class Game {
     this.throwables = new Throwables(physics, models.gift, this.route);
     this.scene.add(this.throwables.group);
     this.run = new RunState(this.route.houses.length);
-    this.vfx = new SleighVfx(1);
+    this.vfx = new SleighVfx(1, this.camera);
     this.scene.add(this.vfx.group);
     // Route guidance: Santa always knows the way (a light strand; its small bulbs take no ink).
     this.guideLights = GUIDE_LIGHTS_ENABLED ? new GuideLights(map, MOBILE_TIER ? MOBILE_GUIDE_LIGHTS_TUNING : {}) : null;
@@ -532,7 +532,7 @@ export class Game {
       slideAngle: this.sleigh.slideAngle,
       grounded: !this.sleigh.isAirborne,
       gliding: this.sleigh.isGliding,
-    });
+    }, this.throwables);
     this.route.update(animDelta, this.elapsed);
     // Aim lock: ring the doorstep a throw released now would be guided to.
     this.scratchVelocity.set(this.sleigh.velocityX, 0, this.sleigh.velocityZ);
@@ -702,6 +702,8 @@ export class Game {
     if (!this.throwables.ready) return;
     this.scratchVelocity.set(this.sleigh.velocityX, 0, this.sleigh.velocityZ);
     this.throwables.throw(item, this.sleigh.position, this.scratchVelocity, this.sleigh.heading);
+    // Anticipation flash at Santa's hand, where the throw starts.
+    this.vfx.release(this.scratchPoint.copy(this.sleigh.position).setY(this.sleigh.position.y + this.throwables.tuning.releaseHeight), item);
     this.hud.flashThrow(item);
   }
 
