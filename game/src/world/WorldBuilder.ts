@@ -265,32 +265,54 @@ function createSkyDome(): THREE.Mesh {
         vec2 inCell = fract(starUv) - 0.5;
         color += vec3(1.0, 0.97, 0.88) * starMask * smoothstep(0.32, 0.0, length(inCell)) * 1.4;
 
-        // ---- Aurora borealis: curtains low over the NORTHERN horizon (-z),
-        // as Winnipeg actually sees them. Azimuth drives the curtain's
-        // wavering base line; fine azimuthal noise makes the vertical rays.
+        // ---- Aurora borealis over the NORTHERN horizon (-z), as Winnipeg sees it.
+        // One continuous ribbon whose lower edge snakes across the sky in
+        // S-folds. Like the real thing: the lower edge is the sharp, brightest
+        // line; fine vertical rays rise from it and fade slowly upward; colour
+        // shifts by height inside the same rays (green, teal, a faint magenta
+        // tail); folds turned toward us read denser; brightness pulses drift
+        // sideways along the ribbon. A fainter, lower ribbon sits further away.
         float azimuth = atan(dir.x, -dir.z);                 // 0 = due north
-        float north = smoothstep(1.4, 0.1, abs(azimuth));    // fade toward east/west, none in the south
-        float sway = noise(vec2(azimuth * 2.2 + uTime * 0.05, uTime * 0.03)) * 0.12
-                   + sin(azimuth * 3.0 + uTime * 0.12) * 0.035;
-        float base = 0.16 + sway;                             // curtain bottom (sine of elevation), above the rooflines
-        float rise = (height - base) / 0.2;                   // 0 at the base, 1 at the curtain top
-        float curtain = smoothstep(0.0, 0.08, rise) * (1.0 - smoothstep(0.35, 1.0, rise));
-        float rays = noise(vec2(azimuth * 38.0, uTime * 0.25)) * 0.7
-                   + noise(vec2(azimuth * 90.0, uTime * 0.6)) * 0.3;
-        // Rays gate the curtain hard so it reads as separate luminous folds, not a sheet.
-        float intensity = curtain * north * smoothstep(0.3, 0.85, rays);
-        // Second, fainter, higher curtain for depth.
-        float rise2 = (height - base - 0.16) / 0.22;
-        float curtain2 = smoothstep(0.0, 0.1, rise2) * (1.0 - smoothstep(0.3, 1.0, rise2));
-        intensity += 0.35 * curtain2 * north * smoothstep(0.4, 0.9, noise(vec2(azimuth * 24.0 + 3.0, uTime * 0.2)));
-
-        // Cel-banded: 4 flat steps; green at the base, teal, violet at the top.
-        float level = bands(intensity, 4.0);
-        // Saturated, modest values: ACES desaturates and washes out bright
-        // additive colour, so a deep green reads better than a bright one.
-        vec3 auroraColor = mix(vec3(0.05, 0.62, 0.3), vec3(0.04, 0.45, 0.5), smoothstep(0.25, 0.7, rise));
-        auroraColor = mix(auroraColor, vec3(0.42, 0.18, 0.62), smoothstep(0.65, 1.0, rise));
-        color += auroraColor * level * 0.32;
+        float north = smoothstep(1.45, 0.3, abs(azimuth));  // fade toward east/west, none in the south
+        float aurora = 0.0;                                   // accumulated brightness
+        float tint = 0.0;                                     // brightness-weighted height in the curtain
+        for (int i = 0; i < 2; i++) {
+          float fi = float(i);
+          float a = azimuth + fi * 0.7;                       // de-correlate the two ribbons
+          float drift = uTime * (0.035 - fi * 0.012);
+          // Base line (sine of elevation): large S-folds plus slow wander.
+          float baseAt = 0.15 - fi * 0.05
+                       + sin(a * 2.6 + drift) * 0.035
+                       + (noise(vec2(a * 1.7 + drift * 0.8, fi * 5.0)) - 0.5) * 0.07;
+          float baseAhead = 0.15 - fi * 0.05
+                       + sin((a + 0.02) * 2.6 + drift) * 0.035
+                       + (noise(vec2((a + 0.02) * 1.7 + drift * 0.8, fi * 5.0)) - 0.5) * 0.07;
+          // Steep stretches of the base line are folds seen edge-on: denser light.
+          float fold = 1.0 + clamp(abs(baseAhead - baseAt) / 0.02 * 0.6, 0.0, 1.2);
+          float rise = (height - baseAt) / (0.34 - fi * 0.1);  // 0 at the lower edge, 1 near the top
+          // Fine vertical rays, leaning a little as they rise; each ray has its own length.
+          float rays = noise(vec2(a * 70.0 + rise * 1.5, uTime * 0.18 + fi * 9.0)) * 0.65
+                     + noise(vec2(a * 170.0 + rise * 3.0, uTime * 0.4)) * 0.35;
+          float rayLength = 0.5 + 0.8 * noise(vec2(a * 22.0, uTime * 0.07 + fi * 3.0));
+          float profile = smoothstep(-0.01, 0.035, rise)       // knife-sharp lower edge
+                        * exp(-2.2 * rise / rayLength)          // slow fade upward
+                        * (1.0 - smoothstep(0.6, 1.0, rise / rayLength));
+          // Sideways brightness pulses and slow large-scale breaks in the ribbon.
+          float pulse = 0.7 + 0.3 * sin(a * 7.0 - uTime * 0.5 + noise(vec2(a * 3.0, uTime * 0.05)) * 4.0);
+          float patches = smoothstep(0.08, 0.45, noise(vec2(a * 2.3 - drift * 1.5, 11.0 + fi * 4.0)));
+          float b = profile * (0.15 + 0.85 * smoothstep(0.25, 0.8, rays)) * fold * pulse * patches * (1.0 - fi * 0.55);
+          aurora += b;
+          tint += b * clamp(rise / rayLength, 0.0, 1.0);
+        }
+        aurora *= north * smoothstep(0.02, 0.1, height);      // stays above the rooflines/haze
+        float h = tint / max(aurora, 0.0001);
+        // Soft cel feel: a light 3-step band blended with the smooth value.
+        float lit = clamp(aurora * 1.1, 0.0, 1.0);
+        float level = mix(lit, bands(lit, 4.0), 0.35);
+        // Saturated, modest values: ACES desaturates bright additive colour.
+        vec3 auroraColor = mix(vec3(0.08, 0.78, 0.36), vec3(0.04, 0.5, 0.46), smoothstep(0.15, 0.55, h));
+        auroraColor = mix(auroraColor, vec3(0.42, 0.12, 0.48), smoothstep(0.5, 0.95, h));
+        color += auroraColor * level * 0.4;
 
         gl_FragColor = vec4(color, 1.0);
         // Uniform colours are linear (three's colour management); without
