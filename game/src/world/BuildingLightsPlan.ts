@@ -368,7 +368,7 @@ export function windowArchRise(layout: FacadeLayout, cells: RunCells, floor: num
 }
 
 /** Storefront glass top (m) for a shop storey of `groundHeight` (shader: gTop). */
-function shopGlassTop(groundHeight: number): number {
+export function shopGlassTop(groundHeight: number): number {
   return 0.55 + Math.max(1.8, (groundHeight - 0.55) * 0.62);
 }
 
@@ -376,6 +376,13 @@ function shopGlassTop(groundHeight: number): number {
 export function shopHasDoor(layout: FacadeLayout, cell: number, runLength: number): boolean {
   const s53 = f32(layout.seed * 53);
   return facadeHash(f32(cell + s53), f32(f32(runLength) + s53)) <= 0.3;
+}
+
+/** True if the shader paints storefront bay `cell` of a run lit (shader: shopLit). */
+export function shopIsLit(layout: FacadeLayout, cell: number, runLength: number): boolean {
+  const s71 = f32(layout.seed * 71);
+  const shopId = facadeHash(f32(cell + s71), f32(f32(f32(runLength) * f32(0.37)) + s71));
+  return shopId >= f32(1 - DEFAULT_FACADE_TUNING.shopLitFraction);
 }
 
 // =============================================================================
@@ -486,8 +493,8 @@ export interface BuildingLightsOptions {
   skip?: ReadonlySet<number>;
 }
 
-/** Shared spatial context for the placement pass. */
-interface PlanContext {
+/** Shared spatial context for façade placement passes (street-facing and party-wall tests). */
+export interface PlanContext {
   roads: RoadSurfaceIndex;
   buildings: PolygonIndex;
   nearest: [number, number];
@@ -502,12 +509,7 @@ interface PlanContext {
  */
 export function planBuildingLights(map: GameMap, options: BuildingLightsOptions = {}): BuildingLightsPlan {
   const skip = options.skip ?? new Set<number>();
-  const facingRoads: RoadSegment[] = map.roads.filter((road) => FACING_ROAD_CLASSES.has(road.class));
-  const context: PlanContext = {
-    roads: new RoadSurfaceIndex(facingRoads),
-    buildings: new PolygonIndex(map.buildings.map((building) => building.footprint), 64, BLOCK_PROBE + FACING_PROBE),
-    nearest: [0, 0],
-  };
+  const context = createPlanContext(map);
   const plan: BuildingLightsPlan = { strands: [], wreaths: [], decoratedBuildings: 0 };
   map.buildings.forEach((building, index) => {
     if (skip.has(index)) return;
@@ -516,6 +518,19 @@ export function planBuildingLights(map: GameMap, options: BuildingLightsOptions 
     if (plan.strands.length + plan.wreaths.length > before) plan.decoratedBuildings++;
   });
   return plan;
+}
+
+/**
+ * Builds the spatial indices the street-facing and party-wall tests need
+ * (roads a decorated wall may face, every building footprint).
+ */
+export function createPlanContext(map: GameMap): PlanContext {
+  const facingRoads: RoadSegment[] = map.roads.filter((road) => FACING_ROAD_CLASSES.has(road.class));
+  return {
+    roads: new RoadSurfaceIndex(facingRoads),
+    buildings: new PolygonIndex(map.buildings.map((building) => building.footprint), 64, BLOCK_PROBE + FACING_PROBE),
+    nearest: [0, 0],
+  };
 }
 
 /** Plans one building's strings and wreaths into `plan`. */
@@ -590,7 +605,7 @@ function pickPalette(roll: number, house: boolean): BulbPalette {
  * the wall must be outside every building (no party wall) and have a road
  * surface within {@link ROAD_FACING_DISTANCE} roughly straight ahead.
  */
-function facesStreet(run: FacadeRun, context: PlanContext): boolean {
+export function facesStreet(run: FacadeRun, context: PlanContext): boolean {
   const samples = Math.max(2, Math.round(run.length / FACING_SAMPLE_SPACING));
   let facing = 0;
   for (let i = 0; i < samples; i++) {
@@ -613,7 +628,7 @@ function facesStreet(run: FacadeRun, context: PlanContext): boolean {
  * string's own stand-off (overlapping OSM footprints) and `BLOCK_PROBE` out
  * (a neighbour built against the wall).
  */
-function blockedAt(run: FacadeRun, u: number, context: PlanContext): boolean {
+export function blockedAt(run: FacadeRun, u: number, context: PlanContext): boolean {
   for (const offset of [STRING_OFFSET, BLOCK_PROBE]) {
     const [x, z] = runPoint(run, u, offset);
     if (context.buildings.blocked(x, z, 0)) return true;

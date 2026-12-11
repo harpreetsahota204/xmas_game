@@ -1,0 +1,257 @@
+import { FacadeStyle } from '../render/ToonMaterials';
+import {
+  blockedAt,
+  createPlanContext,
+  facadeLayout,
+  facadeRuns,
+  facesStreet,
+  runCells,
+  runPoint,
+  shopGlassTop,
+  shopHasDoor,
+  shopIsLit,
+  type FacadeRun,
+} from './BuildingLightsPlan';
+import type { GameMap } from './MapData';
+import { buildingSeed, buildingSeed2, buildingStyle } from './WorldBuilder';
+
+/**
+ * Where the interior-mapped shop windows go (pure placement; ShopWindows.ts
+ * draws them with three-fenestra).
+ *
+ * The storefronts are painted by the façade shader, so each pane here is laid
+ * exactly over a painted sheet of shop glass, using the same CPU port of the
+ * façade layout the building lights use (BuildingLightsPlan): bay grid, glass
+ * box, centre mullion and recessed door. The painted ink frame, bulkhead and
+ * door (with the transom light over it) stay visible around the pane.
+ *
+ * Only one-storey shop blocks get them (warehouse/commercial façades whose
+ * painted layout is a storefront with no upper floors), on walls facing a
+ * street, never against a neighbouring building. Houses, sheds, landmarks and
+ * cottages are left alone.
+ *
+ * Coordinates: local metres, +x east, +z south, y up (as MapData).
+ */
+
+// =============================================================================
+// Tuning (real-world reasoning for every number)
+// =============================================================================
+
+/** Bulkhead (kick plate) height under the glass (m; shader: gBot). */
+const GLASS_BOTTOM = 0.55;
+/**
+ * Centre mullion half-width (m; shader: bars). The pane runs the full glass
+ * height over the painted transom bar: below it, the painted transom light
+ * read as a flat glowing band capping a deep room.
+ */
+const BAR_HALF_WIDTH = 0.05;
+/** Centre mullion on fronts whose glass half-width reaches this (m; shader: step(1.3, ghw)). */
+const MULLION_MIN_HALF_WIDTH = 1.3;
+/** Recessed door half-width plus its ink line (m; shader: 0.55 + 0.08). */
+const DOOR_CLEAR = 0.63;
+/** Panes narrower than this (m) are slivers beside a door: left painted. */
+const MIN_PANE_WIDTH = 0.5;
+/**
+ * Plate glass wider than this (m) is drawn as several butt-joined panes, each
+ * its own display: one room box stretched over a 7 m sheet smears the square
+ * atlas cell 3-4x, while the side walls of neighbouring boxes read as
+ * partitions between window displays.
+ */
+const MAX_PANE_WIDTH = 3.2;
+/** Pane stand-off from the wall (m): clear of z-fighting, far too thin to read as a step. */
+const PANE_OFFSET = 0.02;
+/** A façade run must be this long (m): shorter ones are curved-corner slivers. */
+const MIN_RUN_LENGTH = 3;
+
+/**
+ * Hash-seed contract of three-fenestra 0.3 (`imHash` seeds): the back-atlas
+ * cell pick and the lit/unlit roll. The planner picks each shop's window id so
+ * the GPU's rolls land where we want them (see {@link pickWindowId}).
+ */
+const CELL_SEED = 0;
+const LIT_SEED = 3.71;
+/** Library lit ratio the window ids are chosen against (any value works; ids are searched). */
+export const SHOP_LIT_RATIO = 0.5;
+/** Keep a hash this far from any threshold so GPU float rounding can't flip it. */
+const HASH_MARGIN = 0.04;
+/** Neighbouring displays along a run never repeat an interior within this many picks. */
+const REPEAT_WINDOW = 3;
+
+// =============================================================================
+// Public types
+// =============================================================================
+
+/** One interior-mapped pane of shop glass. */
+export interface ShopPane {
+  /** Pane centre (m), stood just off the wall. */
+  x: number;
+  y: number;
+  z: number;
+  /** Rotation about +Y so the pane's +Z faces out of the wall: (sin yaw, cos yaw) is the wall normal. */
+  yaw: number;
+  /** Pane size (m). */
+  width: number;
+  height: number;
+  /** three-fenestra window id: shared by the panes of one shopfront, so both show the same shop. */
+  id: [number, number, number];
+  /** The shop is lit (matches the façade shader's painted transom light). */
+  lit: boolean;
+  /** Back-atlas cell the GPU will pick for this id (0..cells-1). */
+  cell: number;
+}
+
+/** Options for {@link planShopWindows}. */
+export interface ShopWindowsOptions {
+  /** Building indices drawn by someone else (landmarks, cottages): never given windows. */
+  skip?: ReadonlySet<number>;
+  /** Back-atlas cell count (default 16: a 4×4 atlas). */
+  cells?: number;
+}
+
+// =============================================================================
+// three-fenestra hash port
+// =============================================================================
+
+const f32 = Math.fround;
+
+/** GLSL `fract` in float32. */
+function fract32(x: number): number {
+  return f32(x - Math.floor(x));
+}
+
+/**
+ * Float32 port of three-fenestra's `imHash(vec3 p, float seed)`, so the CPU
+ * knows which atlas cell and lit state the GPU will derive from a window id.
+ */
+export function imHash(p: readonly [number, number, number], seed: number): number {
+  const k = f32(0.3183099);
+  // p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3) + seed); p *= 17.0;
+  const q = [0.1, 0.2, 0.3].map((offset, i) => {
+    const scaled = f32(f32(p[i]) * k);
+    return f32(fract32(f32(f32(scaled + f32(offset)) + f32(seed))) * 17);
+  });
+  const sum = f32(f32(q[0] + q[1]) + q[2]);
+  return fract32(f32(f32(f32(q[0] * q[1]) * q[2]) * sum));
+}
+
+/**
+ * Picks a window id whose GPU rolls give the wanted lit state and an atlas
+ * cell not used by the previous shops on the run, keeping every roll clear of
+ * its threshold. Ids are small integers (building, bay, attempt) so float32
+ * keeps plenty of fractional precision in the hash.
+ *
+ * @returns The id and its atlas cell.
+ */
+export function pickWindowId(building: number, bay: number, lit: boolean, cells: number, avoid: readonly number[]): { id: [number, number, number]; cell: number } {
+  let fallback: { id: [number, number, number]; cell: number } | null = null;
+  for (let attempt = 0; attempt < 256; attempt++) {
+    const id: [number, number, number] = [building, bay, attempt];
+    const hLit = imHash(id, LIT_SEED);
+    if (Math.abs(hLit - SHOP_LIT_RATIO) < HASH_MARGIN || hLit < HASH_MARGIN || hLit > 1 - HASH_MARGIN) continue;
+    if (hLit < SHOP_LIT_RATIO !== lit) continue;
+    const scaled = imHash(id, CELL_SEED) * cells;
+    const edge = scaled - Math.floor(scaled);
+    if (edge < HASH_MARGIN || edge > 1 - HASH_MARGIN) continue;
+    const cell = Math.floor(scaled);
+    fallback ??= { id, cell };
+    if (!avoid.includes(cell)) return { id, cell };
+  }
+  // 256 tries always find a lit/unlit match in practice; a repeat cell is the only compromise.
+  return fallback ?? { id: [building, bay, 0], cell: Math.floor(imHash([building, bay, 0], CELL_SEED) * cells) };
+}
+
+// =============================================================================
+// Placement
+// =============================================================================
+
+/** True if the façade shader paints this building as a single shop storey (storefront, no upper floors). */
+export function isOneStoreyShop(style: FacadeStyle, groundHeight: number, upperFloors: number): boolean {
+  return (style === FacadeStyle.Commercial || style === FacadeStyle.Warehouse) && groundHeight > 0 && upperFloors === 0;
+}
+
+/**
+ * Pane spans `[u0, u1]` (m along the run) of one storefront bay: either side
+ * of a recessed door or centre mullion, else the whole sheet of glass.
+ *
+ * @param centre - Bay centre (m along the run).
+ * @param halfWidth - Painted glass half-width (shader: ghw).
+ * @param door - The bay has a recessed door.
+ */
+export function bayPaneSpans(centre: number, halfWidth: number, door: boolean): [number, number][] {
+  const inner = door ? DOOR_CLEAR : halfWidth >= MULLION_MIN_HALF_WIDTH ? BAR_HALF_WIDTH : -1;
+  if (inner < 0) return [[centre - halfWidth, centre + halfWidth]];
+  if (halfWidth - inner < MIN_PANE_WIDTH) return [];
+  return [
+    [centre - halfWidth, centre - inner],
+    [centre + inner, centre + halfWidth],
+  ];
+}
+
+/** Index of the run segment containing `u`. */
+function segmentAt(run: FacadeRun, u: number): number {
+  let i = 0;
+  while (i < run.normals.length - 1 && u > run.along[i + 1]) i++;
+  return i;
+}
+
+/**
+ * Plans every interior-mapped shop pane in the district.
+ *
+ * @param map - The processed OSM slice.
+ * @param options - Buildings to leave alone and the atlas size.
+ * @returns Panes in world coordinates, grouped by building and run.
+ */
+export function planShopWindows(map: GameMap, options: ShopWindowsOptions = {}): ShopPane[] {
+  const skip = options.skip ?? new Set<number>();
+  const cells = options.cells ?? 16;
+  const context = createPlanContext(map);
+  const panes: ShopPane[] = [];
+  map.buildings.forEach((building, index) => {
+    if (skip.has(index) || building.footprint.length < 3) return;
+    const seed = buildingSeed(index);
+    const style = buildingStyle(building, buildingSeed2(seed));
+    const layout = facadeLayout(building.height, seed, style);
+    if (!isOneStoreyShop(style, layout.groundHeight, layout.upperFloors)) return;
+    // Shader: piers 0.45 m (brick) / 0.3 m (stone) either side, glass at least 0.6 m half-width.
+    const pier = style === FacadeStyle.Warehouse ? 0.45 : 0.3;
+    const top = shopGlassTop(layout.groundHeight);
+    const height = top - GLASS_BOTTOM;
+    const y = (GLASS_BOTTOM + top) * 0.5;
+    facadeRuns(building.footprint).forEach((run, runIndex) => {
+      if (run.length < MIN_RUN_LENGTH || !facesStreet(run, context)) return;
+      const bays = runCells(layout, run.length);
+      const halfWidth = Math.max(bays.width * 0.5 - pier, 0.6);
+      const recent: number[] = [];
+      for (let bay = 0; bay < bays.count; bay++) {
+        const centre = (bay + 0.5) * bays.width;
+        const spans = bayPaneSpans(centre, halfWidth, shopHasDoor(layout, bay, run.length)).filter(([u0, u1]) => {
+          // A pane must lie flat on one wall segment and clear of any neighbour.
+          if (u0 < 0 || u1 > run.length || segmentAt(run, u0 + 1e-3) !== segmentAt(run, u1 - 1e-3)) return false;
+          return !blockedAt(run, u0 + 0.05, context) && !blockedAt(run, u1 - 0.05, context);
+        });
+        if (spans.length === 0) continue;
+        const lit = shopIsLit(layout, bay, run.length);
+        // Displays are numbered outward from the door / mullion, so both sides of a shopfront match.
+        const displays = new Map<number, { id: [number, number, number]; cell: number }>();
+        for (const [u0, u1] of spans) {
+          const sections = Math.ceil((u1 - u0) / MAX_PANE_WIDTH - 1e-6);
+          const width = (u1 - u0) / sections;
+          const outward = u1 <= centre + 1e-6 ? -1 : 1;
+          for (let k = 0; k < sections; k++) {
+            const display = outward > 0 ? k : sections - 1 - k;
+            let pick = displays.get(display);
+            if (!pick) {
+              pick = pickWindowId(index, runIndex * 256 + bay * 8 + display, lit, cells, recent);
+              displays.set(display, pick);
+              recent.push(pick.cell);
+              if (recent.length > REPEAT_WINDOW) recent.shift();
+            }
+            const [x, z, nx, nz] = runPoint(run, u0 + (k + 0.5) * width, PANE_OFFSET);
+            panes.push({ x, y, z, yaw: Math.atan2(nx, nz), width, height, id: pick.id, lit, cell: pick.cell });
+          }
+        }
+      }
+    });
+  });
+  return panes;
+}
