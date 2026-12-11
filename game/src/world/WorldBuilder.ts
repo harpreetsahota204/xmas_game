@@ -313,9 +313,11 @@ function createSkyDome(): THREE.Mesh {
 
 /**
  * Deterministic per-building seed in [0, 1) from its index (integer hash), so
- * palette picks and lit windows never change between loads.
+ * palette picks and lit windows never change between loads. Exported so
+ * BuildingLights can recompute each façade's layout and hang its lights and
+ * wreaths on the painted bays.
  */
-function buildingSeed(index: number): number {
+export function buildingSeed(index: number): number {
   let h = Math.imul(index ^ 0x9e3779b9, 0x85ebca6b);
   h ^= h >>> 13;
   h = Math.imul(h, 0xc2b2ae35);
@@ -324,7 +326,7 @@ function buildingSeed(index: number): number {
 }
 
 /** Second independent hash stream for the same building (style pick). */
-function buildingSeed2(seed: number): number {
+export function buildingSeed2(seed: number): number {
   return buildingSeed(Math.floor(seed * 4294967296) ^ 0x2545f491);
 }
 
@@ -351,7 +353,7 @@ function footprintArea(footprint: [number, number][]): number {
  * @param pick - Uniform random in [0, 1) for weighted choices.
  * @returns A {@link FacadeStyle} id.
  */
-function buildingStyle(building: BuildingRecord, pick: number): FacadeStyle {
+export function buildingStyle(building: BuildingRecord, pick: number): FacadeStyle {
   const { type, height } = building;
   if (UTILITY_TYPES.has(type)) return FacadeStyle.Utility;
   if (HOUSE_TYPES.has(type)) return FacadeStyle.House;
