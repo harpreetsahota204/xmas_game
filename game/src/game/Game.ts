@@ -29,6 +29,7 @@ import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { BuildingLights } from '../world/BuildingLights';
 import { ShopWindows } from '../world/ShopWindows';
+import { OpticalClinics } from '../world/OpticalClinics';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
 import { createChaseWorld } from './ChaseObstacles';
@@ -161,6 +162,7 @@ export class Game {
   /** Christmas bulb strings and wreaths on the buildings' street fronts. */
   private readonly buildingLights: BuildingLights;
   private readonly shopWindows: ShopWindows;
+  private readonly opticalClinics: OpticalClinics;
 
   // ---- M2 delivery loop ----------------------------------------------------
   private readonly map: GameMap;
@@ -291,14 +293,18 @@ export class Game {
     // Built before toonifyScene so its standard materials get cel-shaded.
     this.dressing = new StreetDressing(map, props, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.dressing.group);
-    // Building lights and wreaths (bulbs are Points, which take no ink).
-    this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites);
-    this.scene.add(this.buildingLights.group);
     // Interior-mapped shop windows on every painted storefront (PBR, kept out of toon and ink);
     // it also plans the Academy Optical clinics, whose glass shows the optical rooms.
     this.shopWindows = new ShopWindows(map, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.shopWindows.group);
     this.pipeline.setEdgeExcluded(this.shopWindows.group, true);
+    // Building lights and wreaths (bulbs are Points, which take no ink), kept off the clinic signs.
+    this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites, this.shopWindows.clinics);
+    this.scene.add(this.buildingLights.group);
+    // Academy Optical signs over the clinic storefronts (lettering, lenses and neon take no ink).
+    this.opticalClinics = new OpticalClinics(this.shopWindows.clinics);
+    this.scene.add(this.opticalClinics.group);
+    for (const object of this.opticalClinics.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;
@@ -487,6 +493,7 @@ export class Game {
     this.dressing.dispose();
     this.buildingLights.dispose();
     this.shopWindows.dispose();
+    this.opticalClinics.dispose();
     this.kids.dispose();
     this.badSantaRig.dispose();
     this.route.dispose();
