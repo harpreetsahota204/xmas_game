@@ -269,7 +269,7 @@ export class Game {
     this.scene.add(this.route.group);
     // Doorstep kids: one rig clone per route slot, all built now (cel-shaded with the scene below).
     this.kids = new DoorstepKids(props.kid, {
-      count: this.route.houses.length,
+      count: this.route.tuning.count,
       viewDistance: DEFAULT_DOORSTEP_KIDS_OPTIONS.viewDistance * VIEW_SCALE,
     });
     this.kids.setRoute(this.route.houses);

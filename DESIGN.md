@@ -23,7 +23,7 @@ decorated trees, a skating rink in the square.
 
 ## Core loop
 
-1. You're handed a delivery list: **8–12 houses**, the only ones that carry beacons.
+1. You're handed a delivery list: **14 houses** (raised from 8–12, 2026-12-11), the only ones that carry beacons.
 2. Plan a route and drive the town freely.
 3. Read each beacon, throw the right item:
    - Nice house + **gift** → points, Spirit up
@@ -97,7 +97,7 @@ decorated trees, a skating rink in the square.
 
 ## Run structure
 
-- Fixed list of **8–12 houses** per run; only those carry beacons.
+- Fixed list of **14 houses** per run (raised from 8–12, 2026-12-11); only those carry beacons.
 - Fixed shift clock (**~2–3 min**); correct deliveries add a few seconds; ends at zero.
 - Free navigation — the player plans the route (triage under time).
 

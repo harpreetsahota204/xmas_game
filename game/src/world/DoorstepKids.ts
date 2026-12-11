@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { DeliveryHouse } from './DeliveryRoute';
+import { DEFAULT_DELIVERY_ROUTE_TUNING, type DeliveryHouse } from './DeliveryRoute';
 import type { RiggedModel } from './PropKit';
 
 /**
@@ -29,8 +29,8 @@ export interface DoorstepKidsOptions {
   viewDistance: number;
 }
 
-/** 10 slots (DeliveryRoute's default count); a 1.2 m kid is a few pixels past 150 m. */
-export const DEFAULT_DOORSTEP_KIDS_OPTIONS: DoorstepKidsOptions = { count: 10, viewDistance: 150 };
+/** One slot per house on DeliveryRoute's default list; a 1.2 m kid is a few pixels past 150 m. */
+export const DEFAULT_DOORSTEP_KIDS_OPTIONS: DoorstepKidsOptions = { count: DEFAULT_DELIVERY_ROUTE_TUNING.count, viewDistance: 150 };
 
 /** Rest-pose bounding sphere padding for frustum culling (limbs swing out when running and hopping). */
 const BOUNDS_PAD = 1.6;

@@ -11,8 +11,8 @@ describe('DeliveryRoute on the real Winnipeg map', () => {
   const route = new DeliveryRoute(map, 7);
 
   it('picks the full list of houses with the nice/naughty split', () => {
-    expect(route.houses).toHaveLength(10);
-    expect(route.houses.filter((h) => h.household === 'nice')).toHaveLength(6);
+    expect(route.houses).toHaveLength(14);
+    expect(route.houses.filter((h) => h.household === 'nice')).toHaveLength(8);
   });
 
   it('puts the first house near spawn and spaces the rest apart', () => {
@@ -41,7 +41,7 @@ describe('DeliveryRoute on the real Winnipeg map', () => {
     expect(route.houseAt(house.target.clone().add(new THREE.Vector3(2, 0, 0)))).toBe(house);
     route.markDelivered(house);
     expect(route.houseAt(house.target)).toBeNull();
-    expect(route.remaining).toBe(9);
+    expect(route.remaining).toBe(13);
   });
 });
 
@@ -51,13 +51,32 @@ describe('DeliveryRoute with cottage homes (the in-game path)', () => {
   const lots = new Set(homes.map((h) => `${h.collider.x},${h.collider.z}`));
 
   it('only ever lights up homes', () => {
-    expect(route.houses).toHaveLength(10);
+    expect(route.houses).toHaveLength(14);
     for (const house of route.houses) {
       expect(house.lot).not.toBeNull();
       expect(lots.has(`${house.lot!.x},${house.lot!.z}`)).toBe(true);
       // Beacon sits over the home, above its roof.
       expect(house.beaconPosition.x).toBeCloseTo(house.lot!.x);
       expect(house.beaconPosition.y).toBeGreaterThan(house.lot!.height);
+    }
+  });
+
+  it('fits the full spaced-out list on every seed, first house near spawn', () => {
+    const [sx, sz] = map.meta.spawn;
+    // Downtown spawn has no home within firstHouseMaxDistance; the route then opens on the nearest one.
+    const nearestHome = Math.min(...homes.map((h) => Math.hypot(h.collider.x - sx, h.collider.z - sz)));
+    const firstLimit = Math.max(120, nearestHome) + 1e-6;
+    for (let seed = 1; seed <= 20; seed++) {
+      const shift = new DeliveryRoute(map, seed, {}, homes);
+      expect(shift.houses, `seed ${seed}`).toHaveLength(14);
+      expect(shift.houses.filter((h) => h.household === 'nice'), `seed ${seed}`).toHaveLength(8);
+      const first = shift.houses[0].lot!;
+      expect(Math.hypot(first.x - sx, first.z - sz), `seed ${seed}`).toBeLessThanOrEqual(firstLimit);
+      for (const a of shift.houses) {
+        for (const b of shift.houses) {
+          if (a !== b) expect(a.target.distanceTo(b.target), `seed ${seed}`).toBeGreaterThanOrEqual(60);
+        }
+      }
     }
   });
 
