@@ -25,7 +25,7 @@ const burst = async (name, count) => {
   }
 };
 
-await page.keyboard.down('KeyW');
+await page.keyboard.down('ArrowUp');
 // 1) Delivery impact (first, from spawn: the first house is always within ~120 m): steer by the HUD arrow toward the nearest beacon, throw when close.
 let thrown = false;
 for (let step = 0; step < 160 && !thrown; step++) {
@@ -33,10 +33,10 @@ for (let step = 0; step < 160 && !thrown; step++) {
     const m = /rotate\((-?[\d.]+)rad\)/.exec(document.querySelector('#nearest-arrow')?.style.transform ?? '');
     return { bearing: m ? parseFloat(m[1]) : 0, distance: parseFloat(document.querySelector('#nearest-distance')?.textContent ?? 'NaN') };
   });
-  await page.keyboard.up('KeyA');
-  await page.keyboard.up('KeyD');
-  if (n.bearing > 0.15) await page.keyboard.down('KeyD');
-  else if (n.bearing < -0.15) await page.keyboard.down('KeyA');
+  await page.keyboard.up('ArrowLeft');
+  await page.keyboard.up('ArrowRight');
+  if (n.bearing > 0.15) await page.keyboard.down('ArrowRight');
+  else if (n.bearing < -0.15) await page.keyboard.down('ArrowLeft');
   if (n.distance < 40 && Math.abs(n.bearing) < 0.9) {
     await page.keyboard.press('KeyJ');
     thrown = true;
@@ -44,22 +44,22 @@ for (let step = 0; step < 160 && !thrown; step++) {
   }
   await page.waitForTimeout(200);
 }
-await page.keyboard.up('KeyA');
-await page.keyboard.up('KeyD');
+await page.keyboard.up('ArrowLeft');
+await page.keyboard.up('ArrowRight');
 
 // 2) Runner spray: build speed, then a hard handbrake slide.
 await page.waitForTimeout(1500);
 await page.keyboard.down('Space');
-await page.keyboard.down('KeyD');
+await page.keyboard.down('ArrowRight');
 await burst('spray', 6);
-await page.keyboard.up('KeyD');
+await page.keyboard.up('ArrowRight');
 await page.keyboard.up('Space');
 
-// 3) Hop landing: tap Shift, capture the touchdown.
-await page.keyboard.press('ShiftLeft');
+// 3) Hop landing: tap W, capture the touchdown.
+await page.keyboard.press('KeyW');
 await burst('landing', 9);
 
-await page.keyboard.up('KeyW');
+await page.keyboard.up('ArrowUp');
 const counts = await page.evaluate(() => window.__THREE_GAME_DIAGNOSTICS__.renderer);
 console.log(JSON.stringify({ errors, thrown, renderer: counts }));
 await browser.close();

@@ -25,30 +25,30 @@ await page.waitForFunction(() => (window.__THREE_GAME_DIAGNOSTICS__?.frame ?? 0)
 await page.screenshot({ path: `${outDir}/01-spawn.png` });
 
 // Accelerate down the street.
-await page.keyboard.down('KeyW');
+await page.keyboard.down('ArrowUp');
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${outDir}/02-driving.png` });
 
 // Drift: hold Space while steering right.
 await page.keyboard.down('Space');
-await page.keyboard.down('KeyD');
+await page.keyboard.down('ArrowRight');
 await page.waitForTimeout(900);
 await page.screenshot({ path: `${outDir}/03-drifting.png` });
-await page.keyboard.up('KeyD');
+await page.keyboard.up('ArrowRight');
 await page.keyboard.up('Space');
 
-// Hop, then keep Shift held to glide on Santa magic.
-await page.keyboard.down('ShiftLeft');
+// Hop, then keep W held to glide on Santa magic.
+await page.keyboard.down('KeyW');
 await page.waitForTimeout(700);
 await page.screenshot({ path: `${outDir}/04-glide.png` });
-await page.keyboard.up('ShiftLeft');
+await page.keyboard.up('KeyW');
 
 // Steer hard into the buildings to exercise wall bounces.
-await page.keyboard.down('KeyA');
+await page.keyboard.down('ArrowLeft');
 await page.waitForTimeout(2500);
 await page.screenshot({ path: `${outDir}/05-wall.png` });
-await page.keyboard.up('KeyA');
-await page.keyboard.up('KeyW');
+await page.keyboard.up('ArrowLeft');
+await page.keyboard.up('ArrowUp');
 
 const hud = await page.evaluate(() => ({
   bests: document.querySelector('#bests')?.textContent?.replace(/\s+/g, ' ').trim(),

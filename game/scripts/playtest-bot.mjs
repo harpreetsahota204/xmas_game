@@ -33,14 +33,14 @@ const readNearest = () => page.evaluate(() => {
   return { bearing: m ? parseFloat(m[1]) : 0, distance: d };
 });
 
-await page.keyboard.down('KeyW');
+await page.keyboard.down('ArrowUp');
 let throws = 0; let shot = 0;
 for (let step = 0; step < 90; step++) {
   const n = await readNearest();
   // Steer toward the beacon by its bearing.
-  await page.keyboard.up('KeyA'); await page.keyboard.up('KeyD');
-  if (n.bearing > 0.15) await page.keyboard.down('KeyD');
-  else if (n.bearing < -0.15) await page.keyboard.down('KeyA');
+  await page.keyboard.up('ArrowLeft'); await page.keyboard.up('ArrowRight');
+  if (n.bearing > 0.15) await page.keyboard.down('ArrowRight');
+  else if (n.bearing < -0.15) await page.keyboard.down('ArrowLeft');
   if (n.distance < 40 && Math.abs(n.bearing) < 0.9) {
     // The bot can't read the beacon, so alternate items: exercises both cells.
     await page.keyboard.press(throws % 2 ? 'KeyK' : 'KeyJ');
@@ -49,7 +49,7 @@ for (let step = 0; step < 90; step++) {
   if (step === 30 && shot === 0) { await page.screenshot({ path: `${outDir}/active-play.png` }); shot++; }
   await page.waitForTimeout(250);
 }
-await page.keyboard.up('KeyW'); await page.keyboard.up('KeyA'); await page.keyboard.up('KeyD');
+await page.keyboard.up('ArrowUp'); await page.keyboard.up('ArrowLeft'); await page.keyboard.up('ArrowRight');
 await page.screenshot({ path: `${outDir}/after-deliveries.png` });
 
 // Pause → resume, then force the results screen via the test hook and restart with R.

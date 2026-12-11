@@ -240,7 +240,7 @@ export class Game {
     // (holding Hop glides, exactly like holding Shift).
     this.input.bindTouchKey(this.getElement('#touch-gift'), 'KeyJ');
     this.input.bindTouchKey(this.getElement('#touch-coal'), 'KeyK');
-    this.input.bindTouchKey(this.getElement('#touch-hop'), 'ShiftLeft');
+    this.input.bindTouchKey(this.getElement('#touch-hop'), 'KeyW');
 
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
@@ -485,8 +485,11 @@ export class Game {
     );
     this.sleigh.update(delta, intent);
     // Throws read their own keys before the frame's press edges are cleared.
-    if (this.input.consumePress('KeyJ')) this.throwItem('gift');
-    if (this.input.consumePress('KeyK')) this.throwItem('coal');
+    // A / D throw (J / K kept as aliases). Both edges consumed every frame so a stale one never fires later.
+    const giftPressed = [this.input.consumePress('KeyA'), this.input.consumePress('KeyJ')].some(Boolean);
+    const coalPressed = [this.input.consumePress('KeyD'), this.input.consumePress('KeyK')].some(Boolean);
+    if (giftPressed) this.throwItem('gift');
+    if (coalPressed) this.throwItem('coal');
     this.input.endFrame();
     this.trackLanding();
 
@@ -900,23 +903,22 @@ export class Game {
 
   /**
    * Adapts the generic InputController into the vehicle's DriveIntent.
-   * Keyboard: W/S throttle, A/D steer, Space handbrake, Shift jump (tap =
-   * hop, hold in the air = glide). Touch: stick drives, the button is the
-   * handbrake (jump is keyboard-only for now).
+   * Keyboard: arrows drive and steer, W jump (tap = hop, hold in the air =
+   * fly), S handbrake on the ground / dive in the air (Space kept as an
+   * alias), Shift Santa speed (faster anywhere, drains Spirit). Touch: stick
+   * drives, Hop and Slide buttons.
    */
   private readIntent(): DriveIntent {
     const move = this.input.readMovement(this.moveVector);
-    // Consume both edges every frame (no short-circuit) so a stale press on
-    // the other Shift key can never fire a phantom jump later.
-    const leftPressed = this.input.consumePress('ShiftLeft');
-    const rightPressed = this.input.consumePress('ShiftRight');
+    const jumpPressed = this.input.consumePress('KeyW');
     return {
       // The input vector's y axis is negative for forward.
       throttle: -move.y,
       steer: move.x,
       drift: this.input.isDashHeld(),
-      jumpPressed: leftPressed || rightPressed,
-      jumpHeld: this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight'),
+      jumpPressed,
+      jumpHeld: this.input.isKeyHeld('KeyW'),
+      speedHeld: this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight'),
     };
   }
 
