@@ -116,6 +116,8 @@ const LOD1_IDS: readonly PropId[] = [
   'nutcracker',
   'mailbox',
   'snowmobile',
+  // Rinks are scattered over the parks and rivers now: the far ones draw this (see LayerOptions.farLod).
+  'rink',
 ];
 
 /** How a part is shaded; drives LOD and ink decisions in StreetDressing. */
@@ -293,6 +295,8 @@ const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
   // Parked vehicles: boxy, so 4-sided lathes (boxes) on 3 bands.
   snowmobile: { segments: 4, bands: 3 },
   'snow-plow': { segments: 4, bands: 3 },
+  // Ice block: a cube of ice, so a 4-sided lathe (a box) on 2 bands.
+  'ice-block': { segments: 4, bands: 2 },
   // Market stalls, stables and the display sleigh are now repeated across
   // the map (market clusters, stable corners), so they need a far stand-in
   // too: boxes in their banded colours.
