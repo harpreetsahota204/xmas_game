@@ -7,7 +7,7 @@ import type { GameMap, RoadSegment } from './MapData';
 import { DEFAULT_YETI_OPTIONS, Yeti, type YetiPath, type YetiStroll } from '../entities/Yeti';
 import { BreakableProps, type BreakableKind, type BreakableLayer, type BreakStyle } from './BreakableProps';
 import type { HouseCollider, HouseSite } from './HouseSites';
-import { landmarkPlacements } from './Landmarks';
+import { landmarkPlacements, type LandmarkId } from './Landmarks';
 import { DEFAULT_YETI_RIDER_OPTIONS, RIDER_BUMP_SPEED_LOSS, YetiRiders, type RiderBump } from './YetiRiders';
 import {
   CellGrid,
@@ -545,6 +545,58 @@ const YARD_SNOWMAN_CHANCE = 0.3;
 const YARD_NUTCRACKER_CHANCE = 0.12;
 /** Front-yard figures (snowmen + nutcrackers) in all. */
 const YARD_FIGURE_CAP = 700;
+// ---- Festive grounds round the floodlit landmarks -----------------------------
+
+/**
+ * Open land round two landmarks is dressed as a winter festival (playtest:
+ * "the empty area around it should have a lot of our props"): Christmas
+ * market clusters, rinks, a few cottages, then trees, nutcrackers, snowmen,
+ * sacks, ice stars and igloos scattered over what is left. `core` (m) keeps
+ * clear of the landmark model itself (it overhangs its OSM footprint), and
+ * `radius` (m) bounds the grounds (Fort Garry: its block plus the empty lot
+ * across Broadway; the Legislature: its whole lawn).
+ */
+interface FestiveGrounds {
+  id: LandmarkId;
+  radius: number;
+  core: number;
+  markets: number;
+  rinks: number;
+  homes: number;
+  fill: number;
+}
+const FESTIVE_GROUNDS: readonly FestiveGrounds[] = [
+  { id: 'hotel-fort-garry', radius: 150, core: 36, markets: 2, rinks: 0, homes: 0, fill: 110 },
+  { id: 'manitoba-legislature', radius: 270, core: 78, markets: 3, rinks: 2, homes: 10, fill: 220 },
+];
+/** Ordering jitter (fraction of the radius): 0 fills strictly inside-out, 1 is nearly uniform. */
+const GROUNDS_JITTER = 0.45;
+/** Candidate grid spacing (m) over the grounds. */
+const GROUNDS_STEP = 4;
+/** Set-piece spacing (m) inside one grounds (markets, rinks, homes keep this from each other). */
+const GROUNDS_MARKET_SPACING = 45;
+const GROUNDS_HOME_SPACING = 17;
+/** Cottages stay out of the cone (cos of its half angle) in front of the landmark's facade. */
+const GROUNDS_FRONT_COS = Math.cos((50 * Math.PI) / 180);
+/** Scatter props keep this far (m) from each other and from any earlier prop. */
+const GROUNDS_FILL_GAP = 5.5;
+/** Scatter props keep this far (m) from the road edge (clear of the sidewalk and banks). */
+const GROUNDS_ROAD_GAP = 4;
+/**
+ * Scatter mix (cumulative shares): decorated trees, nutcracker guards,
+ * snowmen (cartoon and realistic), sacks of gifts, ice stars, igloos.
+ */
+const GROUNDS_FILL_MIX: readonly [GroundsFill, number][] = [
+  ['tree', 0.3], ['nutcracker', 0.45], ['snowman', 0.6], ['real-snowman', 0.7], ['sack', 0.8], ['star', 0.9], ['igloo', 1],
+];
+type GroundsFill = 'tree' | 'nutcracker' | 'snowman' | 'real-snowman' | 'sack' | 'star' | 'igloo';
+/** Igloos and ice stars keep this far (m) from any road. */
+const GROUNDS_BULKY_ROAD_GAP = 12;
+/** Clear radius (m) each scatter prop needs. */
+const GROUNDS_FILL_RADIUS: Record<GroundsFill, number> = {
+  tree: 1.6, nutcracker: 0.9, snowman: 0.9, 'real-snowman': 0.9, sack: 0.7, star: 2.4, igloo: 3.6,
+};
+
 /** Yard nutcracker height (m): a life-size guard, not the giant market ones. */
 const YARD_NUTCRACKER_HEIGHT = 2;
 /**
@@ -2316,6 +2368,45 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     return Number.isFinite(road.distance) ? Math.atan2(nearestRoad[0] - x, nearestRoad[1] - z) : fallback;
   };
 
+  // ---- Festive grounds (see FESTIVE_GROUNDS): sites + candidate grids --------
+  const grounds = FESTIVE_GROUNDS.flatMap((ground) => {
+    const spot = landmarkSpots.find((candidate) => candidate.id === ground.id);
+    if (!spot) return [];
+    // Open points on a grid over the grounds, nearest the landmark first
+    // (with hashed jitter), so the festival crowds round it rather than thinning out.
+    const points: [number, number, number][] = [];
+    for (let gx = -ground.radius; gx <= ground.radius; gx += GROUNDS_STEP) {
+      for (let gz = -ground.radius; gz <= ground.radius; gz += GROUNDS_STEP) {
+        const reach = Math.hypot(gx, gz);
+        if (reach > ground.radius || reach < ground.core) continue;
+        const x = spot.x + gx;
+        const z = spot.z + gz;
+        if (roadIndex.surfaceDistance(x, z) < GROUNDS_ROAD_GAP || buildings.blocked(x, z, 1.5) || water.blocked(x, z, 1)) continue;
+        points.push([x, z, reach / ground.radius + hash01(Math.round(x), Math.round(z), 271) * GROUNDS_JITTER]);
+      }
+    }
+    points.sort((a, b) => a[2] - b[2]);
+    return [{ ...ground, spot, points }];
+  });
+  /** True if a disc of `radius` at (x, z) fits in the grounds: off roads, buildings, water, reserved zones and the landmark core. */
+  const groundsFits = (ground: (typeof grounds)[number], x: number, z: number, radius: number): boolean =>
+    Math.hypot(x - ground.spot.x, z - ground.spot.z) >= ground.core + radius &&
+    roadIndex.surfaceDistance(x, z) >= radius + 1.5 && discClear(x, z, radius) && !inReserved(x, z, radius) &&
+    !homes.hasWithin(x, z, Math.min(radius + SETPIECE_HOME_GAP, SETPIECE_HOME_GAP + MARKET_CLEAR_RADIUS));
+  // Market clusters join `markets`, so they get the usual tree, stalls, festoons and guards.
+  for (const ground of grounds) {
+    const placed: Placement[] = [];
+    for (const [x, z] of ground.points) {
+      if (placed.length >= ground.markets) break;
+      if (placed.some((other) => Math.hypot(other.x - x, other.z - z) < GROUNDS_MARKET_SPACING)) continue;
+      if (!groundsFits(ground, x, z, MARKET_CLEAR_RADIUS)) continue;
+      const market = { x, y: 0, z, yaw: faceRoad(x, z, 0), scale: 1 };
+      placed.push(market);
+      markets.push(market);
+      reserved.push({ x, z, radius: MARKET_CLEAR_RADIUS });
+    }
+  }
+
   // ---- Rinks: The Forks lawn, the river ice, then the neighbourhood parks ------
   /** Distance (m) from (x, z) to the edge of the river it is on, or -1 if on land. */
   const onRiver = (x: number, z: number): number => {
@@ -2427,6 +2518,22 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     reserved.push({ x: best.x, z: best.z, radius: PARK_RINK_RESERVED_RADIUS });
     setPieceSpots.push(best);
     parkRinks++;
+  }
+  // Grounds rinks: the first open spots where the whole rink (+4 m) fits.
+  for (const ground of grounds) {
+    let placed = 0;
+    for (const [x, z] of ground.points) {
+      if (placed >= ground.rinks) break;
+      if (!groundsFits(ground, x, z, 8)) continue;
+      const yaw = faceRoad(x, z, 0);
+      const fits = rinkGrid(x, z, yaw, 1, 4).every(([px, pz]) =>
+        roadIndex.surfaceDistance(px, pz) > 2 && !buildings.blocked(px, pz, 1) && !water.blocked(px, pz, 1) &&
+        !inReserved(px, pz, 0) && Math.hypot(px - ground.spot.x, pz - ground.spot.z) > ground.core);
+      if (!fits) continue;
+      rinks.push({ x, y: 0, z, yaw, scale: 1 });
+      reserved.push({ x, z, radius: PARK_RINK_RESERVED_RADIUS });
+      placed++;
+    }
   }
 
   // ---- Lamps (+ strung light spans) ----------------------------------------
@@ -3204,6 +3311,65 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     else if (parity === 0) snowmen.push({ x, y: 0, z, yaw, scale: 1 });
     else realSnowmen.push({ x, y: 0, z, yaw, scale: 1.1 });
     kerbFigures++;
+  }
+
+  // ---- Festive grounds: cottages, then the scatter over what is left ---------
+  if (grounds.length > 0) {
+    // Everything already standing near the grounds, so the scatter keeps clear of it.
+    const taken = new PointIndex(GROUNDS_FILL_GAP + 4);
+    const near = (p: { x: number; z: number }): boolean =>
+      grounds.some((ground) => Math.hypot(p.x - ground.spot.x, p.z - ground.spot.z) < ground.radius + 10);
+    for (const list of [lamps, drifts, pines, snowmen, mailboxes, stalls, stars, hayBales, displaySleighs, xmasTrees, sacks,
+      signposts, nutcrackers, igloos, realSnowmen, snowmobiles, plows, cottages, iceBlocks]) {
+      for (const p of list) if (near(p)) taken.add(p.x, p.z);
+    }
+    for (const line of strolls) for (const [x, z] of [[line.ax, line.az], [line.bx, line.bz]] as const) if (near({ x, z })) taken.add(x, z);
+    const cottageSize = kit.models['elf-cottage'].size;
+    const cottageRadius = Math.hypot(cottageSize.x, cottageSize.z) / 2;
+    const fillScale: Record<GroundsFill, number> = {
+      tree: yardTreeScale, nutcracker: yardNutcrackerScale, snowman: 1, 'real-snowman': 1.1, sack: SACK_SCALE, star: ICE_STAR_SCALE, igloo: 1,
+    };
+    for (const ground of grounds) {
+      const homesHere: Placement[] = [];
+      for (const [x, z] of ground.points) {
+        if (homesHere.length >= ground.homes) break;
+        if (homesHere.some((other) => Math.hypot(other.x - x, other.z - z) < GROUNDS_HOME_SPACING)) continue;
+        if (!groundsFits(ground, x, z, cottageRadius + 1) || taken.hasWithin(x, z, cottageRadius + 1.5)) continue;
+        // No cottage on the front approach: the facade stays in view from its street.
+        const fx = Math.sin(ground.spot.yaw);
+        const fz = Math.cos(ground.spot.yaw);
+        const away = Math.hypot(x - ground.spot.x, z - ground.spot.z);
+        if (((x - ground.spot.x) * fx + (z - ground.spot.z) * fz) / away > GROUNDS_FRONT_COS) continue;
+        const home = { x, y: 0, z, yaw: faceRoad(x, z, 0), scale: 1 };
+        homesHere.push(home);
+        cottages.push(home);
+        solid(home, cottageSize, 0.9);
+        reserved.push({ x, z, radius: cottageRadius });
+      }
+      let filled = 0;
+      for (const [x, z] of ground.points) {
+        if (filled >= ground.fill) break;
+        const roll = hash01(Math.round(x * 4), Math.round(z * 4), 272);
+        const kind = (GROUNDS_FILL_MIX.find(([, share]) => roll < share) ?? GROUNDS_FILL_MIX[0])[0];
+        const radius = GROUNDS_FILL_RADIUS[kind];
+        if (!groundsFits(ground, x, z, radius) || taken.hasWithin(x, z, GROUNDS_FILL_GAP + radius)) continue;
+        // Bulky props stay off narrow verges and medians (Broadway's): they belong on open lawn.
+        if ((kind === 'igloo' || kind === 'star') && roadIndex.surfaceDistance(x, z) < GROUNDS_BULKY_ROAD_GAP) continue;
+        const placement = { x, y: 0, z, yaw: faceRoad(x, z, roll * Math.PI * 2), scale: fillScale[kind] };
+        if (kind === 'tree') xmasTrees.push(placement);
+        else if (kind === 'nutcracker') nutcrackers.push(placement);
+        else if (kind === 'snowman') snowmen.push(placement);
+        else if (kind === 'real-snowman') realSnowmen.push(placement);
+        else if (kind === 'sack') sacks.push(placement);
+        else if (kind === 'igloo') igloos.push(placement);
+        else {
+          stars.push(placement);
+          solid(placement, kit.models['ice-star'].size, 0.6);
+        }
+        taken.add(x, z);
+        filled++;
+      }
+    }
   }
 
   return {
