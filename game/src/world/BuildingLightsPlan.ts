@@ -14,8 +14,8 @@ import { buildingSeed, buildingSeed2, buildingStyle } from './WorldBuilder';
  * WorldBuilder's `fitWallUvs`, the same per-building dice (a float32 port of
  * the shader's `facadeHash`) and the same storey / bay / storefront maths.
  * That is what lets a bulb string scallop from pier to pier over the
- * storefronts, a wreath hang on the painted shop door, and a row of wreaths
- * sit in the first-floor windows instead of on blank brick.
+ * storefronts and a wreath hang on the painted shop door (wreaths go on
+ * doors only: playtest, "wreaths don't need to go on windows").
  *
  * Every decision is a deterministic hash of the building index (MapSpatial's
  * `hash01`), so the city is decorated the same way on every load. Only walls
@@ -63,16 +63,11 @@ const WINDOW_FRAME_SHARE = 0.3;
 /** A roofline needs this much wall (m) above the shopfront string, or the two strings stack. */
 const ROOFLINE_MIN_ABOVE_SHOP = 2.5;
 
-/** Shop doors that get a wreath; shop windows (no door) that get one. */
+/** Shop doors that get a wreath. */
 const DOOR_WREATH_SHARE = 0.75;
-const SHOP_WINDOW_WREATH_SHARE = 0.3;
-/** Buildings (with upper floors) that hang a row of wreaths in their first-floor windows. */
-const WINDOW_ROW_SHARE = 0.45;
-/** Houses that hang a wreath in their front window. */
-const HOUSE_WREATH_SHARE = 0.7;
 /** Wreaths with a ring of warm mini lights. */
 const LIT_WREATH_SHARE = 0.3;
-/** Cap per façade run: a 60 m warehouse front with 24 window wreaths reads as wallpaper. */
+/** Cap per façade run: a long arcade of shop doors all wreathed reads as wallpaper. */
 const MAX_WREATHS_PER_RUN = 10;
 
 /** A façade run must be this long (m) to decorate: shorter ones are curved-corner slivers. */
@@ -135,9 +130,6 @@ const BULB_SIZE_MAX = 0.26;
 
 /** Wreath radii (m, ring centreline; sprigs reach ~35 % further). Cartoon licence over a 0.6 m real wreath. */
 const DOOR_WREATH_RADIUS = 0.4;
-const SHOP_WREATH_RADIUS = 0.44;
-const WINDOW_WREATH_MIN = 0.32;
-const WINDOW_WREATH_MAX = 0.44;
 /**
  * Wreath frame origin sits this far off the wall (m): the back ring's sprig
  * tips reach ~0.09 radii behind it, so the wreath hangs flush on its nail
@@ -155,12 +147,9 @@ const SALT = {
   roofPalette: 0x51a6,
   chase: 0x51a7,
   door: 0x51a8,
-  shopWindow: 0x51a9,
-  windowRow: 0x51aa,
   rowPattern: 0x51ab,
   litWreath: 0x51ac,
   roll: 0x51ad,
-  houseWreath: 0x51ae,
   windowFrames: 0x51af,
 } as const;
 
@@ -550,10 +539,9 @@ function decorateBuilding(building: BuildingRecord, index: number, context: Plan
     layout.height - layout.groundHeight >= ROOFLINE_MIN_ABOVE_SHOP &&
     hash01(index, 0, SALT.roofline) < (layout.height > TALL_BUILDING ? ROOFLINE_SHARE_TALL : ROOFLINE_SHARE_LOW);
   const eaves = lights && style === FacadeStyle.House;
-  const windowRow = wreaths && style !== FacadeStyle.House && layout.upperFloors >= 1 && hash01(index, 0, SALT.windowRow) < WINDOW_ROW_SHARE;
   const rowEveryOther = hash01(index, 0, SALT.rowPattern) < 0.5;
   const windowFrames =
-    lights && !windowRow && style !== FacadeStyle.House && layout.upperFloors >= 1 && hash01(index, 0, SALT.windowFrames) < WINDOW_FRAME_SHARE;
+    lights && style !== FacadeStyle.House && layout.upperFloors >= 1 && hash01(index, 0, SALT.windowFrames) < WINDOW_FRAME_SHARE;
   const chase = hash01(index, 0, SALT.chase) < CHASE_SHARE;
 
   facadeRuns(building.footprint).forEach((run, runIndex) => {
@@ -581,10 +569,6 @@ function decorateBuilding(building: BuildingRecord, index: number, context: Plan
     if (wreaths) {
       const spots: WreathSpot[] = [];
       if (layout.groundHeight > 0 && cells.count > 0) shopWreaths(run, cells, layout, index, runIndex, context, spots);
-      if (windowRow && cells.count > 0) windowRowWreaths(run, cells, layout, rowEveryOther, context, spots);
-      if (style === FacadeStyle.House && cells.count > 0 && hash01(index, runIndex, SALT.houseWreath) < HOUSE_WREATH_SHARE) {
-        houseWreath(run, cells, layout, context, spots);
-      }
       spots.slice(0, MAX_WREATHS_PER_RUN).forEach((spot, k) => {
         spot.roll = (hash01(index, runIndex * 64 + k, SALT.roll) - 0.5) * 0.14;
         spot.lit = hash01(index, runIndex * 64 + k, SALT.litWreath) < LIT_WREATH_SHARE;
@@ -708,22 +692,14 @@ function wreathAt(run: FacadeRun, u: number, y: number, radius: number, context:
   return { x, y, z, yaw: Math.atan2(nx, nz), radius, roll: 0, lit: false };
 }
 
-/**
- * Storefront wreaths: on most painted shop doors (centred on the door, a
- * hand's width under its head) and in some shop windows (hung under the
- * transom bar).
- */
+/** Storefront wreaths: on most painted shop doors, centred on the door a hand's width under its head. */
 function shopWreaths(run: FacadeRun, cells: RunCells, layout: FacadeLayout, index: number, runIndex: number, context: PlanContext, out: WreathSpot[]): void {
   const doorTop = shopGlassTop(layout.groundHeight) - 0.45;
   for (let cell = 0; cell < cells.count; cell++) {
     const u = (cell + 0.5) * cells.width;
     const roll = hash01(index, runIndex * 256 + cell, SALT.door);
-    let spot: WreathSpot | null = null;
-    if (shopHasDoor(layout, cell, run.length)) {
-      if (roll < DOOR_WREATH_SHARE) spot = wreathAt(run, u, doorTop - 0.62, DOOR_WREATH_RADIUS, context);
-    } else if (hash01(index, runIndex * 256 + cell, SALT.shopWindow) < SHOP_WINDOW_WREATH_SHARE) {
-      spot = wreathAt(run, u, doorTop - 0.66, SHOP_WREATH_RADIUS, context);
-    }
+    if (!shopHasDoor(layout, cell, run.length) || roll >= DOOR_WREATH_SHARE) continue;
+    const spot = wreathAt(run, u, doorTop - 0.62, DOOR_WREATH_RADIUS, context);
     if (spot) out.push(spot);
   }
 }
@@ -733,23 +709,6 @@ function windowOffsets(cells: RunCells): number[] {
   const offsets: number[] = [];
   for (let side = 0; side < cells.group; side++) offsets.push((side - (cells.group - 1) * 0.5) * cells.pitch);
   return offsets;
-}
-
-/**
- * A row of wreaths hung in the first upper storey's windows (every window,
- * or every other bay), centred a little above the sash's meeting rail.
- */
-function windowRowWreaths(run: FacadeRun, cells: RunCells, layout: FacadeLayout, everyOther: boolean, context: PlanContext, out: WreathSpot[]): void {
-  const [sill, head] = windowSpan(layout);
-  const y = layout.groundHeight + sill + (head - sill) * 0.56;
-  const radius = THREE.MathUtils.clamp(cells.windowHalfWidth * 0.82, WINDOW_WREATH_MIN, WINDOW_WREATH_MAX);
-  for (let cell = 0; cell < cells.count; cell++) {
-    if (everyOther && cell % 2 === 1) continue;
-    for (const offset of windowOffsets(cells)) {
-      const spot = wreathAt(run, (cell + 0.5) * cells.width + offset, y, radius, context);
-      if (spot) out.push(spot);
-    }
-  }
 }
 
 /**
@@ -788,16 +747,6 @@ function windowFrameStrands(run: FacadeRun, cells: RunCells, layout: FacadeLayou
     }
   }
   return strands;
-}
-
-/** One wreath in a house's ground-floor window nearest the middle of the wall. */
-function houseWreath(run: FacadeRun, cells: RunCells, layout: FacadeLayout, context: PlanContext, out: WreathSpot[]): void {
-  const [sill, head] = windowSpan(layout);
-  const y = sill + (head - sill) * 0.55;
-  const cell = Math.floor(cells.count / 2);
-  const radius = THREE.MathUtils.clamp(cells.windowHalfWidth * 0.8, WINDOW_WREATH_MIN, 0.4);
-  const spot = wreathAt(run, (cell + 0.5) * cells.width, y, radius, context);
-  if (spot) out.push(spot);
 }
 
 // =============================================================================
