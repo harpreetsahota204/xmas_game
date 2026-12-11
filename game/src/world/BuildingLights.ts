@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EDGE_HAZE_GLSL } from '../render/EdgeHaze';
 import { getToonGradient } from '../render/ToonMaterials';
 import {
   planBuildingLights,
@@ -463,6 +464,7 @@ function createBulbMaterial(time: { value: number }, viewDistance: number): THRE
       varying float vHalo;       // halo strength after distance fades
       varying float vTipUp;
       varying float vFog;
+      ${EDGE_HAZE_GLSL}
       void main() {
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         float depth = -mv.z;
@@ -497,7 +499,7 @@ function createBulbMaterial(time: { value: number }, viewDistance: number): THRE
         vCoreFrac = shownPx / spritePx;
         vCorePixels = shownPx;
         vTipUp = aBulb.w;
-        vFog = smoothstep(fogNear, fogFar, depth);
+        vFog = max(smoothstep(fogNear, fogFar, depth), edgeHaze((modelMatrix * vec4(position, 1.0)).xz));
         // A sprite has one depth: on a wall seen at an angle the brick beside
         // the bulb is nearer than the bulb and would cut the halo off with a
         // hard edge. Sliding the sprite toward the eye (same screen spot)
