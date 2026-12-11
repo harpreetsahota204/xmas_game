@@ -12,9 +12,11 @@
  *   2. squares each cell (centre crop) and resizes it to the atlas cell size
  *      less a 2 px edge-copied border, three-fenestra's insurance against
  *      mipmap bleed between neighbouring rooms
- *   3. writes `public/textures/shops/shop-interiors-2048.webp` (desktop,
- *      512 px cells, 2048 × 2560) and `-1024.webp` (mobile, 256 px cells,
- *      1024 × 1280): files are named by width, cells stay square
+ *   3. writes each of the manifest's `atlases` (a run of sheet cells) at both
+ *      widths: `public/textures/shops/shop-interiors-{2048,1024}.webp` (the
+ *      sixteen shops, 4×4; 512 / 256 px cells) and
+ *      `optical-interiors-{2048,1024}.webp` (the clinic's four rooms, 4×1).
+ *      Files are named by width; cells stay square
  *
  * Uses sharp (installed with @gltf-transform/cli). Usage:
  *   node scripts/build-shop-atlas.mjs [path/to/sheet.png]
@@ -59,16 +61,19 @@ async function cell(index, size) {
 }
 
 await mkdir(outDir, { recursive: true });
-for (const size of SIZES) {
-  const cellSize = size / columns;
-  const tiles = [];
-  for (let index = 0; index < columns * rows; index++) {
-    tiles.push({ input: await cell(index, cellSize), left: (index % columns) * cellSize, top: Math.floor(index / columns) * cellSize });
+for (const atlas of manifest.atlases) {
+  const atlasRows = Math.ceil(atlas.count / atlas.columns);
+  for (const size of SIZES) {
+    const cellSize = size / atlas.columns;
+    const tiles = [];
+    for (let k = 0; k < atlas.count; k++) {
+      tiles.push({ input: await cell(atlas.first + k, cellSize), left: (k % atlas.columns) * cellSize, top: Math.floor(k / atlas.columns) * cellSize });
+    }
+    const file = path.join(outDir, `${atlas.file}-${size}.webp`);
+    await sharp({ create: { width: size, height: cellSize * atlasRows, channels: 3, background: '#000' } })
+      .composite(tiles)
+      .webp({ quality: 86, effort: 6 })
+      .toFile(file);
+    console.log(`wrote ${path.relative(root, file)}`);
   }
-  const file = path.join(outDir, `shop-interiors-${size}.webp`);
-  await sharp({ create: { width: size, height: cellSize * rows, channels: 3, background: '#000' } })
-    .composite(tiles)
-    .webp({ quality: 86, effort: 6 })
-    .toFile(file);
-  console.log(`wrote ${path.relative(root, file)}`);
 }

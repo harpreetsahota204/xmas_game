@@ -14,18 +14,25 @@ import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from 
  * depth (three-fenestra's `InteriorMappingMaterial`, Joost van Dongen's
  * interior mapping). Placement lives in ShopWindowsPlan.ts.
  *
- * Draw cost: one draw call, four vertices per pane. One map-wide
- * `InstancedMesh` of unit planes is refilled with the panes nearest the
- * sleigh (like BuildingLights' wreaths); beyond {@link VIEW_RADIUS} the
- * façade's own painted shop glass shows, which at that range and fog reads
- * the same. Each instance's scale carries its pane size, so one material
- * serves every window (the library normalises the room box by the plane's
- * local size, which the instance matrix makes 1 × 1).
+ * The Academy Optical clinics (OpticalClinicsPlan.ts) show their own rooms
+ * (exam rooms, frame showroom, dispensary) from an atlas of their own, always
+ * lit. A separate atlas rather than reserved cells of the shop atlas: the
+ * GPU's float rounding of the library's cell hash can differ from the CPU
+ * port near a cell boundary, which would put a toy shop in a clinic or an
+ * exam room in a bakery.
  *
- * The atlas loads asynchronously; the windows stay hidden until it arrives
- * (and for good if it is missing), leaving the painted glass in place.
+ * Draw cost: two draw calls (shops, clinics), four vertices per pane. Each
+ * layer is one map-wide `InstancedMesh` of unit planes refilled with the
+ * panes nearest the sleigh (like BuildingLights' wreaths); beyond
+ * {@link VIEW_RADIUS} the façade's own painted shop glass shows, which at
+ * that range and fog reads the same. Each instance's scale carries its pane
+ * size, so one material serves every window (the library normalises the room
+ * box by the plane's local size, which the instance matrix makes 1 × 1).
  *
- * Usage (Game): construct, add {@link mesh} to the scene, call
+ * The atlases load asynchronously; each layer stays hidden until its atlas
+ * arrives (and for good if it is missing), leaving the painted glass in place.
+ *
+ * Usage (Game): construct, add {@link group} to the scene, call
  * {@link update} every frame with the sleigh position.
  */
 
@@ -33,18 +40,18 @@ import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from 
 // Tuning
 // =============================================================================
 
-/**
- * Atlas files under `public/`, desktop and mobile (named by width): 4×5
- * cells, the sixteen shop interiors in the top four rows and the Academy
- * Optical clinic's four rooms in the bottom row.
- */
-const ATLAS_URL = 'textures/shops/shop-interiors-2048.webp';
-const ATLAS_URL_MOBILE = 'textures/shops/shop-interiors-1024.webp';
-const ATLAS_COLUMNS = 4;
-const ATLAS_ROWS = 5;
-/** Cells ordinary shops show, and the clinic rooms (`[first, end)`). */
-const SHOP_CELLS: [number, number] = [0, 16];
-const CLINIC_CELLS: [number, number] = [16, 20];
+/** An interior atlas under `public/`: desktop and mobile files, and its grid. */
+interface AtlasFiles {
+  url: string;
+  mobile: string;
+  columns: number;
+  rows: number;
+}
+
+/** Shop atlas (4×4 cells of shop interiors). */
+const SHOP_ATLAS: AtlasFiles = { url: 'textures/shops/shop-interiors-2048.webp', mobile: 'textures/shops/shop-interiors-1024.webp', columns: 4, rows: 4 };
+/** Clinic atlas (4×1 cells: two exam rooms, the frame showroom, the dispensary). */
+const CLINIC_ATLAS: AtlasFiles = { url: 'textures/shops/optical-interiors-2048.webp', mobile: 'textures/shops/optical-interiors-1024.webp', columns: 4, rows: 1 };
 
 /**
  * Panes are drawn within this distance of the sleigh (m, × viewScale). At
@@ -54,6 +61,8 @@ const CLINIC_CELLS: [number, number] = [16, 20];
 const VIEW_RADIUS = 240;
 /** Instance capacity (× viewScale): with every storefront glazed, downtown holds ~1,200 panes inside the radius. */
 const MAX_PANES = 1600;
+/** Clinic instance capacity: a clinic has 2-12 panes and they stand 250 m apart, so few are ever in range. */
+const MAX_CLINIC_PANES = 64;
 /** Pane lookup grid cell (m) and the sleigh travel (m) that triggers a refill. */
 const GRID_CELL = 50;
 const REFRESH_DISTANCE = 4;
@@ -90,51 +99,46 @@ export interface ShopWindowsStats {
   shops: number;
   /** Panes currently drawn around the sleigh. */
   drawn: number;
+  /** Clinic panes in the city, and drawn now. */
+  clinicPanes: number;
+  clinicDrawn: number;
 }
 
-/** See the module comment. */
-export class ShopWindows {
-  /** The instanced panes; add to the scene (and keep it out of the ink pass). */
+/** One instanced layer of panes sharing a material and back atlas. */
+class PaneLayer {
   readonly mesh: THREE.InstancedMesh;
-  readonly stats: ShopWindowsStats;
-  /** The Academy Optical clinics whose glass shows the optical rooms (spawn clinic first). */
-  readonly clinics: readonly OpticalClinic[];
-  private readonly panes: ShopPane[];
   private readonly grid = new Map<number, number[]>();
   private readonly material: InteriorMappingMaterial;
   /** The back atlas: an empty texture until the file loads. */
   private atlas = new THREE.Texture();
   private readonly windowIds: THREE.InstancedBufferAttribute;
-  private readonly lastRefresh = new THREE.Vector2(Infinity, Infinity);
-  private readonly radius: number;
 
   /**
-   * @param map - The processed OSM slice.
-   * @param viewScale - Detail/view-distance scale (mobile passes < 1).
-   * @param houseSites - Houses drawn as cottages: left alone.
+   * @param panes - The layer's panes.
+   * @param files - Atlas files and grid.
+   * @param litRatio - The library's lit share (1: every window lit).
+   * @param capacity - Instance capacity.
+   * @param mobile - Load the mobile atlas.
+   * @param name - Mesh name (scene breakdowns).
    */
-  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[]) {
-    const skip = landmarkSuppressedBuildings(map);
-    for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
-    const storefronts = planStorefronts(map, skip);
-    this.clinics = planOpticalClinics(map, storefronts);
-    this.panes = planShopWindows(
-      map,
-      { cells: ATLAS_COLUMNS * ATLAS_ROWS, shopCells: SHOP_CELLS, clinicBays: clinicBayKeys(this.clinics), clinicCells: CLINIC_CELLS },
-      storefronts,
-    );
-    this.radius = VIEW_RADIUS * viewScale;
-    for (const [index, pane] of this.panes.entries()) {
+  constructor(
+    readonly panes: readonly ShopPane[],
+    files: AtlasFiles,
+    litRatio: number,
+    capacity: number,
+    mobile: boolean,
+    name: string,
+  ) {
+    for (const [index, pane] of panes.entries()) {
       const key = cellKey(Math.floor(pane.x / GRID_CELL), Math.floor(pane.z / GRID_CELL));
       const list = this.grid.get(key);
       if (list) list.push(index);
       else this.grid.set(key, [index]);
     }
-
     this.material = new InteriorMappingMaterial({
       backAtlas: this.atlas,
-      backAtlasCols: ATLAS_COLUMNS,
-      backAtlasRows: ATLAS_ROWS,
+      backAtlasCols: files.columns,
+      backAtlasRows: files.rows,
       depth: ROOM_DEPTH,
       backScale: BACK_SCALE,
       planeSize: new THREE.Vector2(1, 1),
@@ -143,7 +147,7 @@ export class ShopWindows {
       metalness: 0,
       glassFresnelStrength: GLASS_FRESNEL,
       emissiveVariation: {
-        litRatio: SHOP_LIT_RATIO,
+        litRatio,
         warm: LIT_TONE,
         cool: LIT_TONE,
         coolChance: 0,
@@ -155,7 +159,6 @@ export class ShopWindows {
     // Pre-lit painted interiors: cel-shading would flatten the room and drop the parallax shader.
     keepStandardMaterial(this.material);
 
-    const capacity = Math.max(1, Math.round(MAX_PANES * viewScale));
     const geometry = new THREE.PlaneGeometry(1, 1);
     this.windowIds = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3);
     this.windowIds.setUsage(THREE.DynamicDrawUsage);
@@ -164,7 +167,7 @@ export class ShopWindows {
     geometry.setAttribute('instanceLod', new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1));
     geometry.setAttribute('instanceFade', new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1));
     this.mesh = new THREE.InstancedMesh(geometry, this.material, capacity);
-    this.mesh.name = 'ShopWindows';
+    this.mesh.name = name;
     this.mesh.count = 0;
     // Refilled around the sleigh, so the bounds would always be stale.
     this.mesh.frustumCulled = false;
@@ -172,7 +175,7 @@ export class ShopWindows {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
     new THREE.TextureLoader().load(
-      `${import.meta.env.BASE_URL}${viewScale < 1 ? ATLAS_URL_MOBILE : ATLAS_URL}`,
+      `${import.meta.env.BASE_URL}${mobile ? files.mobile : files.url}`,
       (texture) => {
         texture.colorSpace = THREE.SRGBColorSpace;
         texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
@@ -183,23 +186,15 @@ export class ShopWindows {
         this.mesh.visible = true;
       },
       undefined,
-      () => console.warn('ShopWindows: shop-interior atlas failed to load; storefronts stay painted.'),
+      () => console.warn(`ShopWindows: ${files.url} failed to load; those storefronts stay painted.`),
     );
-
-    this.stats = { panes: this.panes.length, shops: new Set(this.panes.map((pane) => pane.id.join(','))).size, drawn: 0 };
   }
 
-  /**
-   * Refills the panes around the sleigh when it has moved far enough.
-   *
-   * @param position - Sleigh position (world).
-   */
-  update(position: THREE.Vector3): void {
-    if (Math.hypot(position.x - this.lastRefresh.x, position.z - this.lastRefresh.y) < REFRESH_DISTANCE) return;
-    this.lastRefresh.set(position.x, position.z);
-    const cells = Math.ceil(this.radius / GRID_CELL);
-    const cx = Math.floor(position.x / GRID_CELL);
-    const cz = Math.floor(position.z / GRID_CELL);
+  /** Refills the instances with the panes within `radius` of (x, z), nearest first; returns the count drawn. */
+  fill(x: number, z: number, radius: number): number {
+    const cells = Math.ceil(radius / GRID_CELL);
+    const cx = Math.floor(x / GRID_CELL);
+    const cz = Math.floor(z / GRID_CELL);
     const inRange: { index: number; distance: number }[] = [];
     for (let ix = cx - cells; ix <= cx + cells; ix++) {
       for (let iz = cz - cells; iz <= cz + cells; iz++) {
@@ -207,8 +202,8 @@ export class ShopWindows {
         if (!list) continue;
         for (const index of list) {
           const pane = this.panes[index];
-          const distance = Math.hypot(pane.x - position.x, pane.z - position.z);
-          if (distance < this.radius) inRange.push({ index, distance });
+          const distance = Math.hypot(pane.x - x, pane.z - z);
+          if (distance < radius) inRange.push({ index, distance });
         }
       }
     }
@@ -223,7 +218,7 @@ export class ShopWindows {
     this.mesh.count = count;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.windowIds.needsUpdate = true;
-    this.stats.drawn = count;
+    return count;
   }
 
   dispose(): void {
@@ -231,6 +226,69 @@ export class ShopWindows {
     this.atlas.dispose();
     this.material.dispose();
     this.mesh.dispose();
+  }
+}
+
+/** See the module comment. */
+export class ShopWindows {
+  /** Both pane layers; add to the scene (and keep it out of the ink pass). */
+  readonly group = new THREE.Group();
+  readonly stats: ShopWindowsStats;
+  /** The Academy Optical clinics whose glass shows the optical rooms (spawn clinic first). */
+  readonly clinics: readonly OpticalClinic[];
+  private readonly shops: PaneLayer;
+  private readonly clinicPanes: PaneLayer;
+  private readonly lastRefresh = new THREE.Vector2(Infinity, Infinity);
+  private readonly radius: number;
+
+  /**
+   * @param map - The processed OSM slice.
+   * @param viewScale - Detail/view-distance scale (mobile passes < 1).
+   * @param houseSites - Houses drawn as cottages: left alone.
+   */
+  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[]) {
+    const skip = landmarkSuppressedBuildings(map);
+    for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
+    const storefronts = planStorefronts(map, skip);
+    this.clinics = planOpticalClinics(map, storefronts);
+    const panes = planShopWindows(
+      map,
+      { cells: SHOP_ATLAS.columns * SHOP_ATLAS.rows, clinicBays: clinicBayKeys(this.clinics), clinicCells: CLINIC_ATLAS.columns * CLINIC_ATLAS.rows },
+      storefronts,
+    );
+    this.radius = VIEW_RADIUS * viewScale;
+    const mobile = viewScale < 1;
+    const shopPanes = panes.filter((pane) => !pane.clinic);
+    this.shops = new PaneLayer(shopPanes, SHOP_ATLAS, SHOP_LIT_RATIO, Math.max(1, Math.round(MAX_PANES * viewScale)), mobile, 'ShopWindows');
+    // Clinics keep their lamps on all night: a lit ratio of 1 lights every pane whatever its hash.
+    this.clinicPanes = new PaneLayer(panes.filter((pane) => pane.clinic), CLINIC_ATLAS, 1, MAX_CLINIC_PANES, mobile, 'ClinicWindows');
+    this.group.name = 'ShopWindows';
+    this.group.add(this.shops.mesh, this.clinicPanes.mesh);
+
+    this.stats = {
+      panes: shopPanes.length,
+      shops: new Set(shopPanes.map((pane) => pane.id.join(','))).size,
+      drawn: 0,
+      clinicPanes: this.clinicPanes.panes.length,
+      clinicDrawn: 0,
+    };
+  }
+
+  /**
+   * Refills the panes around the sleigh when it has moved far enough.
+   *
+   * @param position - Sleigh position (world).
+   */
+  update(position: THREE.Vector3): void {
+    if (Math.hypot(position.x - this.lastRefresh.x, position.z - this.lastRefresh.y) < REFRESH_DISTANCE) return;
+    this.lastRefresh.set(position.x, position.z);
+    this.stats.drawn = this.shops.fill(position.x, position.z, this.radius);
+    this.stats.clinicDrawn = this.clinicPanes.fill(position.x, position.z, this.radius);
+  }
+
+  dispose(): void {
+    this.shops.dispose();
+    this.clinicPanes.dispose();
   }
 }
 

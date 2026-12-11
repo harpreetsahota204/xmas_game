@@ -92,12 +92,16 @@ export interface ShopPane {
   /** Pane size (m). */
   width: number;
   height: number;
+  /** Index of the building in `map.buildings` (the window id's x may be an alias of it). */
+  building: number;
   /** three-fenestra window id: shared by the panes of one shopfront, so both show the same shop. */
   id: [number, number, number];
   /** The shop is lit (matches the façade shader's painted transom light). */
   lit: boolean;
-  /** Back-atlas cell the GPU will pick for this id (0..cells-1). */
+  /** Back-atlas cell the GPU will pick for this id (0..cells-1; in the clinic atlas for clinic panes). */
   cell: number;
+  /** An Academy Optical clinic pane (drawn with the clinic atlas). */
+  clinic: boolean;
 }
 
 /** Options for {@link planShopWindows}. */
@@ -107,17 +111,13 @@ export interface ShopWindowsOptions {
   /** Back-atlas cell count (default 16: a 4×4 atlas). */
   cells?: number;
   /**
-   * Cells ordinary shops may show: `[first, end)` (default: every cell). The
-   * cells past `end` are reserved for the clinics' optical interiors.
-   */
-  shopCells?: readonly [number, number];
-  /**
    * Storefront bays (see {@link storefrontKey}) that are Academy Optical
-   * clinics: always lit, and showing only the cells in {@link clinicCells}.
+   * clinics: their panes are flagged `clinic`, always lit, and drawn with
+   * the clinic's own atlas of {@link clinicCells} rooms.
    */
   clinicBays?: ReadonlySet<string>;
-  /** Cells the clinic panes show: `[first, end)`. Required with {@link clinicBays}. */
-  clinicCells?: readonly [number, number];
+  /** Clinic atlas cell count (default 4: a 4×1 atlas). */
+  clinicCells?: number;
 }
 
 /**
@@ -171,54 +171,94 @@ function fract32(x: number): number {
 /**
  * Float32 port of three-fenestra's `imHash(vec3 p, float seed)`, so the CPU
  * knows which atlas cell and lit state the GPU will derive from a window id.
+ * Rounds after every operation, as written; see {@link stableHash} for why
+ * that alone does not predict the GPU.
  */
 export function imHash(p: readonly [number, number, number], seed: number): number {
+  return hashWith(p, seed, false, false);
+}
+
+/**
+ * One way a GLSL compiler may evaluate `imHash`: `fold` pre-adds the
+ * `vec3(0.1, 0.2, 0.3) + seed` constants, `fused` turns `p * k + c` into a
+ * single-rounding fma. Metal (via ANGLE) does both for most ids.
+ */
+function hashWith(p: readonly [number, number, number], seed: number, fold: boolean, fused: boolean): number {
   const k = f32(0.3183099);
   // p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3) + seed); p *= 17.0;
   const q = [0.1, 0.2, 0.3].map((offset, i) => {
-    const scaled = f32(f32(p[i]) * k);
-    return f32(fract32(f32(f32(scaled + f32(offset)) + f32(seed))) * 17);
+    const c = fold ? f32(f32(offset) + f32(seed)) : f32(offset);
+    let x = fused ? f32(p[i] * k + c) : f32(f32(f32(p[i]) * k) + c);
+    if (!fold) x = f32(x + f32(seed));
+    return f32(fract32(x) * 17);
   });
   const sum = f32(f32(q[0] + q[1]) + q[2]);
   return fract32(f32(f32(f32(q[0] * q[1]) * q[2]) * sum));
 }
 
 /**
- * Picks a window id whose GPU rolls give the wanted lit state and an atlas
- * cell inside `range` not used by the previous shops on the run, keeping
- * every roll clear of its threshold. Ids are small integers (building, bay,
- * attempt) so float32 keeps plenty of fractional precision in the hash.
+ * Clinic atlas cells in the order a clinic's displays show them (atlas order:
+ * exam room, frame showroom, exam room 2, dispensary): the frame wall first,
+ * because it reads as "optician" from the street.
+ */
+const CLINIC_ROOM_ORDER = [1, 0, 3, 2];
+
+/** Window id aliases tried per pane: 4 for x (building + k * stride) times 4 for y (bay + k * stride). */
+const ID_ALIASES = 16;
+const X_ALIAS_STRIDE = 4096;
+const Y_ALIAS_STRIDE = 16384;
+
+/** Largest spread between the evaluation orders for a hash still called stable. */
+const STABLE_SPREAD = 0.002;
+
+/**
+ * The hash of `p`, or `null` when it depends on how the GPU compiles it.
  *
- * @param range - Cells allowed, `[first, end)` (default: all `cells`).
+ * The hash multiplies values up to ~17 four times, so a one-ULP difference in
+ * the first step (fma or constant folding) can move the result anywhere in
+ * [0, 1). Measured on Metal: the plain float32 port matches the GPU for only
+ * ~35% of ids. Ids whose four evaluation orders agree match it ~99% of the
+ * time, so window ids are only picked from those.
+ */
+export function stableHash(p: readonly [number, number, number], seed: number): number | null {
+  const values = [hashWith(p, seed, false, false), hashWith(p, seed, false, true), hashWith(p, seed, true, false), hashWith(p, seed, true, true)];
+  return Math.max(...values) - Math.min(...values) < STABLE_SPREAD ? values[0] : null;
+}
+
+/**
+ * Picks a window id whose GPU rolls give the wanted lit state and an atlas
+ * cell not used by the previous shops on the run, keeping every roll clear
+ * of its threshold. Ids are small integers (building, bay, attempt) so
+ * float32 keeps plenty of fractional precision in the hash.
+ *
+ * Only ids with a {@link stableHash} for both rolls are used, so the GPU
+ * agrees with the plan for nearly every pane; a rare miss shows another room
+ * of the same atlas, which is why the clinics get an atlas of their own
+ * instead of a reserved cell range.
+ *
  * @returns The id and its atlas cell.
  */
-export function pickWindowId(
-  building: number,
-  bay: number,
-  lit: boolean,
-  cells: number,
-  avoid: readonly number[],
-  range: readonly [number, number] = [0, cells],
-): { id: [number, number, number]; cell: number } {
+export function pickWindowId(building: number, bay: number, lit: boolean, cells: number, avoid: readonly number[]): { id: [number, number, number]; cell: number } {
   let fallback: { id: [number, number, number]; cell: number } | null = null;
-  // A narrow range (the clinics' few cells) needs more tries to land in it.
-  const attempts = range[1] - range[0] < cells / 2 ? 1024 : 256;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    const id: [number, number, number] = [building, bay, attempt];
-    const hLit = imHash(id, LIT_SEED);
+  // A hash component that rounds differently under fma stays unstable for every
+  // attempt, so x and y also step through aliases of the building and bay.
+  for (let n = 0; n < ID_ALIASES * 256; n++) {
+    const alias = n >> 8;
+    const id: [number, number, number] = [building + X_ALIAS_STRIDE * (alias & 3), bay + Y_ALIAS_STRIDE * (alias >> 2), n & 255];
+    const hLit = stableHash(id, LIT_SEED);
+    const hCell = stableHash(id, CELL_SEED);
+    if (hLit === null || hCell === null) continue;
     if (Math.abs(hLit - SHOP_LIT_RATIO) < HASH_MARGIN || hLit < HASH_MARGIN || hLit > 1 - HASH_MARGIN) continue;
     if (hLit < SHOP_LIT_RATIO !== lit) continue;
-    const scaled = imHash(id, CELL_SEED) * cells;
+    const scaled = hCell * cells;
     const edge = scaled - Math.floor(scaled);
     if (edge < HASH_MARGIN || edge > 1 - HASH_MARGIN) continue;
     const cell = Math.floor(scaled);
-    if (cell < range[0] || cell >= range[1]) continue;
     fallback ??= { id, cell };
     if (!avoid.includes(cell)) return { id, cell };
   }
-  if (fallback) return fallback;
-  // Never reached in practice (the tests sweep thousands of ids); a wrong cell beats no window.
-  return { id: [building, bay, 0], cell: Math.floor(imHash([building, bay, 0], CELL_SEED) * cells) };
+  // The search always finds a stable lit/unlit match in practice; a repeat cell is the only compromise.
+  return fallback ?? { id: [building, bay, 0], cell: Math.floor(imHash([building, bay, 0], CELL_SEED) * cells) };
 }
 
 // =============================================================================
@@ -323,21 +363,25 @@ export function planStorefronts(map: GameMap, skip: ReadonlySet<number> = new Se
  */
 export function planShopWindows(map: GameMap, options: ShopWindowsOptions = {}, storefronts?: readonly Storefront[]): ShopPane[] {
   const cells = options.cells ?? 16;
-  const shopCells = options.shopCells ?? [0, cells];
   const clinicBays = options.clinicBays ?? new Set<string>();
-  const clinicCells = options.clinicCells ?? shopCells;
+  const clinicCells = options.clinicCells ?? 4;
   const panes: ShopPane[] = [];
+  // Recent shop picks on this run, and how many clinic displays it has had.
   let recent: number[] = [];
+  let clinicDisplays = 0;
   let lastRun = '';
   for (const front of storefronts ?? planStorefronts(map, options.skip)) {
     const runKey = `${front.building}:${front.runIndex}`;
     if (runKey !== lastRun) {
       recent = [];
+      // Most clinics have two displays: odd buildings open on the showroom and an
+      // exam room, even ones on the dispensary and the second exam room.
+      clinicDisplays = (front.building & 1) === 1 ? 0 : 2;
       lastRun = runKey;
     }
     if (front.spans.length === 0) continue;
     const clinic = clinicBays.has(storefrontKey(front.building, front.runIndex, front.bay));
-    // Clinics keep their lamps on all night (the optical rooms are baked lit).
+    // Clinics keep their lamps on all night (their material lights every pane).
     const lit = clinic || front.lit;
     const y = (GLASS_BOTTOM + front.glassTop) * 0.5;
     const paneHeight = front.glassTop - GLASS_BOTTOM;
@@ -351,13 +395,21 @@ export function planShopWindows(map: GameMap, options: ShopWindowsOptions = {}, 
         const display = outward > 0 ? k : sections - 1 - k;
         let pick = displays.get(display);
         if (!pick) {
-          pick = pickWindowId(front.building, front.runIndex * 256 + front.bay * 8 + display, lit, cells, recent, clinic ? clinicCells : shopCells);
+          const bayId = front.runIndex * 256 + front.bay * 8 + display;
+          if (clinic) {
+            // Clinic displays deal the rooms out in a set order, so every clinic shows its showroom first.
+            const want = CLINIC_ROOM_ORDER[clinicDisplays++ % CLINIC_ROOM_ORDER.length] % clinicCells;
+            const others = Array.from({ length: clinicCells }, (_, cell) => cell).filter((cell) => cell !== want);
+            pick = pickWindowId(front.building, bayId, lit, clinicCells, others);
+          } else {
+            pick = pickWindowId(front.building, bayId, lit, cells, recent);
+            recent.push(pick.cell);
+            if (recent.length > REPEAT_WINDOW) recent.shift();
+          }
           displays.set(display, pick);
-          recent.push(pick.cell);
-          if (recent.length > REPEAT_WINDOW) recent.shift();
         }
         const [x, z, nx, nz] = runPoint(front.run, u0 + (k + 0.5) * width, PANE_OFFSET);
-        panes.push({ x, y, z, yaw: Math.atan2(nx, nz), width, height: paneHeight, id: pick.id, lit, cell: pick.cell });
+        panes.push({ building: front.building, x, y, z, yaw: Math.atan2(nx, nz), width, height: paneHeight, id: pick.id, lit, cell: pick.cell, clinic });
       }
     }
   }

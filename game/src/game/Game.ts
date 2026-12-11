@@ -294,10 +294,11 @@ export class Game {
     // Building lights and wreaths (bulbs are Points, which take no ink).
     this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.buildingLights.group);
-    // Interior-mapped shop windows on the one-storey shop blocks (PBR, kept out of toon and ink).
+    // Interior-mapped shop windows on every painted storefront (PBR, kept out of toon and ink);
+    // it also plans the Academy Optical clinics, whose glass shows the optical rooms.
     this.shopWindows = new ShopWindows(map, VIEW_SCALE, this.world.houseSites);
-    this.scene.add(this.shopWindows.mesh);
-    this.pipeline.setEdgeExcluded(this.shopWindows.mesh, true);
+    this.scene.add(this.shopWindows.group);
+    this.pipeline.setEdgeExcluded(this.shopWindows.group, true);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;

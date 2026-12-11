@@ -100,25 +100,27 @@ describe('planOpticalClinics', () => {
 });
 
 describe('clinic windows', () => {
-  const panes = planShopWindows(map, { cells: 20, shopCells: [0, 16], clinicBays: clinicBayKeys(clinics), clinicCells: [16, 20] }, storefronts);
-  const clinicBuildings = new Set(clinics.map((clinic) => clinic.building));
+  const plain = planShopWindows(map, {}, storefronts);
+  const panes = planShopWindows(map, { clinicBays: clinicBayKeys(clinics) }, storefronts);
+  const keys = clinicBayKeys(clinics);
 
-  it('shows the optical rooms only behind clinic glass, always lit', () => {
-    const optical = panes.filter((pane) => pane.cell >= 16);
-    expect(optical.length).toBeGreaterThanOrEqual(clinics.length);
-    for (const pane of optical) {
-      expect(clinicBuildings.has(pane.id[0])).toBe(true);
+  it('flags every pane of every clinic bay, and only those, always lit', () => {
+    expect(keys.size).toBe(clinics.reduce((n, clinic) => n + clinic.bays.length, 0));
+    const flagged = panes.filter((pane) => pane.clinic);
+    for (const clinic of clinics) expect(flagged.some((pane) => pane.building === clinic.building)).toBe(true);
+    for (const pane of flagged) {
       expect(pane.lit).toBe(true);
+      expect(pane.cell).toBeLessThan(4);
     }
-    // Every clinic shows at least one optical room.
-    for (const clinic of clinics) expect(optical.some((pane) => pane.id[0] === clinic.building)).toBe(true);
+    expect(panes.length).toBe(plain.length);
   });
 
-  it('keeps every other shop on the sixteen shop cells', () => {
-    const keys = clinicBayKeys(clinics);
-    expect(keys.size).toBe(clinics.reduce((n, clinic) => n + clinic.bays.length, 0));
-    const shops = panes.filter((pane) => pane.cell < 16);
-    expect(shops.length).toBeGreaterThan(1000);
+  it('leaves the shop windows of every other building exactly as they were', () => {
+    // Next door to a clinic a shop may pick a different room: it no longer has to avoid the one the clinic bay showed.
+    const hosts = new Set(clinics.map((clinic) => clinic.building));
+    const others = panes.filter((pane) => !hosts.has(pane.building));
+    expect(others.length).toBeGreaterThan(1000);
+    expect(others).toEqual(plain.filter((pane) => !hosts.has(pane.building)));
   });
 });
 
