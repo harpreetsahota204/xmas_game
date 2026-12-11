@@ -11,6 +11,9 @@ type PointerState = {
   radius: number;
 };
 
+/** Keys that hold the handbrake / dive: S (primary) and Space (kept as an alias). */
+const DASH_KEYS: ReadonlySet<string> = new Set(['KeyS', 'Space']);
+
 export class InputController {
   private readonly keys = new Set<string>();
   private readonly pointer = new THREE.Vector2();
@@ -29,21 +32,24 @@ export class InputController {
   /** Cleanup callbacks for touch buttons bound with bindTouchKey. */
   private readonly touchUnbinders: (() => void)[] = [];
 
-  // Space is the handbrake ("dash" in the template's naming). Shift is jump
-  // and must NOT also drive dashDown, or every jump would pull the handbrake.
+  // S (or Space) is the handbrake / dive ("dash" in the template's naming).
+  // W and Shift are jump and must NOT also drive dashDown, or every jump
+  // would pull the handbrake. Driving is on the arrow keys only, since A/D
+  // throw and W/S fly and slide.
   private readonly onKeyDown = (event: KeyboardEvent) => {
     // Ignore OS key-repeat so a held key yields exactly one press edge.
     if (!event.repeat) this.pressEdges.add(event.code);
     this.keys.add(event.code);
-    if (event.code === 'Space') {
+    if (DASH_KEYS.has(event.code)) {
       this.dashDown = true;
     }
   };
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     this.keys.delete(event.code);
-    if (event.code === 'Space') {
-      this.dashDown = false;
+    if (DASH_KEYS.has(event.code)) {
+      // Still held if the other slide key is down.
+      this.dashDown = [...DASH_KEYS].some((code) => this.keys.has(code));
     }
   };
 
@@ -115,10 +121,10 @@ export class InputController {
 
   readMovement(target: THREE.Vector2): THREE.Vector2 {
     this.keyVector.set(0, 0);
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) this.keyVector.x -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) this.keyVector.x += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) this.keyVector.y -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) this.keyVector.y += 1;
+    if (this.keys.has('ArrowLeft')) this.keyVector.x -= 1;
+    if (this.keys.has('ArrowRight')) this.keyVector.x += 1;
+    if (this.keys.has('ArrowUp')) this.keyVector.y -= 1;
+    if (this.keys.has('ArrowDown')) this.keyVector.y += 1;
 
     target.copy(this.keyVector).add(this.pointer);
     if (target.lengthSq() > 1) target.normalize();

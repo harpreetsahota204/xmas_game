@@ -201,6 +201,16 @@ export interface SleighTuning {
   diveResponse: number;
   /** Magic recharged per second while grounded (gauge units/s). */
   magicRechargePerSecond: number;
+
+  // --- Santa speed: hold to go faster on the ground or in the air, paid in magic ---
+  /** Top-speed multiplier while Santa speed is on (ground top speed and flight cap alike). */
+  speedBoostFactor: number;
+  /** Acceleration multiplier while Santa speed is on, so the kick is felt at once. */
+  speedBoostAccelFactor: number;
+  /** Magic drained per second of Santa speed (gauge units/s). Full gauge = 1 / this seconds. */
+  speedBoostDrainPerSecond: number;
+  /** Magic needed to *start* Santa speed (stops flicker on a nearly empty gauge). */
+  speedBoostMinMagic: number;
   /** Recharge multiplier while the sleigh is sliding (style reward). */
   slideRechargeMultiplier: number;
 
@@ -356,6 +366,11 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   magicRechargePerSecond: 0.04, // 25 s to refill driving straight
   slideRechargeMultiplier: 2.5, // 10 s to refill while sliding
 
+  speedBoostFactor: 1.45, // ground 22 -> 32 m/s (115 km/h); flight 42 -> 61 m/s
+  speedBoostAccelFactor: 2.2,
+  speedBoostDrainPerSecond: 0.12, // ~8 s of Santa speed from a full gauge; stacks with flight's drain
+  speedBoostMinMagic: 0.05,
+
   slideAngleThreshold: deg(10),
   slideMinSpeed: 6,
   cameraVelocityWeight: 0.65,
@@ -419,6 +434,8 @@ export interface DriveIntent {
   jumpPressed: boolean;
   /** Jump button currently down. Held while airborne and descending = glide. */
   jumpHeld: boolean;
+  /** Santa speed button held: faster on the ground or in the air, draining magic (optional: off). */
+  speedHeld?: boolean;
 }
 
 /** A ground-contact collision proxy the physics layer sweeps against the world. */
@@ -647,6 +664,10 @@ export class Sleigh {
   private highFlight = false;
   private grounded = true;
   private gliding = false;
+  /** Santa speed active this frame (held, throttle forward, magic left). */
+  private speeding = false;
+  /** Santa speed ran the gauge dry: it stays off until the button is released. */
+  private speedSpent = false;
   /** Diving this substep (slide button pressed fresh in the air). */
   private diving = false;
   /** Airborne with the slide button released since takeoff: a press now dives. */
@@ -775,6 +796,11 @@ export class Sleigh {
     return !this.grounded;
   }
 
+  /** True while Santa speed is burning magic. */
+  get isSpeeding(): boolean {
+    return this.speeding;
+  }
+
   /** True while the magic glide is active. */
   get isGliding(): boolean {
     return this.gliding;
@@ -900,6 +926,8 @@ export class Sleigh {
     this.diveArmed = false;
     this.grounded = true;
     this.gliding = false;
+    this.speeding = false;
+    this.speedSpent = false;
     this.magicLevel = 1;
     this.cameraHeading = h;
 
@@ -959,6 +987,12 @@ export class Sleigh {
       this.vy = t.hopImpulse;
       this.grounded = false;
     }
+
+    // Stage 1b: Santa speed. Starts with a little magic in the gauge, runs until it is empty.
+    // Once it has run dry it needs a fresh press, so holding on an empty gauge never stutters on and off.
+    if (intent.speedHeld !== true) this.speedSpent = false;
+    const speedWanted = intent.speedHeld === true && throttle > 0 && !this.speedSpent;
+    this.speeding = speedWanted && this.magicLevel >= (this.speeding ? EPSILON : t.speedBoostMinMagic);
 
     // Stage 2: fixed-size substeps keep the hitch constraint stiff and stable at any frame rate.
     const steps = Math.max(1, Math.ceil(dt / t.substep - 1e-9));
@@ -1122,8 +1156,15 @@ export class Sleigh {
     // Stage D: vertical motion — hop/ramp ballistics or the magic glide.
     this.stepVertical(h, jumpHeld, handbrake);
 
-    // Stage E: magic recharges on the ground, faster while sliding (style reward).
-    if (this.grounded) {
+    // Stage E: Santa speed burns magic; otherwise it recharges on the ground,
+    // faster while sliding (style reward).
+    if (this.speeding) {
+      this.magicLevel = Math.max(0, this.magicLevel - t.speedBoostDrainPerSecond * h);
+      if (this.magicLevel <= 0) {
+        this.speeding = false;
+        this.speedSpent = true;
+      }
+    } else if (this.grounded) {
       const rate = t.magicRechargePerSecond * (this.isSliding ? t.slideRechargeMultiplier : 1);
       this.magicLevel = Math.min(1, this.magicLevel + rate * h);
     }
@@ -1143,14 +1184,17 @@ export class Sleigh {
     let vF = this.rvx * sinH - this.rvz * cosH;
     let vL = this.rvx * cosH + this.rvz * sinH;
 
+    const boost = this.speeding ? t.speedBoostFactor : 1;
+    const boostAccel = this.speeding ? t.speedBoostAccelFactor : 1;
     if (this.grounded) {
       // Longitudinal: choose a target speed from throttle, then approach it at the rate fitting the situation.
+      const topSpeed = t.maxSpeed * boost;
       let target = 0;
       let rate = t.coastDeceleration;
       if (throttle > 0) {
-        target = t.maxSpeed * throttle;
+        target = topSpeed * throttle;
         if (vF < 0) rate = t.brakeDeceleration;
-        else if (vF < target) rate = t.acceleration;
+        else if (vF < target) rate = t.acceleration * boostAccel;
       } else if (throttle < 0) {
         target = -t.reverseMaxSpeed * -throttle;
         if (vF > 0) rate = t.brakeDeceleration;
@@ -1158,7 +1202,7 @@ export class Sleigh {
       }
       // Above ground top speed (a boosted glide's carry), bleed off gently
       // unless braking, so the magic burst lasts down the street.
-      if (vF > t.maxSpeed && throttle >= 0) rate = t.boostCoastDeceleration;
+      if (vF > topSpeed && throttle >= 0) rate = t.boostCoastDeceleration;
       vF = approach(vF, target, rate * h);
 
       // Lateral: hooves bleed sideways velocity; most of the scrubbed speed is redirected along the nose (arcade).
@@ -1189,8 +1233,8 @@ export class Sleigh {
         // Gliding is Santa-magic flight: faster than the ground allows. On
         // landing, the ground drive bleeds the extra speed off at the gentle
         // `boostCoastDeceleration`, so a glide carries a burst of speed into the street.
-        const cap = this.gliding ? t.glideMaxSpeed : t.maxSpeed;
-        const accel = this.gliding ? t.glideAcceleration : t.acceleration * t.airThrottleFactor;
+        const cap = (this.gliding ? t.glideMaxSpeed : t.maxSpeed) * boost;
+        const accel = (this.gliding ? t.glideAcceleration : t.acceleration * t.airThrottleFactor) * boostAccel;
         if (vF < cap) vF = Math.min(cap, vF + accel * throttle * h);
       }
       this.rvx = vF * sinH + vL * cosH;

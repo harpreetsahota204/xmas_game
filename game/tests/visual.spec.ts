@@ -81,9 +81,9 @@ test('renders a nonblank interactive game canvas', async ({ page }, testInfo) =>
       await page.mouse.up();
     }
   } else {
-    await page.keyboard.down('KeyW');
+    await page.keyboard.down('ArrowUp');
     await page.waitForTimeout(450);
-    await page.keyboard.up('KeyW');
+    await page.keyboard.up('ArrowUp');
   }
 
   await expect
