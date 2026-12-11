@@ -29,12 +29,12 @@ e.g. the cottage's window panels), `dropNodes` (strip interior/glass nodes) and
 | `coal` | [Coal Pile](https://grab3d.com/models/props/coal-pile/) | ≤ 1,000 | Throwable (M2) | Procedural |
 | `rink` | [Ice Skating Rink](https://grab3d.com/models/sports/ice-skating-rink/) | ≤ 15,000 | The Forks river-rink centrepiece | Procedural |
 | `kid` | [Kid In Snowsuit](https://grab3d.com/models/characters/kid-in-snowsuit/) | ≤ 5,000 | A kid on each delivery doorstep (walk/run clips): waits, celebrates a right delivery, sulks at a wrong one | AI-assisted (Meshy auto-rig) |
-| `lamp-post` | [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) | ≤ 3,000 | Street lamps (instanced) | Procedural |
+| `lamp-post` (+ `lamp-post-lod1`) | [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) | ≤ 3,000 (LOD1 ≤ 710) | Street lamps (instanced) | Procedural |
 | `string-lights` | [Christmas Lights](https://grab3d.com/models/furniture/christmas-lights/) | ≤ 2,000 | Lights strung across streets | Procedural |
-| `xmas-tree` | [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/) | ≤ 6,000 | Decorated trees in squares | Procedural |
+| `xmas-tree` (+ `xmas-tree-lod1`) | [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/) | ≤ 6,000 (LOD1 ≤ 1,200) | Decorated trees in squares | Procedural |
 | `pine` (+ `pine-lod1`) | [Snowy Pine Tree](https://grab3d.com/models/nature/snowy-pine-tree/) | ≤ 4,000 (LOD1 ≤ 900) | Park and street-verge pines (instanced; LOD1 is the mid ring) | Procedural |
-| `snowman` | [Snowman](https://grab3d.com/models/props/snowman/) | ≤ 4,000 | Yard and park dressing | Procedural |
-| `mailbox` | [Christmas Mailbox](https://grab3d.com/models/props/christmas-mailbox/) | ≤ 3,000 | Street furniture / possible delivery target | Procedural |
+| `snowman` (+ `snowman-lod1`) | [Snowman](https://grab3d.com/models/props/snowman/) | ≤ 4,000 (LOD1 ≤ 800) | Yard and park dressing | Procedural |
+| `mailbox` (+ `mailbox-lod1`) | [Christmas Mailbox](https://grab3d.com/models/props/christmas-mailbox/) | ≤ 3,000 (LOD1 ≤ 600) | Street furniture / possible delivery target | Procedural |
 | `market-stall` | [Christmas Market Stall](https://grab3d.com/models/buildings/christmas-market-stall/) | ≤ 8,000 | Old Market Square Christmas market | Procedural |
 | `snow-drift` | [Snow Drift](https://grab3d.com/models/nature/snow-drift/) | ≤ 2,000 | Bounceable obstacles and dressing | Procedural |
 | `snow-plow` | [Snow Plow](https://grab3d.com/models/vehicles/snow-plow/) | ≤ 6,000 | Parked plows at residential kerbs (moving hazard later) | Procedural |
@@ -47,9 +47,9 @@ e.g. the cottage's window panels), `dropNodes` (strip interior/glass nodes) and
 | `ice-block` | [Ice Block](https://grab3d.com/models/nature/ice-block/) | ≤ 500 | Cut ice beside the river fishing holes | Procedural |
 | `ice-fishing-hole-kit` | [Ice Fishing Hole Kit](https://grab3d.com/models/sports/ice-fishing-hole-kit/) | ≤ 1,500 | Ice-fishing spots on the frozen river | Procedural |
 | `hay-bale` | [Snowy Hay Bale](https://grab3d.com/models/props/snowy-hay-bale/) | ≤ 1,500 | Hay at the reindeer stable | Procedural |
-| `snowmobile` | [Snowmobile](https://grab3d.com/models/vehicles/snowmobile/) | ≤ 2,700 | Parked at residential kerbs | Procedural |
-| `nutcracker` | [Realistic Nutcracker](https://grab3d.com/models/toys/realistic-nutcracker/) | ≤ 6,000 | Guards flanking the Old Market Square tree | AI-assisted |
-| `realistic-snowman` | [Realistic Snowman](https://grab3d.com/models/props/realistic-snowman/) | ≤ 5,000 | Park snowmen | AI-assisted |
+| `snowmobile` (+ `snowmobile-lod1`) | [Snowmobile](https://grab3d.com/models/vehicles/snowmobile/) | ≤ 2,700 (LOD1 ≤ 600) | Parked at residential kerbs | Procedural |
+| `nutcracker` (+ `nutcracker-lod1`) | [Realistic Nutcracker](https://grab3d.com/models/toys/realistic-nutcracker/) | ≤ 6,000 (LOD1 ≤ 1,000) | Guards flanking the Old Market Square tree | AI-assisted |
+| `realistic-snowman` (+ `realistic-snowman-lod1`) | [Realistic Snowman](https://grab3d.com/models/props/realistic-snowman/) | ≤ 5,000 (LOD1 ≤ 1,600) | Park snowmen | AI-assisted |
 | `display-sleigh` | [Realistic Santa Sleigh](https://grab3d.com/models/vehicles/realistic-santa-sleigh/) | ≤ 10,000 | Display sleigh at the stable | AI-assisted |
 | `yeti` (+ `yeti-lod1`) | [Yeti (rigged)](https://grab3d.com/models/creatures/yeti/) | ≤ 10,000 (LOD1 ≤ 4,000) | Yetis walking park loops (walk clip); LOD1 is posed and baked at load into the snowmobile riders | AI-assisted (Meshy auto-rig) |
 | `workshop-santa` | [Santa Claus Workshop (rigged)](https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb) | ≤ 8,000 | Mall Santa strolling round the Old Market Square tree (walk clip); also posed and baked at load onto a snowmobile, sooted, as Bad Santa | AI-assisted (Meshy image-to-3D + auto-rig) |
