@@ -185,6 +185,19 @@ describe('BadSantaChase', () => {
     expect(chase.phase).toBe('chasing');
   });
 
+  it('closes faster than the sleigh for a few seconds after it lands, then cruises', () => {
+    const chase = arrived(25);
+    let z = 0;
+    run(chase, 5, () => target(0, (z -= 40 * DT), 20)); // fly off, then land and drive on at full speed
+    run(chase, 0.1, () => target(0, (z -= MAX * DT), 0));
+    expect(chase.speed).toBeGreaterThan(MAX); // a shortcut: arrives at boost speed
+    const gapBefore = Math.hypot(chase.x, chase.z - z);
+    run(chase, 2, () => target(0, (z -= MAX * DT), 0));
+    expect(Math.hypot(chase.x, chase.z - z)).toBeLessThan(gapBefore - 8);
+    run(chase, T.landingBoostSeconds, () => target(0, (z -= MAX * DT), 0));
+    expect(chase.speed).toBeLessThanOrEqual(MAX + 1e-6);
+  });
+
   it('has a fix on a landing spot even behind a wall, then needs to see it', () => {
     let visible = true;
     const chase = arrived(22, undefined, () => visible);
