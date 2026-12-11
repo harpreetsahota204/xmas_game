@@ -117,6 +117,15 @@
       "origin": "procedural",
       "aiContent": false,
       "targetTriangles": 3000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 700,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 512,
       "use": "Street lamps (instanced)"
     },
@@ -139,6 +148,15 @@
       "origin": "procedural",
       "aiContent": false,
       "targetTriangles": 6000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1200,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 512,
       "use": "Decorated trees in squares"
     },
@@ -170,6 +188,15 @@
       "origin": "procedural",
       "aiContent": false,
       "targetTriangles": 4000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 800,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 512,
       "use": "Yard and park dressing"
     },
@@ -181,6 +208,15 @@
       "origin": "procedural",
       "aiContent": false,
       "targetTriangles": 3000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 600,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 512,
       "use": "Street furniture / possible delivery target"
     },
@@ -361,6 +397,15 @@
       "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender)",
       "aiContent": true,
       "targetTriangles": 6000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1000,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 1024,
       "use": "Giant nutcracker statues flanking the Old Market Square tree",
       "simplifyError": 0.05
@@ -373,6 +418,14 @@
       "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender)",
       "aiContent": true,
       "targetTriangles": 5000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1400,
+          "textureSize": 256,
+          "simplifyError": 0.1
+        }
+      ],
       "textureSize": 512,
       "use": "Park snowmen (instanced)",
       "simplifyError": 0.05
@@ -397,6 +450,15 @@
       "origin": "procedural",
       "aiContent": false,
       "targetTriangles": 2500,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 600,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
       "textureSize": 512,
       "use": "Parked snowmobiles at residential kerbs (instanced)",
       "simplifyError": 0.06,

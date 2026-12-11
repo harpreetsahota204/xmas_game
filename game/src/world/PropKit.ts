@@ -105,7 +105,18 @@ export const PROP_IDS: readonly PropId[] = [
 ];
 
 /** Props that ship a coarser `<id>-lod1.glb` for the mid-distance ring. */
-const LOD1_IDS: readonly PropId[] = ['elf-cottage', 'pine'];
+const LOD1_IDS: readonly PropId[] = [
+  'elf-cottage',
+  'pine',
+  // Street and yard figures (playtest: they popped from proxy blob to full detail too close).
+  'lamp-post',
+  'xmas-tree',
+  'snowman',
+  'realistic-snowman',
+  'nutcracker',
+  'mailbox',
+  'snowmobile',
+];
 
 /** How a part is shaded; drives LOD and ink decisions in StreetDressing. */
 export type PropPartKind =
@@ -464,7 +475,7 @@ function createWallTintMaterial(map: THREE.Texture | null, useWallAttribute: boo
         '#include <common>',
         `#include <common>
         varying vec3 vWallTint;
-        ${useWallAttribute ? 'attribute float aWall;\nvarying float vWall;' : ''}`,
+        ${useWallAttribute ? 'attribute float aWall;\nvarying float vWall;' : 'attribute float aBody;\nvarying float vBody;'}`,
       )
       // Own colour handling: vertex colours as usual, but the instance
       // colour is routed to vWallTint instead of multiplying everything.
@@ -481,7 +492,7 @@ function createWallTintMaterial(map: THREE.Texture | null, useWallAttribute: boo
         #else
           vWallTint = vec3( 0.0 );
         #endif
-        ${useWallAttribute ? 'vWall = aWall;' : ''}`,
+        ${useWallAttribute ? 'vWall = aWall;' : 'vBody = aBody;'}`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -489,7 +500,7 @@ function createWallTintMaterial(map: THREE.Texture | null, useWallAttribute: boo
         `#include <common>
         uniform float uWallLuma;
         varying vec3 vWallTint;
-        ${useWallAttribute ? 'varying float vWall;' : ''}`,
+        ${useWallAttribute ? 'varying float vWall;' : 'varying float vBody;'}`,
       )
       .replace(
         '#include <color_fragment>',
@@ -497,14 +508,14 @@ function createWallTintMaterial(map: THREE.Texture | null, useWallAttribute: boo
         if ( vWallTint.r + vWallTint.g + vWallTint.b > 0.0 ) {
           ${useWallAttribute
             ? 'float wall = vWall;'
-            : 'float wall = smoothstep( 0.012, 0.04, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) );'}
+            : 'float wall = vBody * smoothstep( 0.012, 0.04, diffuseColor.g - max( diffuseColor.r, diffuseColor.b ) );'}
           float luma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
           vec3 paint = vWallTint * clamp( luma / uWallLuma, 0.35, 1.6 );
           diffuseColor.rgb = mix( diffuseColor.rgb, paint, wall );
         }`,
       );
   };
-  material.customProgramCacheKey = () => (useWallAttribute ? 'wall-tint-attr-v1' : 'wall-tint-tex-v1');
+  material.customProgramCacheKey = () => (useWallAttribute ? 'wall-tint-attr-v1' : 'wall-tint-tex-v2');
   return material;
 }
 
@@ -569,6 +580,73 @@ function createWindowGlowMaterial(): THREE.MeshBasicMaterial {
  * Swaps the cottage's textured parts and gable proxy onto wall-tint
  * materials, and its glow parts onto the window-glow material.
  */
+/**
+ * Per-vertex 1 on the house body, 0 on small detached pieces. The texture
+ * test for "wall" is "green", and the little pines flanking the porch are
+ * green too (playtest: they were repainted beige/red/yellow with the walls).
+ * Pieces are found by connectivity, with vertices split at UV seams welded
+ * by position; a piece counts as body when it spans at least
+ * BODY_PIECE_SHARE of the model's height or of its smaller footprint side.
+ */
+const BODY_PIECE_SHARE = 0.35;
+
+function houseBodyMask(geometry: THREE.BufferGeometry): Float32Array {
+  const position = geometry.getAttribute('position');
+  const count = position.count;
+  const parent = Int32Array.from({ length: count }, (_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[ra] = rb;
+  };
+  const welded = new Map<string, number>();
+  for (let i = 0; i < count; i++) {
+    const key = `${Math.round(position.getX(i) * 1000)},${Math.round(position.getY(i) * 1000)},${Math.round(position.getZ(i) * 1000)}`;
+    const other = welded.get(key);
+    if (other === undefined) welded.set(key, i);
+    else union(i, other);
+  }
+  const index = geometry.index;
+  const corners = index ? index.count : count;
+  for (let t = 0; t + 2 < corners; t += 3) {
+    const a = index ? index.getX(t) : t;
+    union(a, index ? index.getX(t + 1) : t + 1);
+    union(a, index ? index.getX(t + 2) : t + 2);
+  }
+  // Bounds per piece (min x, y, z, max x, y, z) and of the whole model.
+  const bounds = new Map<number, number[]>();
+  const all = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < count; i++) {
+    const root = find(i);
+    let box = bounds.get(root);
+    if (!box) bounds.set(root, (box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]));
+    for (let k = 0; k < 3; k++) {
+      const v = position.getComponent(i, k);
+      box[k] = Math.min(box[k], v);
+      box[k + 3] = Math.max(box[k + 3], v);
+      all[k] = Math.min(all[k], v);
+      all[k + 3] = Math.max(all[k + 3], v);
+    }
+  }
+  const minHeight = (all[4] - all[1]) * BODY_PIECE_SHARE;
+  const minSpan = Math.min(all[3] - all[0], all[5] - all[2]) * BODY_PIECE_SHARE;
+  const body = new Map<number, number>();
+  for (const [root, box] of bounds) {
+    const isBody = box[4] - box[1] >= minHeight || Math.max(box[3] - box[0], box[5] - box[2]) >= minSpan;
+    body.set(root, isBody ? 1 : 0);
+  }
+  const mask = new Float32Array(count);
+  for (let i = 0; i < count; i++) mask[i] = body.get(find(i)) ?? 1;
+  return mask;
+}
+
 function withWallTint(model: PropModel): PropModel {
   const windowGlow = createWindowGlowMaterial();
   const swap = (parts: readonly PropPart[]): PropPart[] =>
@@ -577,6 +655,7 @@ function withWallTint(model: PropModel): PropModel {
       if (part.kind !== 'textured' || !(part.material instanceof THREE.MeshStandardMaterial)) return part;
       const material = createWallTintMaterial(part.material.map, false);
       part.material.dispose(); // the map lives on in the tint material
+      part.geometry.setAttribute('aBody', new THREE.BufferAttribute(houseBodyMask(part.geometry), 1));
       return { ...part, material, tintable: true };
     });
   const proxy = model.proxy && model.proxy.geometry.getAttribute('aWall')

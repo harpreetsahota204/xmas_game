@@ -17,11 +17,13 @@ import { toonifyScene } from '../render/ToonMaterials';
  */
 
 /** Models to show, in display order; ids match assets/models.manifest.json. */
-const MODEL_IDS = [
+const DEFAULT_MODEL_IDS = [
   'santa', 'sleigh', 'rudolph', 'kid', 'sack', 'gift',
   'coal', 'lamp-post', 'string-lights', 'xmas-tree', 'pine', 'snowman',
   'mailbox', 'market-stall', 'snow-drift', 'snow-plow', 'ice-star', 'rink',
 ];
+/** `?ids=a,b-lod1` previews just those files (e.g. a model beside its lod1). */
+const MODEL_IDS = new URLSearchParams(location.search).get('ids')?.split(',').filter(Boolean) ?? DEFAULT_MODEL_IDS;
 /** Every model is normalized to this height (m) so they read side by side. */
 const DISPLAY_HEIGHT = 2;
 /** Grid spacing between models (m) and models per row. */

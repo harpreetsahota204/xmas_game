@@ -83,6 +83,18 @@ const PROP_VIEW_DISTANCE = 680;
  * and there are hundreds of them since the playtest asked for more.
  */
 const FIGURE_POOL_RADIUS = 260;
+/**
+ * Figure LOD rings: full detail for the nearest FIGURE_NEAR_COUNT within
+ * FIGURE_NEAR_RADIUS m, the ~1k-triangle lod1 for the next FIGURE_MID_COUNT
+ * within FIGURE_MID_RADIUS m, proxies only beyond (a few pixels). Overflow
+ * from the near slots lands in lod1, and the mid count exceeds the figures
+ * normally in range, so a close figure is never a proxy (playtest: blobs
+ * popping to detail right next to the sleigh).
+ */
+const FIGURE_NEAR_COUNT = 3;
+const FIGURE_NEAR_RADIUS = 35;
+const FIGURE_MID_COUNT = 40;
+const FIGURE_MID_RADIUS = 150;
 /** Street furniture chunks hide beyond this (m): a 4.5 m post is ~10 px and half-fogged there. */
 const DETAIL_VIEW_DISTANCE = 400;
 /** Light pools fade into fog early; beyond this they'd only add faint discs on grey. */
@@ -247,15 +259,16 @@ const RINK_RESERVED_RADIUS = 22;
 /**
  * Cottage LOD rings. Full detail (~4.6k tris, shadows) for the nearest 3
  * within 45 m — the houses beside the sleigh;
- * the ~1.3k-tri mid model for the next 10 within 95 m (no shadow pass:
- * mid houses are ≥ 1 block away, where the moon shadow is a few pixels);
+ * the ~1.3k-tri mid model for the next 30 within 160 m (no shadow pass:
+ * mid houses are ≥ 1 block away, where the moon shadow is a few pixels;
+ * playtest: 10 within 95 m left gable blobs popping in down the street);
  * the 16-tri gable proxy beyond, out to COTTAGE_POOL_RADIUS, its lit
  * windows (un-inked) only within COTTAGE_WINDOW_RADIUS.
  */
 const COTTAGE_NEAR_COUNT = 3;
 const COTTAGE_NEAR_RADIUS = 45;
-const COTTAGE_MID_COUNT = 10;
-const COTTAGE_MID_RADIUS = 95;
+const COTTAGE_MID_COUNT = 30;
+const COTTAGE_MID_RADIUS = 160;
 
 // ---- The Forks: Santa's stable corner + ice fishing on the river -----------
 
@@ -721,7 +734,7 @@ export class StreetDressing {
     // triangles, are the tighter budget. Pooled far meshes span the map, so
     // they never cull against the moon's shadow camera: they cast no shadow.
     const near = (count: number): number => Math.max(1, Math.round(count * this.viewScale));
-    const lamps = addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: near(10), nearRadius: 45 * this.viewScale, detail: true });
+    const lamps = addLayer(models['lamp-post'], plan.lamps, { castShadow: true, nearCount: near(10), nearRadius: 45 * this.viewScale, midCount: near(40), midRadius: 140 * this.viewScale, midCastShadow: false, detail: true });
     // Pines: 4k-tri model with shadows for the nearest few, the 900-tri lod1
     // (no shadow) a block out, lathe proxies beyond. Far proxies skip the
     // shadow pass and share one pooled mesh re-packed around the sleigh:
@@ -730,8 +743,8 @@ export class StreetDressing {
       castShadow: true,
       nearCount: near(4),
       nearRadius: 35 * this.viewScale,
-      midCount: near(10),
-      midRadius: 100 * this.viewScale,
+      midCount: near(FIGURE_MID_COUNT),
+      midRadius: FIGURE_MID_RADIUS * this.viewScale,
       midCastShadow: false,
       farCastShadow: false,
       pooled: true,
@@ -739,8 +752,8 @@ export class StreetDressing {
       detail: false,
     });
     const drifts = addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
-    const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
-    const mailboxes = addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, detail: true });
+    const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
+    const mailboxes = addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, midCount: near(12), midRadius: 120 * this.viewScale, midCastShadow: false, detail: true });
     addLayer(models['xmas-tree'], [plan.marketTree], { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
     // Stalls (7.6k tris each) skip the shadow pass: at night their moon
     // shadow is invisible under the warm market light anyway. With the
@@ -779,13 +792,11 @@ export class StreetDressing {
     addLayer(models['reindeer-stable'], plan.stables, { castShadow: true, farCastShadow: false, nearCount: near(2), nearRadius: 90 * this.viewScale, detail: false, pooled: true });
     addLayer(models['display-sleigh'], plan.displaySleighs, { castShadow: false, nearCount: near(2), nearRadius: 70 * this.viewScale, detail: true, pooled: true });
     const hay = addLayer(models['hay-bale'], plan.hayBales, { castShadow: false, nearCount: near(6), nearRadius: 60 * this.viewScale, detail: true, pooled: true });
-    // Mostly 2 m yard and kerbside guards now (a few giants at the markets): full detail
-    // only close by and no shadows, like the snowmen (4 shadowed out to 90 m cost ~70k tris).
-    const nutcrackers = addLayer(models.nutcracker, plan.nutcrackers, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: false, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
+    // Mostly 2 m yard and kerbside guards now (a few giants at the markets): no
+    // shadows, like the snowmen (4 shadowed out to 90 m cost ~70k tris).
+    const nutcrackers = addLayer(models.nutcracker, plan.nutcrackers, { castShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: false, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const signposts = addLayer(models['north-pole-signpost'], plan.signposts, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 50 * this.viewScale, detail: true, pooled: true });
-    // Yard + kerb trees are common now: the nearest few at full detail, or the
-    // cone proxies show at 10 m.
-    const trees = addLayer(models['xmas-tree'], plan.xmasTrees, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 45 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
+    const trees = addLayer(models['xmas-tree'], plan.xmasTrees, { castShadow: true, farCastShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const sacks = addLayer(models.sack, plan.sacks, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
     // River camps: a handful of light props, full detail within the detail range.
     addLayer(models['ice-fishing-hole-kit'], plan.fishingKits, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
@@ -798,8 +809,8 @@ export class StreetDressing {
     // Realistic snowmen and parked vehicles: dozens spread over the map, so
     // near-detail slots + box/lathe proxies like the other street furniture.
     // Pooled: their far proxies share one mesh map-wide (see LayerOptions.pooled).
-    const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(3), nearRadius: 45 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS, farGlowInk: false });
-    const snowmobiles = addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
+    const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS, farGlowInk: false });
+    const snowmobiles = addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, midCount: near(12), midRadius: 120 * this.viewScale, midCastShadow: false, detail: true, pooled: true, farGlowInk: false });
     addLayer(models['snow-plow'], plan.plows, { castShadow: false, nearCount: near(2), nearRadius: 50 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
 
     // --- Breakable props (see BreakableProps): radius/height in each model's own units ---
