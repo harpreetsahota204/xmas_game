@@ -720,7 +720,8 @@ export class Game {
       return;
     }
     const result = this.run.deliver(item, house.household, this.sleigh.magic);
-    this.sleigh.adjustMagic(result.spiritDelta);
+    if (result.spiritDelta < 0) this.loseSpirit(-result.spiritDelta);
+    else this.sleigh.adjustMagic(result.spiritDelta);
     this.route.markDelivered(house);
     this.kids.react(house, result.correct);
     // Delivery feedback always shows (it is the core loop), and resets the
@@ -759,6 +760,13 @@ export class Game {
     this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
   }
 
+  /** Takes `amount` (0..1) of Christmas Spirit and shows what was actually lost on the meter. */
+  private loseSpirit(amount: number): void {
+    const before = this.sleigh.magic;
+    this.sleigh.adjustMagic(-amount);
+    this.hud.showSpiritLoss(before - this.sleigh.magic);
+  }
+
   /** The sleigh as the chase sees it (refreshed in place). */
   private refreshChaseTarget(): ChaseTarget {
     const target = this.chaseTarget;
@@ -773,7 +781,7 @@ export class Game {
   /**
    * Steps Bad Santa's chase and applies its events: a catch (speed loss,
    * a thud, stolen Spirit, combo back to x1), a snowball hit (Spirit knocked
-   * out, a jolt) and the arrival / spotted / lost-him banners.
+   * out, a jolt) and the arrival / spotted / regroup / lost-him banners.
    */
   private updateBadSanta(delta: number): void {
     const target = this.refreshChaseTarget();
@@ -787,16 +795,18 @@ export class Game {
       this.sleigh.applySpeedLoss(t.catchSpeedLoss, dx / length, dz / length);
       this.chaseCamera.addTrauma(t.catchTrauma);
       this.sfx.bounce(0.9, false);
-      this.sleigh.adjustMagic(-t.spiritSteal);
+      this.loseSpirit(t.spiritSteal);
       this.run.combo = 0;
       this.announce('BAD SANTA stole your Spirit!');
     } else if (event === 'hit') {
       this.chaseCamera.addTrauma(t.hitTrauma);
       this.sfx.bounce(0.5, false);
-      this.sleigh.adjustMagic(-t.hitSpiritSteal);
+      this.loseSpirit(t.hitSpiritSteal);
       if (this.elapsed >= this.nextAnnounceAt) this.announce('SNOWBALL!');
     } else if (event === 'arrived') {
       this.onBadSantaArrive();
+    } else if (event === 'regrouped') {
+      this.announce("He's on you!");
     } else if (event === 'spotted') {
       if (this.elapsed >= this.nextAnnounceAt) this.announce('SPOTTED!');
     } else if (event === 'escaped') {
