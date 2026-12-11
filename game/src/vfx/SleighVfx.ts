@@ -110,6 +110,8 @@ class ParticlePool {
     this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false; // particles span the whole view; bounds change every frame
     this.mesh.castShadow = false;
+    // Hidden while empty: an unculled InstancedMesh costs a draw call (two with ink) even when every slot is dead.
+    this.mesh.visible = false;
     this.position = new Float32Array(n * 3);
     this.velocity = new Float32Array(n * 3);
     this.rotation = new Float32Array(n * 3);
@@ -143,6 +145,7 @@ class ParticlePool {
     this.spin[i3 + 1] = (random() - 0.5) * 8;
     this.spin[i3 + 2] = (random() - 0.5) * 8;
     if (this.life[i] < 0) this.alive += 1;
+    this.mesh.visible = true;
     this.age[i] = 0;
     this.life[i] = life;
     this.size[i] = size;
@@ -157,7 +160,10 @@ class ParticlePool {
    * @param view - Camera orientation, for billboard pools.
    */
   update(dt: number, view: THREE.Quaternion): void {
-    if (this.alive === 0) return;
+    if (this.alive === 0) {
+      this.mesh.visible = false;
+      return;
+    }
     const { gravity, drag, sizeCurve, groundBounce, billboard } = this.options;
     const [s0, s1, s2] = sizeCurve;
     const damping = Math.exp(-drag * dt);
@@ -212,6 +218,7 @@ class ParticlePool {
     }
     this.alive = 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.visible = false;
   }
 
   /** Live particle count (diagnostics). */
