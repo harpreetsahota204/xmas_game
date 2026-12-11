@@ -78,6 +78,24 @@ export function ignorePointLights(material: THREE.Material): void {
 }
 
 /**
+ * Clamp a material's final linear colour per channel, keeping its hue
+ * (scales by the brightest channel). Runs before the composer's tone
+ * mapping, so the cap is in the same HDR units as the bloom threshold.
+ */
+export function capBrightness(material: THREE.Material, cap: number): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBrightnessCap = { value: cap };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float uBrightnessCap;\nvoid main() {')
+      .replace(
+        '#include <dithering_fragment>',
+        '#include <dithering_fragment>\n  gl_FragColor.rgb *= min(1.0, uBrightnessCap / max(1e-4, max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b))));',
+      );
+  };
+  material.customProgramCacheKey = () => `brightness-cap-${cap}`;
+}
+
+/**
  * Replaces every `MeshStandardMaterial` under `root` with an equivalent
  * cel-shaded `MeshToonMaterial`.
  *

@@ -1367,3 +1367,83 @@ kbd {
     font-size: 0.92rem;
   }
 }
+
+/* ===== Phone fit-and-finish (premium pass) ===== */
+
+/* The phone clock badge is 52 px: at the desktop 1rem the time ran into the bauble ring. */
+@media (pointer: coarse), (max-width: 760px) {
+  #clock-value {
+    font-size: 0.8rem;
+  }
+}
+
+/* Landscape phones (short and touch-first): they had no touch controls at all, and the
+   keyboard hint printed over the OSM attribution. Thumbs own the bottom corners here, so
+   the stick takes bottom-left and the action cluster bottom-right; the Spirit meter and
+   the pursuit badge stack under the clock, and the minimap sits under the score with the
+   street name beside it (a row, so the column stays short enough for a 320 px-tall
+   phone). The J/K plates and keyboard hint give way to the touch keys; the attribution
+   and the now-playing card take the free bottom-centre, clear of the score and minimap. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  #touch-controls {
+    display: flex;
+    bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px));
+  }
+
+  #touch-stick {
+    width: 112px;
+  }
+
+  .hud-bc,
+  #controls-hint {
+    display: none;
+  }
+
+  .hud-bl {
+    bottom: auto;
+    top: max(76px, calc(env(safe-area-inset-top) + 64px));
+  }
+
+  .pursuit {
+    top: max(142px, calc(env(safe-area-inset-top) + 130px));
+    left: var(--edge);
+  }
+
+  .hud-br {
+    bottom: auto;
+    top: max(90px, calc(env(safe-area-inset-top) + 78px));
+  }
+
+  .map-cluster {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .minimap {
+    width: 80px;
+  }
+
+  .street-name {
+    max-width: 130px;
+    font-size: 0.75rem;
+  }
+
+  #map-attribution,
+  #now-playing {
+    left: 0;
+    right: 0;
+    width: fit-content;
+    margin: 0 auto;
+  }
+
+  #map-attribution {
+    bottom: max(4px, env(safe-area-inset-bottom));
+  }
+
+  #now-playing {
+    top: auto;
+    bottom: max(24px, calc(env(safe-area-inset-bottom) + 20px));
+    max-width: min(300px, 46vw);
+  }
+}
