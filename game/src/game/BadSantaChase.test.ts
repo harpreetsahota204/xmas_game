@@ -67,9 +67,11 @@ describe('BadSantaChase', () => {
   it('is lost after loseSeconds out of sight, and comes back after the cooldown', () => {
     let visible = true;
     const chase = arrived(3, undefined, () => visible);
-    run(chase, T.dispatchSeconds + 0.5, () => target(0, 0, 5)); // airborne: no catch
+    // Driving away at full speed on the ground: out of reach.
+    let z = 0;
+    run(chase, T.dispatchSeconds + 0.5, () => target(0, (z -= MAX * DT), 0));
     visible = false;
-    const events = run(chase, T.loseSeconds + 0.5, () => target(0, 0, 5));
+    const events = run(chase, T.loseSeconds + 0.5, () => target(0, (z -= MAX * DT), 0));
     expect(events).toEqual(['lost-sight', 'escaped']);
     run(chase, T.leaveSeconds + 0.1, () => target(0, -500));
     expect(chase.phase).toBe('idle');
@@ -166,6 +168,54 @@ describe('BadSantaChase', () => {
       if (chase.phase !== 'chasing' && chase.phase !== 'searching') break;
     }
     expect(crossedInside).toBe(false);
+  });
+
+  it('cuts through to 35–50 m behind when the sleigh lands far ahead of him', () => {
+    const chase = arrived(21);
+    // Fly off along -z at 40 m/s, 20 m up, for 5 s (well over 70 m ahead of him), then land.
+    let z = 0;
+    run(chase, 5, () => target(0, (z -= 40 * DT), 20));
+    const ahead = Math.hypot(chase.x, chase.z - z);
+    expect(ahead).toBeGreaterThan(T.regroupDistance);
+    const events = run(chase, 0.1, () => target(0, z, 0));
+    expect(events).toContain('regrouped');
+    const d = Math.hypot(chase.x, chase.z - z);
+    expect(d).toBeGreaterThanOrEqual(T.regroupMin);
+    expect(d).toBeLessThanOrEqual(T.regroupMax);
+    expect(chase.phase).toBe('chasing');
+  });
+
+  it('has a fix on a landing spot even behind a wall, then needs to see it', () => {
+    let visible = true;
+    const chase = arrived(22, undefined, () => visible);
+    run(chase, T.dispatchSeconds + 0.5, () => target(0, -20, 6)); // hovering in view
+    visible = false;
+    run(chase, 0.5, () => target(0, -20, 6));
+    expect(chase.phase).toBe('searching');
+    // Lands out of sight, near him: no shortcut, but he knows where it came down.
+    expect(run(chase, 0.1, () => target(0, -20, 0))).toEqual(['spotted']);
+    // Then drives off at full speed (out of reach), still unseen.
+    let z = -20;
+    expect(run(chase, T.landingTrackSeconds - 0.3, () => target(0, (z -= MAX * DT), 0))).toEqual([]);
+    expect(run(chase, 0.6, () => target(0, (z -= MAX * DT), 0))).toContain('lost-sight');
+  });
+
+  it('cannot be lost from the sky: a long glide out of range ends in a regroup on landing', () => {
+    const chase = arrived(24);
+    let z = 0;
+    // 300 m+ away and 15 m up for longer than loseSeconds: searching, never lost.
+    const events = run(chase, T.loseSeconds + 6, () => target(0, (z -= 40 * DT), 15));
+    expect(events).toContain('lost-sight');
+    expect(events).not.toContain('escaped');
+    expect(chase.phase).toBe('searching');
+    expect(run(chase, 0.1, () => target(0, z, 0))).toContain('regrouped');
+  });
+
+  it('does not count a hop as a landing', () => {
+    const chase = arrived(23);
+    let z = 0;
+    run(chase, 3, () => target(0, (z -= 40 * DT), 1.5)); // skimming under throwMinAltitude
+    expect(run(chase, 0.1, () => target(0, z, 0))).not.toContain('regrouped');
   });
 
   it('reset clears the chase and brings him back firstChaseDelay s in', () => {

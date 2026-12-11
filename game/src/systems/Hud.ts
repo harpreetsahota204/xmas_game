@@ -100,6 +100,9 @@ export class Hud {
   private readonly loadingScreen = this.getElement('#loading-screen');
   private readonly pauseScreen = this.getElement('#pause-screen');
   private readonly resultsScreen = this.getElement('#results-screen');
+  private readonly spiritLoss = this.getElement('#spirit-loss');
+  /** Clears the Spirit-loss flash once it has played (reduced motion has no animationend). */
+  private spiritLossTimer = 0;
   private readonly pursuit = this.getElement('#pursuit');
   private readonly pursuitLabel = this.getElement('#pursuit-label');
   private readonly pursuitFill = this.getElement('#pursuit-fill');
@@ -172,6 +175,28 @@ export class Hud {
   }
 
   /** Shows an alarm banner (Bad Santa's arrival and theft) in the loud delivery-sin style. */
+  /**
+   * Spirit knocked out: the meter jolts and flashes red and the amount
+   * floats up off it ("-20%"), so the loss is felt, not just a shorter bar.
+   *
+   * @param amount - Spirit actually lost (0..1 of the full bar).
+   */
+  showSpiritLoss(amount: number): void {
+    const percent = Math.round(amount * 100);
+    this.spiritLoss.textContent = percent > 0 ? `\u2212${percent}%` : '';
+    // Restart both animations even mid-play: drop the classes, force a reflow, re-add.
+    this.spiritMeter.classList.remove('hurt');
+    this.spiritLoss.classList.remove('show');
+    void this.spiritMeter.offsetWidth;
+    this.spiritMeter.classList.add('hurt');
+    this.spiritLoss.classList.add('show');
+    window.clearTimeout(this.spiritLossTimer);
+    this.spiritLossTimer = window.setTimeout(() => {
+      this.spiritMeter.classList.remove('hurt');
+      this.spiritLoss.classList.remove('show');
+    }, 1200);
+  }
+
   /**
    * Bad Santa's pursuit badge: hidden when he's away, red "He sees you"
    * while he has eyes on the sleigh, amber "Stay hidden" with a bar filling

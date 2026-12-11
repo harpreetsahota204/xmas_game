@@ -24,9 +24,16 @@
  *   arrives he knows where you are regardless.
  * - **searching**: drives to where he last saw the sleigh, plus where it was
  *   heading. Seeing it again resumes the chase; `loseSeconds` unseen in a row
- *   and you've lost him.
+ *   on the ground and you've lost him (time in the air doesn't count).
  * - **leaving**: peels away for `leaveSeconds` (after a catch, losing him,
  *   or `maxChaseSeconds`), then gone.
+ *
+ * Landing after a flight (at least `throwMinAltitude` up) during a chase
+ * gives him a fix on the sleigh for `landingTrackSeconds` (he watched it
+ * come down), and if he is more than `regroupDistance` m away he cuts
+ * through and reappears `regroupMin`–`regroupMax` m behind it (playtest:
+ * "make sure he is on to us quickly once we land"). Flying buys a breather,
+ * not an escape; losing him happens on the ground.
  */
 
 /** Every tunable in one place (defaults: {@link BAD_SANTA_TUNING}). */
@@ -41,6 +48,11 @@ export interface BadSantaTuning {
   spawnSpread: number;
   /** Seconds after arriving that he knows where the sleigh is without seeing it. */
   dispatchSeconds: number;
+  /** After the sleigh lands from a flight: seconds he knows where it is, and the regroup rule (see module doc). */
+  landingTrackSeconds: number;
+  regroupDistance: number;
+  regroupMin: number;
+  regroupMax: number;
   /** Chase speed as a share of the sleigh's top ground speed. */
   speedFraction: number;
   /**
@@ -61,7 +73,7 @@ export interface BadSantaTuning {
   /** His eye height (m) for sightlines, and how often (s) he looks. */
   eyeHeight: number;
   sightInterval: number;
-  /** Unseen this long (s) in a row and he has lost you. */
+  /** Unseen this long (s) in a row, on the ground, and he has lost you. */
   loseSeconds: number;
   /** Searching: speed share, and how far ahead (s) of the last sighting he guesses you went. */
   searchSpeedFraction: number;
@@ -103,6 +115,10 @@ export const BAD_SANTA_TUNING: BadSantaTuning = {
   spawnMax: 80,
   spawnSpread: 0.6,
   dispatchSeconds: 3,
+  landingTrackSeconds: 2.5,
+  regroupDistance: 70,
+  regroupMin: 35,
+  regroupMax: 50,
   speedFraction: 0.92,
   rubberBandStart: 30,
   rubberBandEnd: 90,
@@ -121,7 +137,7 @@ export const BAD_SANTA_TUNING: BadSantaTuning = {
   catchRadius: 2.5,
   catchMaxAltitude: 2,
   catchSpeedLoss: 0.2,
-  spiritSteal: 0.12,
+  spiritSteal: 0.2, // playtest: a catch must sting (coal-to-nice costs 0.35)
   catchTrauma: 0.45,
   throwMinAltitude: 2.5,
   throwRange: 45,
@@ -143,10 +159,20 @@ export type BadSantaPhase = 'idle' | 'chasing' | 'searching' | 'leaving';
 
 /**
  * What happened this update (Game applies the effects): he arrived, saw the
- * sleigh again, lost sight of it, caught it, hit it with a snowball, was
- * lost, gave up, or finished leaving.
+ * sleigh again, lost sight of it, cut through to catch up after a landing,
+ * caught it, hit it with a snowball, was lost, gave up, or finished leaving.
  */
-export type BadSantaEvent = 'none' | 'arrived' | 'spotted' | 'lost-sight' | 'caught' | 'hit' | 'escaped' | 'timeout' | 'gone';
+export type BadSantaEvent =
+  | 'none'
+  | 'arrived'
+  | 'spotted'
+  | 'lost-sight'
+  | 'regrouped'
+  | 'caught'
+  | 'hit'
+  | 'escaped'
+  | 'timeout'
+  | 'gone';
 
 /** The sleigh as the chase sees it. */
 export interface ChaseTarget {
@@ -229,6 +255,10 @@ export class BadSantaChase {
   private lastAltitude = 0;
   private sightTimer = 0;
   private sees = false;
+  /** Seconds left in which he knows where the sleigh is without seeing it (arrival dispatch, landing fix). */
+  private trackLeft = 0;
+  /** The sleigh has flown at least `throwMinAltitude` up since it last touched down. */
+  private flew = false;
   private throwTimer = 0;
   private rngState: number;
 
@@ -266,6 +296,8 @@ export class BadSantaChase {
     this.hiddenTime = 0;
     this.yawRate = 0;
     this.sees = false;
+    this.trackLeft = 0;
+    this.flew = false;
     this.lastX = Number.NaN;
     this.vx = this.vy = this.vz = 0;
     for (const ball of this.balls) ball.active = false;
@@ -289,8 +321,25 @@ export class BadSantaChase {
    * @returns True if he arrived (false while already about, or every spot was blocked).
    */
   arrive(target: ChaseTarget): boolean {
-    const t = this.tuning;
     if (this.phase !== 'idle') return false;
+    if (!this.spawnBehind(target, this.tuning.spawnMin, this.tuning.spawnMax)) return false;
+    this.phase = 'chasing';
+    this.phaseTime = 0;
+    this.chaseTime = 0;
+    this.hiddenTime = 0;
+    this.trackLeft = this.tuning.dispatchSeconds;
+    this.throwTimer = this.tuning.throwInterval;
+    return true;
+  }
+
+  /**
+   * Puts him `min`–`max` m behind the sleigh on a clear spot, preferring one
+   * that can see it, facing it and stopped.
+   *
+   * @returns False (and he stays put) if every spot tried was blocked.
+   */
+  private spawnBehind(target: ChaseTarget, min: number, max: number): boolean {
+    const t = this.tuning;
     // Behind the sleigh is -(sin h, -cos h).
     const back = Math.atan2(-Math.sin(target.heading), Math.cos(target.heading));
     let fallback = false;
@@ -298,7 +347,7 @@ export class BadSantaChase {
     let fallbackZ = 0;
     for (let i = 0; i < SPAWN_TRIES; i++) {
       const bearing = back + (this.random() * 2 - 1) * t.spawnSpread;
-      const distance = t.spawnMin + this.random() * (t.spawnMax - t.spawnMin);
+      const distance = min + this.random() * (max - min);
       const x = target.x + Math.sin(bearing) * distance;
       const z = target.z + Math.cos(bearing) * distance;
       if (this.blocked(x, z, t.clearance * 2)) continue;
@@ -329,7 +378,7 @@ export class BadSantaChase {
     this.trackVelocity(delta, target);
     const hit = this.updateBalls(delta, target);
     const event = this.updatePhase(delta, target);
-    if (event !== 'none' && event !== 'spotted' && event !== 'lost-sight' && event !== 'arrived') return event;
+    if (event === 'caught' || event === 'escaped' || event === 'timeout' || event === 'gone') return event;
     return hit ? 'hit' : event;
   }
 
@@ -365,10 +414,22 @@ export class BadSantaChase {
     this.chaseTime += delta;
     if (distance <= t.catchRadius && target.altitude <= t.catchMaxAltitude) return this.end('caught');
     if (this.chaseTime >= t.maxChaseSeconds) return this.end('timeout');
+    this.trackLeft = Math.max(0, this.trackLeft - delta);
+    if (this.landed(target)) {
+      // He watched it come down: a fix on the spot, and a shortcut if he fell far behind.
+      this.trackLeft = t.landingTrackSeconds;
+      const regroup = distance > t.regroupDistance && this.spawnBehind(target, t.regroupMin, t.regroupMax);
+      if (regroup || this.phase === 'searching') {
+        this.sees = true;
+        this.sightTimer = t.sightInterval;
+        this.setPhase('chasing', 'spotted');
+        return regroup ? 'regrouped' : 'spotted';
+      }
+    }
     this.sightTimer -= delta;
     if (this.sightTimer <= 0) {
       this.sightTimer = t.sightInterval;
-      this.sees = this.canSee(target, distance) || (this.phase === 'chasing' && this.chaseTime < t.dispatchSeconds);
+      this.sees = this.trackLeft > 0 || this.canSee(target, distance);
     }
     if (this.sees) {
       this.seenX = target.x;
@@ -379,7 +440,8 @@ export class BadSantaChase {
 
     if (this.phase === 'searching') {
       if (this.sees) return this.setPhase('chasing', 'spotted');
-      this.hiddenTime += delta;
+      // Only the ground hides you: the clock to losing him runs while the sleigh is down.
+      if (target.altitude < t.throwMinAltitude) this.hiddenTime += delta;
       if (this.hiddenTime >= t.loseSeconds) return this.end('escaped');
       // Head for where the sleigh was going when he last saw it.
       const goalX = this.seenX + this.seenVX * t.predictSeconds;
@@ -401,6 +463,15 @@ export class BadSantaChase {
       if (this.throwAt(target, distance)) this.throwTimer = t.throwInterval;
     }
     return 'none';
+  }
+
+  /** True on the step the sleigh touches down after flying at least `throwMinAltitude` up. */
+  private landed(target: ChaseTarget): boolean {
+    const t = this.tuning;
+    if (target.altitude >= t.throwMinAltitude) this.flew = true;
+    if (!this.flew || target.altitude > t.catchMaxAltitude) return false;
+    this.flew = false;
+    return true;
   }
 
   /** In range for the sleigh's altitude, and no building in the way. */
@@ -480,18 +551,14 @@ export class BadSantaChase {
     this.lastAltitude = target.altitude;
   }
 
+  /** Stands him at (x, z) facing the sleigh, stopped, with eyes on it. */
   private place(x: number, z: number, target: ChaseTarget): void {
     this.x = x;
     this.z = z;
     this.yaw = Math.atan2(target.x - x, target.z - z);
     this.speed = 0;
-    this.phase = 'chasing';
-    this.phaseTime = 0;
-    this.chaseTime = 0;
-    this.hiddenTime = 0;
     this.sees = true;
     this.sightTimer = 0;
-    this.throwTimer = this.tuning.throwInterval;
     this.seenX = target.x;
     this.seenZ = target.z;
   }
