@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildLandmarks, landmarkPlacements, landmarkSuppressedBuildings, projectLatLon } from './Landmarks';
 import type { GameMap } from './MapData';
@@ -19,7 +20,7 @@ describe('Landmarks placement', () => {
 
   it('places every landmark inside the map on its own OSM footprint', () => {
     const placements = landmarkPlacements(map);
-    expect(placements).toHaveLength(8);
+    expect(placements).toHaveLength(15);
     for (const placement of placements) {
       expect(placement.insideBounds, placement.id).toBe(true);
       // Each replaces at least one generic extrusion whose footprint holds the origin
@@ -44,7 +45,16 @@ describe('Landmarks placement', () => {
     expect(byId.cmhr).toHaveLength(1);
     expect(byId['esplanade-riel']).toHaveLength(1);
     expect(byId['union-station'].some((b) => b.type === 'train_station')).toBe(true);
-    expect(suppressed.size).toBeLessThanOrEqual(14);
+    // Downtown, Broadway and The Forks: each replaces exactly its own OSM lot.
+    expect(byId['electric-railway-chambers'].map((b) => b.height)).toEqual([44.8]);
+    expect(byId['confederation-building'].map((b) => b.height)).toEqual([43]);
+    expect(byId['hotel-fort-garry'].map((b) => b.height)).toEqual([47]);
+    expect(byId['manitoba-legislature'].map((b) => b.type)).toEqual(['public']);
+    expect(byId['johnston-terminal'].map((b) => b.type)).toEqual(['industrial']);
+    expect(byId['st-boniface-cathedral'].map((b) => b.type)).toEqual(['cathedral']);
+    // The market plus its lookout tower (18.3 m), glass pavilion and The Canopy.
+    expect(byId['forks-market'].map((b) => b.height).sort((a, b) => a - b)).toEqual([6, 8, 11, 18.3]);
+    expect(suppressed.size).toBeLessThanOrEqual(21);
   });
 });
 
@@ -52,8 +62,8 @@ describe('Landmarks build', () => {
   it('stays inside the triangle and draw-call budget, desktop and mobile', () => {
     for (const viewScale of [1, 0.55]) {
       const landmarks = buildLandmarks(map, { viewScale });
-      expect(landmarks.stats.triangles).toBeLessThanOrEqual(60000);
-      // 8 landmark meshes + bulbs (signs need a DOM canvas, absent here).
+      expect(landmarks.stats.triangles).toBeLessThanOrEqual(75000);
+      // 15 landmark meshes + cables + bulbs (signs need a DOM canvas, absent here).
       expect(landmarks.stats.drawCalls).toBeLessThanOrEqual(25);
       expect(landmarks.group.children.length).toBe(landmarks.stats.drawCalls);
       for (const c of landmarks.colliders) {
@@ -63,6 +73,28 @@ describe('Landmarks build', () => {
       }
       landmarks.dispose();
     }
+  });
+
+  it('gives every landmark solid colliders on its own lot', () => {
+    const landmarks = buildLandmarks(map);
+    for (const placement of landmarks.placements) {
+      const near = landmarks.colliders.filter((c) => Math.hypot(c.x - placement.x, c.z - placement.z) < 70);
+      expect(near.length, placement.id).toBeGreaterThan(0);
+    }
+    landmarks.dispose();
+  });
+
+  it('tops the Legislative Building with the Golden Boy (~74 m) and the Fort Garry with its roof sign', () => {
+    const landmarks = buildLandmarks(map);
+    const top = (id: string): number => {
+      const mesh = landmarks.group.getObjectByName(`Landmark(${id})`) as THREE.Mesh;
+      return mesh.geometry.boundingBox?.max.y ?? 0;
+    };
+    expect(top('manitoba-legislature')).toBeGreaterThan(70);
+    expect(top('manitoba-legislature')).toBeLessThan(80);
+    expect(top('hotel-fort-garry')).toBeGreaterThan(50);
+    expect(top('electric-railway-chambers')).toBeCloseTo(46.1, 0);
+    landmarks.dispose();
   });
 
   it('is deterministic', () => {

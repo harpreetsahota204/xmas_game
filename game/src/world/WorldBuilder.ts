@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFacadeMaterial, FacadeStyle } from '../render/ToonMaterials';
+import { buildFacadeDressing, type DressedBuilding } from './FacadeDressing';
 import { buildGroundDressing, type GroundDressing } from './GroundDressing';
 import { buildLandmarks, landmarkSuppressedBuildings, type Landmarks } from './Landmarks';
 import { findHouseSites, type HouseModelFrame, type HouseSite } from './HouseSites';
@@ -43,7 +44,9 @@ const WATER_Y = 0.03;
  * buff terracotta; houses get painted siding; utility sheds get plain brick.
  */
 const BRICK_PALETTE = [0x9a4f3c, 0x8a4434, 0xa65d43, 0x7c4a38, 0x93573f, 0x84503e];
-const STONE_PALETTE = [0xb5a585, 0xa8987c, 0x8f8a7c, 0x9c8e74, 0xb8865e, 0xa9785a];
+// Stone: Tyndall creams first (0xcfc09c, 0xc6b48e: the cream that dominates
+// downtown Winnipeg), then greys and buff terracotta.
+const STONE_PALETTE = [0xcfc09c, 0xc6b48e, 0xb5a585, 0xa8987c, 0x8f8a7c, 0x9c8e74, 0xb8865e, 0xa9785a];
 const HOUSE_PALETTE = [0x7f8b6a, 0x9a6a4a, 0xb59a6e, 0x6f6a78, 0x8a5a4c];
 const UTILITY_PALETTE = [0x7d5a48, 0x8a7a68, 0x6e5f55];
 
@@ -187,8 +190,10 @@ export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: 
   group.add(landmarks.group);
   const replaced = landmarkSuppressedBuildings(map);
   for (const site of houseSites) replaced.add(site.buildingIndex);
-  const buildings = createBuildingsMesh(map.buildings, replaced);
+  const { mesh: buildings, dressed } = createBuildingsMesh(map.buildings, replaced);
   group.add(buildings);
+  // Projecting cornices and fire escapes on those same blocks (one merged mesh).
+  group.add(buildFacadeDressing(dressed, { viewScale }).mesh);
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
 
@@ -500,10 +505,15 @@ function ringToShape(ring: [number, number][]): THREE.Shape {
  *
  * @param buildings - Building records from the map document.
  * @param skip - Indices of buildings drawn as cottages instead.
- * @returns One shadow-casting mesh containing all extruded buildings.
+ * @returns One shadow-casting mesh containing all extruded buildings, plus
+ *   each extruded building with its style and seed (for FacadeDressing).
  */
-function createBuildingsMesh(buildings: BuildingRecord[], skip: ReadonlySet<number>): THREE.Mesh {
+function createBuildingsMesh(
+  buildings: BuildingRecord[],
+  skip: ReadonlySet<number>,
+): { mesh: THREE.Mesh; dressed: DressedBuilding[] } {
   const geometries: THREE.BufferGeometry[] = [];
+  const dressed: DressedBuilding[] = [];
   const tint = new THREE.Color();
 
   for (const [index, building] of buildings.entries()) {
@@ -536,6 +546,7 @@ function createBuildingsMesh(buildings: BuildingRecord[], skip: ReadonlySet<numb
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(vertexColors, 3));
     geometry.setAttribute('aFacade', new THREE.Float32BufferAttribute(facade, 4));
     geometries.push(geometry);
+    dressed.push({ footprint, height: building.height, style, seed });
   }
 
   // The pipeline guarantees buildings; the guard keeps a degenerate map from
@@ -549,7 +560,7 @@ function createBuildingsMesh(buildings: BuildingRecord[], skip: ReadonlySet<numb
   const mesh = new THREE.Mesh(merged, createFacadeMaterial());
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, dressed };
 }
 
 /**

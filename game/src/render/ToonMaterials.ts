@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getGhostSignAtlas, GHOST_SIGN_ASPECT, GHOST_SIGN_COUNT, GHOST_SIGN_ROWS } from './GhostSignAtlas';
 
 /**
  * Cel-shading material system for the 1930s "festive cartoon noir" look.
@@ -16,7 +17,8 @@ import * as THREE from 'three';
  *    stone trim, terracotta commercial blocks with cornices, storefront
  *    awnings, ghost signs, warm lit windows) and snow on every roof — all
  *    computed in the fragment shader from metre-scaled wall UVs, so 2,600
- *    real OSM buildings get façades in one draw call with no textures.
+ *    real OSM buildings get façades in one draw call. The only texture is
+ *    the hand-lettered ghost-sign atlas (GhostSignAtlas.ts, drawn at runtime).
  *
  * Plus {@link ignorePointLights}, which keeps a light's own fixture (the
  * street lamp post) from being lit by the PointLight inside it.
@@ -204,7 +206,8 @@ export const DEFAULT_FACADE_TUNING: FacadeTuning = {
   // storefronts (x0.8) reach ~1.24 and bloom softly without hazing over.
   litIntensity: 1.55,
   awningFraction: 0.4,
-  ghostSignFraction: 0.15,
+  // 22%: enough that most Exchange blocks show one hand-lettered wall.
+  ghostSignFraction: 0.22,
   contactHeight: 0.6,
 };
 
@@ -212,7 +215,8 @@ export const DEFAULT_FACADE_TUNING: FacadeTuning = {
  * Creates the cel-shaded building material with procedural Exchange District
  * façades: per-building style, storey and bay rhythm; arched or linteled
  * windows with stone sills; cornices with dentils or corbels; storefronts with
- * striped awnings or sign boards; ghost signs; warm, varied lit windows; and
+ * striped awnings or sign boards; hand-lettered ghost signs; Tyndall-stone
+ * mottling; warm, varied lit windows; and
  * contact grime. Everything is drawn in the fragment shader so all buildings
  * stay one draw call; interior lines are inked in-shader in a warm near-black
  * because the post-pass outlines only see geometric edges.
@@ -268,6 +272,7 @@ export function createFacadeMaterial(tuning: FacadeTuning = DEFAULT_FACADE_TUNIN
     uSignColors: {
       value: [0x2f4a3a, 0x5a2420, 0x231b17].map((hex) => new THREE.Color(hex)),
     },
+    uGhostAtlas: { value: getGhostSignAtlas() },
   };
 
   material.onBeforeCompile = (shader) => {
@@ -304,12 +309,15 @@ export function createFacadeMaterial(tuning: FacadeTuning = DEFAULT_FACADE_TUNIN
   };
 
   // Distinct program cache key so three never reuses a plain toon program.
-  material.customProgramCacheKey = () => 'facade-toon-v2';
+  material.customProgramCacheKey = () => 'facade-toon-v3';
   return material;
 }
 
 /** Façade uniforms, varyings and helper functions (fragment `common`). */
 const FACADE_FRAGMENT_HEADER = /* glsl */ `
+#define GHOST_ASPECT ${GHOST_SIGN_ASPECT.toFixed(1)}
+#define GHOST_COUNT ${GHOST_SIGN_COUNT.toFixed(1)}
+#define GHOST_ROWS ${GHOST_SIGN_ROWS.toFixed(1)}
 uniform vec2 uSpacingRange;
 uniform vec2 uStoreyRange;
 uniform vec2 uCorniceRange;
@@ -334,6 +342,7 @@ uniform vec3 uStripeColor;
 uniform vec3 uGoldColor;
 uniform vec3 uAwningColors[4];
 uniform vec3 uSignColors[3];
+uniform sampler2D uGhostAtlas;
 varying vec2 vFacadeUv;
 varying vec3 vFacadeNormal;
 varying vec4 vFacadeInfo;
@@ -401,6 +410,8 @@ vec3 facadeGlow = vec3(0.0);
 {
   // Pixel footprint in metres, taken before any branch so derivatives are
   // always evaluated in uniform control flow.
+  vec2 facadeDx = dFdx(vFacadeUv);
+  vec2 facadeDy = dFdy(vFacadeUv);
   float facadeMpp = max(max(fwidth(vFacadeUv.x), fwidth(vFacadeUv.y)), 1e-4);
   vec3 n = normalize(vFacadeNormal);
   if (n.y > 0.5) {
@@ -494,37 +505,56 @@ vec3 facadeGlow = vec3(0.0);
     col *= 1.0 - 0.2 * isWare * groundZone;
 
     // ---------------------------------------------------------- ghost sign
-    // A faded painted advertisement over the top storey of ~15% of brick
-    // warehouses (Exchange District walls still carry dozens), on long walls.
+    // A faded painted advertisement over the top storey (two storeys on
+    // tall walls) of ~22% of brick warehouses (Exchange District walls still
+    // carry dozens), on long walls. The lettering is real: one of the
+    // hand-lettered fictional period businesses in the ghost-sign atlas.
     float signWall = isWare * step(r5, uGhostSignFraction) * step(2.0, nUp) * step(9.0, wallLen)
       * step(facadeHash(vec2(wallLen, seed)), 0.65);
+    float signStoreys = 1.0 + step(4.0, nUp) * step(0.5, r7);
     if (signWall > 0.5) {
-      float sBot = wallTop - storey * 0.92;
-      float sTop = wallTop - storey * 0.08;
-      float shw = min(wallLen * 0.5 - 1.2, 7.0);
+      float bandBot = wallTop - storey * (signStoreys - 0.08);
+      float bandTop = wallTop - storey * 0.08;
+      // The atlas cells are 4:1, so the sign is as wide as the band allows
+      // and the wall fits; a short wall shrinks it and centres it in the band.
+      float shw = min(wallLen * 0.5 - 1.2, (bandTop - bandBot) * 0.5 * GHOST_ASPECT);
+      float sh = shw * 2.0 / GHOST_ASPECT;
+      float sMid = (bandBot + bandTop) * 0.5;
+      float sBot = sMid - sh * 0.5;
       vec2 sp = vec2(u - wallLen * 0.5, height);
-      float dS = facadeSdBox(sp, vec2(0.0, (sBot + sTop) * 0.5), vec2(shw, (sTop - sBot) * 0.5));
-      float sy = (height - sBot) / (sTop - sBot);
-      vec3 grey = vec3(dot(col, vec3(0.3, 0.59, 0.11)));
-      vec3 signBg = mix(mix(grey, col, 0.4), uGhostColor, 0.55);
-      // Three lettering rows: big trade name, slogan, small address line.
-      float saa = aa / (sTop - sBot);
-      float rowBig = facadeBand(sy, 0.56, 0.84, saa);
-      float rowMid = facadeBand(sy, 0.34, 0.48, saa);
-      float rowSmall = facadeBand(sy, 0.14, 0.24, saa);
-      float letterW = sy > 0.52 ? 0.75 : 0.45;  // ~0.75 m capitals, 0.45 m small caps
-      float letter = smoothstep(0.28 - aa / letterW, 0.28 + aa / letterW, fract(sp.x / letterW));
-      float word = step(0.18, facadeHash(vec2(floor(sp.x / (letterW * 4.0)), floor(sy * 6.0)) + seed));
-      float lettering = (rowBig + rowMid + rowSmall) * mix(1.0, letter * word, facadeFade(letterW, mpp));
-      lettering *= step(abs(sp.x), shw - 0.5);
-      vec3 signCol = mix(signBg, mix(signBg, uGhostInkColor, 0.8), lettering);
-      // Weathering: patchy fade on a ~1 m grid, so the brick shows through.
-      float weather = mix(0.6, 0.95, facadeHash(floor(sp * vec2(1.1, 1.7)) + seed * 13.0));
-      weather = mix(0.8, weather, facadeFade(1.0, mpp));
-      float signA = facadeFill(dS, aa) * weather * detail;
-      col = mix(col, signCol, signA);
-      // Faded painted border, 0.15 m in from the edge.
-      col = mix(col, uGhostInkColor, facadeFill(abs(dS + 0.2) - 0.05, aa) * 0.5 * detail);
+      float sy = (height - sBot) / sh;
+      float sx = sp.x / (2.0 * shw) + 0.5;
+      // Pick a sign and its channel; atlas row r spans v in [1-(r+1)/4, 1-r/4].
+      float signIdx = floor(fract(seed * 7.13 + wallLen * 0.137) * GHOST_COUNT);
+      float row = floor(signIdx / 3.0);
+      float chan = signIdx - row * 3.0;
+      vec2 aUv = vec2(sx, 1.0 - (row + 1.0 - sy) / GHOST_ROWS);
+      // Explicit gradients (taken in uniform flow above) keep mip selection
+      // right inside this per-building branch.
+      vec2 gx = vec2(facadeDx.x / (2.0 * shw), -facadeDx.y / (sh * GHOST_ROWS));
+      vec2 gy = vec2(facadeDy.x / (2.0 * shw), -facadeDy.y / (sh * GHOST_ROWS));
+      vec3 atlas = textureGrad(uGhostAtlas, clamp(aUv, 0.0, 1.0), gx, gy).rgb;
+      float m = chan < 0.5 ? atlas.r : (chan < 1.5 ? atlas.g : atlas.b);
+      float inside = step(0.0, sx) * step(sx, 1.0) * step(0.0, sy) * step(sy, 1.0);
+      float paint = smoothstep(0.18, 0.4, m) * inside;
+      float ink = smoothstep(0.62, 0.86, m);
+      // Colour schemes: 70% cream ground with oxblood, navy or black-green
+      // ink; 30% reversed, cream letters on a dark painted ground.
+      vec3 inkCol = r6 < 0.33 ? uGhostInkColor : (r6 < 0.66 ? vec3(0.13, 0.17, 0.27) : vec3(0.11, 0.17, 0.13));
+      vec3 cream = uGhostColor;
+      float reversed = step(0.7, r8);
+      vec3 groundCol = mix(cream, inkCol * 1.1, reversed);
+      vec3 letterCol = mix(inkCol, cream * 0.95, reversed);
+      vec3 signCol = mix(groundCol, letterCol, ink);
+      // Weathering: paint at 55-90% strength, patchy on a ~1 m grid so the
+      // brick shows through, plus streaks running down from the top.
+      float weather = mix(0.55, 0.9, facadeHash(floor(sp * vec2(1.1, 1.7)) + seed * 13.0));
+      weather *= 1.0 - 0.25 * facadeGrid(sp.x + facadeHash(vec2(floor(sp.x * 0.6), seed)) * 3.0, 1.7, 0.18, aa);
+      weather = mix(0.75, weather, facadeFade(1.0, mpp));
+      col = mix(col, signCol, paint * weather * detail);
+      // A faint lift (well under bloom) so signs on walls turned away from
+      // the moon still read, as if caught by the street lamps below.
+      facadeGlow += signCol * paint * weather * detail * 0.07 * (1.0 - 0.6 * reversed);
     }
 
     // ------------------------------------------------- brick / stone / siding
@@ -540,6 +570,23 @@ vec3 facadeGlow = vec3(0.0);
     float rust = facadeGrid(height, 0.5, 0.035, aa) * isWare * groundZone;
     float joints = max(max(bed, head) * 0.16, rust * 0.35);
     col *= 1.0 - joints * facadeFade(courseH, mpp);
+
+    // Tyndall limestone (60% of stone blocks): Manitoba's cream dolomitic
+    // stone, quarried at Garson and on half of downtown's façades. Each
+    // ashlar block takes its own tone, and the stone's signature tan
+    // fossil-burrow mottling is drawn as soft blobs on a 0.35 m grid
+    // (real burrows are 2-5 cm; exaggerated like the brick).
+    if (isComm * step(r9, 0.6) > 0.5) {
+      vec2 blk = vec2(floor((u + mod(courseIdx, 2.0) * headW * 0.5) / headW), courseIdx);
+      col *= mix(0.93, 1.06, facadeHash(blk + seed * 31.0) * facadeFade(courseH, mpp) + 0.5 * (1.0 - facadeFade(courseH, mpp)));
+      vec2 mp = vec2(u, height) / 0.35;
+      vec2 cell = floor(mp);
+      vec2 off = vec2(facadeHash(cell + seed * 7.0), facadeHash(cell.yx + seed * 3.0)) - 0.5;
+      float rad = 0.1 + 0.16 * facadeHash(cell * 1.7 + 1.3);
+      float dSpot = (length((fract(mp) - 0.5 - off * 0.5) * vec2(0.8, 1.4)) - rad) * 0.35;
+      float spot = facadeFill(dSpot, aa) * facadeFade(0.35, mpp) * step(0.35, facadeHash(cell + 9.1));
+      col = mix(col, col * vec3(0.8, 0.74, 0.64), spot * 0.6);
+    }
 
     // ---------------------------------------------------------- string course
     // A 0.3 m Tyndall-stone band over the shopfronts, inked top and bottom.
@@ -577,7 +624,7 @@ vec3 facadeGlow = vec3(0.0);
     }
 
     // ------------------------------------------------------- upper windows
-    float signHere = signWall * topFloor;
+    float signHere = signWall * step(nUp - signStoreys, floorIdx);
     float winGate = hasCells * (1.0 - signHere) * step(0.0, upperH) * step(floorIdx, nUp - 1.0)
       * (1.0 - isUtil);
     // Distant façades keep the tonal mass of their windows.
