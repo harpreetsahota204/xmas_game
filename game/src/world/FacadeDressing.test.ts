@@ -18,7 +18,7 @@ describe('buildFacadeDressing', () => {
 
   it('turns every cornice face outward whichever way the footprint winds', () => {
     for (const reverse of [false, true]) {
-      const { mesh } = buildFacadeDressing([block(12, FacadeStyle.Commercial, 0.3, reverse)]);
+      const [mesh] = buildFacadeDressing([block(12, FacadeStyle.Commercial, 0.3, reverse)]).meshes;
       const pos = mesh.geometry.attributes.position;
       const normal = mesh.geometry.attributes.normal;
       for (let i = 0; i < pos.count; i += 6) {

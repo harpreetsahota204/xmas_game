@@ -16,8 +16,10 @@ import { DEFAULT_FACADE_TUNING, FacadeStyle, getToonGradient } from '../render/T
  *   Landings line up with the façade shader's floors (its layout maths is
  *   mirrored here) so they sit under the windows they serve.
  *
- * Everything merges into one cel-shaded mesh (one draw call) with vertex
- * colours. Purely visual: the physics collider stays the plain extrusion,
+ * Everything merges into cel-shaded meshes with vertex colours, one per
+ * {@link CHUNK_SIZE} map chunk so the camera frustum culls the chunks out
+ * of view (one map-wide mesh was 127k triangles drawn every frame, twice
+ * with the ink prepass). Purely visual: the physics collider stays the plain extrusion,
  * and nothing here is solid (a cornice overhang is under a metre).
  *
  * Called by: WorldBuilder, which passes the extruded buildings with the
@@ -48,6 +50,8 @@ const FIRE_ESCAPE_MIN_FLOORS = 2;
 const FIRE_ESCAPE_FRACTION = 0.35;
 /** A fire escape needs a straight wall at least this long. */
 const FIRE_ESCAPE_MIN_WALL = 10;
+/** Chunk size (m): each chunk's buildings merge into one frustum-culled mesh. */
+const CHUNK_SIZE = 800;
 
 /** What a cornice face is, for its colour. */
 type CorniceRole = 'body' | 'coping' | 'top';
@@ -93,28 +97,40 @@ const BAR = 0.07;
  *
  * @param buildings - Extruded generic buildings with their style and seed.
  * @param options.viewScale - Detail scale (mobile < 1 drops the fire escapes, keeps the cornices).
- * @returns The mesh (empty geometry when nothing qualifies) and its triangle count.
+ * @returns A group of per-chunk meshes (empty when nothing qualifies), the meshes, and the total triangle count.
  */
 export function buildFacadeDressing(
   buildings: readonly DressedBuilding[],
   options: { viewScale?: number } = {},
-): { mesh: THREE.Mesh; triangles: number } {
-  const geo = new DressingGeometry();
+): { group: THREE.Group; meshes: THREE.Mesh[]; triangles: number } {
+  const chunks = new Map<string, DressingGeometry>();
   const withEscapes = (options.viewScale ?? 1) >= 1;
   for (const building of buildings) {
     if (building.style !== FacadeStyle.Warehouse && building.style !== FacadeStyle.Commercial) continue;
     if (building.height < CORNICE_MIN_HEIGHT) continue;
     const ring = outwardRing(building.footprint);
     if (!ring) continue;
+    const [x, z] = building.footprint[0];
+    const key = `${Math.floor(x / CHUNK_SIZE)},${Math.floor(z / CHUNK_SIZE)}`;
+    let geo = chunks.get(key);
+    if (!geo) chunks.set(key, (geo = new DressingGeometry()));
     addCornice(geo, ring, building);
     if (withEscapes && building.style === FacadeStyle.Warehouse) addFireEscape(geo, ring, building);
   }
-  const geometry = geo.build();
+  const group = new THREE.Group();
+  group.name = 'facade-dressing';
   const material = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: getToonGradient() });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'facade-dressing';
-  mesh.receiveShadow = true;
-  return { mesh, triangles: geo.triangles };
+  const meshes: THREE.Mesh[] = [];
+  let triangles = 0;
+  for (const geo of chunks.values()) {
+    const mesh = new THREE.Mesh(geo.build(), material);
+    mesh.name = 'facade-dressing';
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    meshes.push(mesh);
+    triangles += geo.triangles;
+  }
+  return { group, meshes, triangles };
 }
 
 /** Non-indexed position/normal/colour soup, flat-shaded per quad. */
