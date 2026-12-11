@@ -2016,8 +2016,6 @@ function buildHeroSleighModel(kit: ModelKit, sleighSource: THREE.Object3D, santa
   // The rear panel faces the chase camera all shift: paint it like a 1930s coach panel.
   body.add(createRearPanelDecal());
 
-
-
   // Seat-back/cushion corner: cushion top 0.905 m, back face 0.32 m forward of the sleigh centre.
   const santa = new THREE.Group();
   santa.name = 'santa';
