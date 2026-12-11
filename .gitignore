@@ -13,3 +13,35 @@ artifacts/captures/
 # Vite / TypeScript caches
 .vite/
 *.tsbuildinfo
+
+# Personal reference notes (kept locally, not project content)
+(1) Sophia Yang on X*.md
+
+# Raw style-reference drops (curated copies live in docs/art/)
+image_*.jpg
+image_*.md
+
+# Secrets (API keys for asset generation) — never commit
+.env
+.env.*
+!.env.example
+
+# Raw source models dropped in the repo root (optimized copies live in game/public/models/)
+/*.glb
+/glbs/
+# Model pipeline download cache (regenerable via game/scripts/build-models.mjs)
+game/assets/.cache/
+
+# Canvas-inspector reports (regenerable via npm run inspect:canvas)
+artifacts/canvas-inspection/
+
+# Raw music downloads (processed copies live in game/public/music/)
+/music/
+
+# Encoded music: kept out of git by default (Pixabay forbids standalone
+# redistribution; a public repo would expose the files). Rebuild locally with
+# node game/scripts/build-music.mjs from the raw files in /music/.
+game/public/music/*.mp3
+
+# macOS screenshots (personal, never committed)
+Screenshot *.png

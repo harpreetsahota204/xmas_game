@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1120" />
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="/fonts/mountains-of-christmas-400.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+    <meta
+      name="description"
+      content="Santa Sleigh Delivery — drift through a snowy Winnipeg night delivering gifts and coal. A browser game, no install."
+    />
+    <title>Santa Sleigh Delivery</title>
+  </head>
+  <body>
+    <!-- Shared inline icon set (1930s inked glyphs), referenced with <use>. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path d="M12 2.5l2.7 6.3 6.8.6-5.2 4.5 1.6 6.7L12 17l-5.9 3.6 1.6-6.7L2.5 9.4l6.8-.6z" />
+      </symbol>
+      <symbol id="i-coal" viewBox="0 0 24 24">
+        <path d="M5 15l2-6 5-3 6 2 2 6-3 5H8z" />
+      </symbol>
+      <symbol id="i-gift" viewBox="0 0 24 24">
+        <path d="M4 10h16v10H4zM3 7h18v3H3zM11 7h2v13h-2zM12 7C9 2 5 4 8 7m4 0c3-5 7-3 4 0" />
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24">
+        <path d="M12 2l7 18-7-4-7 4z" />
+      </symbol>
+    </svg>
+
+    <main id="app">
+      <canvas id="game-canvas" aria-label="Santa Sleigh Delivery game canvas"></canvas>
+
+      <!-- ===== Gameplay HUD (pointer-events: none except buttons) ===== -->
+      <div id="hud" aria-live="polite">
+        <!-- Top-left: the objective — clock + delivery list + nearest house. -->
+        <section class="hud-zone hud-tl" aria-label="Shift">
+          <div class="clock-badge" aria-label="Time left">
+            <span class="bauble-cap" aria-hidden="true"></span>
+            <svg class="clock-ring" viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="clock-track" cx="22" cy="22" r="18" />
+              <circle id="clock-arc" class="clock-arc" cx="22" cy="22" r="18" />
+            </svg>
+            <span id="clock-value" class="num">5:00</span>
+          </div>
+          <!-- Clock tags (+6s, −3s, +15s): outside the badge so its pulse doesn't trap them under the pursuit badge. -->
+          <span id="clock-tags" class="clock-tags" aria-hidden="true"></span>
+          <div class="list-plate" aria-label="Deliveries left">
+            <span class="list-item nice"><svg><use href="#i-star" /></svg><b id="nice-left" class="num">6</b></span>
+            <span class="list-item naughty"><svg><use href="#i-coal" /></svg><b id="naughty-left" class="num">4</b></span>
+            <span id="nearest" class="nearest" aria-label="Nearest house">
+              <svg id="nearest-arrow"><use href="#i-arrow" /></svg>
+              <b id="nearest-distance" class="num">—</b>
+            </span>
+          </div>
+        </section>
+
+        <!-- Top-right: score + combo. -->
+        <section class="hud-zone hud-tr" aria-label="Score">
+          <div class="score-plate">
+            <span class="plate-label">Score</span>
+            <b id="score-value" class="num">0</b>
+          </div>
+          <div id="combo-badge" class="combo-badge" data-active="false">x<b id="combo-value" class="num">1</b></div>
+        </section>
+
+        <!-- Top-centre: Bad Santa's pursuit (hidden while he's away). -->
+        <div id="pursuit" class="pursuit" data-state="off" aria-label="Bad Santa">
+          <span class="pursuit-eyes" aria-hidden="true"></span>
+          <span id="pursuit-label" class="pursuit-label">He sees you</span>
+          <span class="pursuit-track" aria-hidden="true"><span id="pursuit-fill" class="pursuit-fill"></span></span>
+        </div>
+
+        <!-- Centre-top: event banners. -->
+        <div id="stunt-live" aria-hidden="true"></div>
+        <div id="stunt-banked"></div>
+
+        <!-- Bottom-left: Christmas Spirit (also glide fuel). -->
+        <section class="hud-zone hud-bl" aria-label="Christmas Spirit">
+          <div id="spirit-meter" class="spirit-meter">
+            <span class="plate-label">Christmas Spirit</span>
+            <!-- Peppermint Spirit bar with holly, snow and baubles (src/ui/SpiritBar.ts). -->
+            <canvas id="spirit-bar" class="spirit-bar" aria-hidden="true"></canvas>
+            <!-- Floating "-20%" when Spirit is knocked out (Bad Santa, delivery mistakes). -->
+            <span id="spirit-loss" class="spirit-loss" aria-hidden="true"></span>
+          </div>
+        </section>
+
+        <!-- Bottom-centre: throw keys. -->
+        <section class="hud-zone hud-bc" aria-label="Throw">
+          <div id="throw-gift" class="throw-key gift"><kbd>A</kbd><svg><use href="#i-gift" /></svg></div>
+          <div id="throw-coal" class="throw-key coal"><kbd>D</kbd><svg><use href="#i-coal" /></svg></div>
+        </section>
+
+        <!-- Bottom-right: Google-style street map, current street, speed. -->
+        <section class="hud-zone hud-br" aria-label="Map">
+          <!-- Christmas steampunk speedometer: brass bezel, rivets, a cog that
+               spins with speed, parchment dial, holly sprig, odometer readout. -->
+          <div class="speed-gauge" aria-label="Speed">
+            <svg viewBox="0 0 140 140" aria-hidden="true">
+              <defs>
+                <radialGradient id="brass" cx="40%" cy="35%" r="70%">
+                  <stop offset="0" stop-color="#f3d37a" />
+                  <stop offset="0.55" stop-color="#c08a2e" />
+                  <stop offset="1" stop-color="#6e4a18" />
+                </radialGradient>
+                <radialGradient id="dial" cx="45%" cy="40%" r="65%">
+                  <stop offset="0" stop-color="#fff6df" />
+                  <stop offset="1" stop-color="#e8d6ad" />
+                </radialGradient>
+              </defs>
+              <path id="gauge-cog" class="gauge-cog" d="" />
+              <circle cx="70" cy="70" r="54" fill="url(#brass)" stroke="#140e0a" stroke-width="3" />
+              <g class="rivets">
+                <circle cx="70" cy="21" r="2.4" /><circle cx="119" cy="70" r="2.4" /><circle cx="70" cy="119" r="2.4" /><circle cx="21" cy="70" r="2.4" />
+                <circle cx="105" cy="35" r="2.4" /><circle cx="105" cy="105" r="2.4" /><circle cx="35" cy="105" r="2.4" /><circle cx="35" cy="35" r="2.4" />
+              </g>
+              <circle cx="70" cy="70" r="44" fill="url(#dial)" stroke="#140e0a" stroke-width="2.5" />
+              <g id="gauge-ticks" class="gauge-ticks"></g>
+              <path class="gauge-redline" d="" id="gauge-redline" />
+              <g class="holly" transform="translate(70 21) scale(0.75)">
+                <path d="M-3 0 C-10 -6 -18 -2 -22 -6 C-18 2 -10 4 -3 0z" />
+                <path d="M3 0 C10 -6 18 -2 22 -6 C18 2 10 4 3 0z" />
+                <circle cx="-2.5" cy="-1" r="3" class="berry" /><circle cx="2.5" cy="-1" r="3" class="berry" /><circle cx="0" cy="-5" r="3" class="berry" />
+              </g>
+              <g id="gauge-needle" class="gauge-needle">
+                <path d="M70 72 L67.5 70 L70 30 L72.5 70z" />
+              </g>
+              <circle cx="70" cy="70" r="6" fill="url(#brass)" stroke="#140e0a" stroke-width="2" />
+              <rect x="52" y="86" width="36" height="15" rx="2" class="odometer" />
+              <text id="speed-value" x="70" y="97.5" class="odometer-text num">0</text>
+              <text x="70" y="112" class="gauge-unit">km/h</text>
+            </svg>
+          </div>
+          <div class="map-cluster">
+            <div id="street-name" class="street-name" hidden></div>
+            <canvas id="minimap" class="minimap" aria-label="Street map"></canvas>
+          </div>
+        </section>
+
+        <div id="now-playing" aria-live="polite" hidden><span>Now playing</span><b id="now-playing-title"></b></div>
+        <div id="controls-hint">↑/↓ drive (in the air: ↓ dives) · ←/→ steer · W hop / hold to fly · S drift · Shift Santa speed · A gift · D coal · M music · N next track</div>
+        <div id="map-attribution">Map data © OpenStreetMap contributors</div>
+      </div>
+
+      <!-- ===== Loading / error state ===== -->
+      <div id="loading-screen" class="overlay">
+        <div class="title-card">
+          <h1>Santa Sleigh Delivery</h1>
+          <p id="status-line">Loading Winnipeg…</p>
+        </div>
+      </div>
+
+      <!-- ===== Pause ===== -->
+      <div id="pause-screen" class="overlay" hidden>
+        <div class="title-card">
+          <h2>Paused</h2>
+          <button id="resume-button" class="ink-button primary" type="button">Resume <kbd>Esc</kbd></button>
+          <button id="pause-restart-button" class="ink-button" type="button">Restart shift <kbd>R</kbd></button>
+          <button id="mute-button" class="ink-button" type="button">Music on <kbd>M</kbd></button>
+          <button id="skip-button" class="ink-button" type="button">Next track <kbd>N</kbd></button>
+          <details class="music-credits">
+            <summary>Music credits</summary>
+            <ul id="music-credit-list"></ul>
+            <p>Music from Pixabay (Pixabay Content License).</p>
+          </details>
+        </div>
+      </div>
+
+      <!-- ===== End of shift ===== -->
+      <div id="results-screen" class="overlay" hidden>
+        <div class="title-card results">
+          <h2>Shift's over!</h2>
+          <div class="grade-wreath"><span id="result-grade">A</span></div>
+          <dl class="result-stats">
+            <dt>Score</dt><dd id="result-score" class="num">0</dd>
+            <dt>Delivered right</dt><dd id="result-delivered" class="num">0/10</dd>
+            <dt>Best combo</dt><dd id="result-combo" class="num">0</dd>
+            <dt>Christmas Spirit</dt><dd id="result-spirit" class="num">0%</dd>
+            <dt>Best slide · air</dt><dd id="result-stunts" class="num">0 m · 0.0 s</dd>
+            <dt>High score</dt><dd id="result-high" class="num">0</dd>
+          </dl>
+          <p id="result-new-high" class="new-high" hidden>New high score!</p>
+          <button id="restart-button" class="ink-button primary" type="button">Another shift <kbd>R</kbd></button>
+        </div>
+      </div>
+
+      <div id="touch-controls" aria-hidden="true">
+        <div id="touch-stick"><div id="touch-knob"></div></div>
+        <div class="touch-actions">
+          <button id="touch-gift" class="touch-key gift" type="button" aria-label="Throw gift">
+            <svg><use href="#i-gift" /></svg>
+          </button>
+          <button id="touch-coal" class="touch-key coal" type="button" aria-label="Throw coal">
+            <svg><use href="#i-coal" /></svg>
+          </button>
+          <button id="touch-hop" class="touch-key hop" type="button" aria-label="Hop, hold to fly">Hop</button>
+          <button id="dash-button" type="button">Slide</button>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
