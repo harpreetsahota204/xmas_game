@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { ThrowItem } from '../game/RunState';
-import { getToonGradient } from '../render/ToonMaterials';
+import { capBrightness, getToonGradient } from '../render/ToonMaterials';
 import { DYNAMIC_BALL_LINEAR_DAMPING, type PhysicsWorld } from '../systems/PhysicsWorld';
 import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
 
@@ -76,6 +76,9 @@ export const DEFAULT_THROW_TUNING: ThrowTuning = {
   lingerSeconds: 1.2,
 };
 
+/** Max linear channel of a thrown gift's shaded colour: just under the bloom threshold (1.05). */
+const GIFT_BRIGHTNESS_CAP = 1.0;
+
 /** Gravity used by Rapier (PhysicsWorld creates the world with -9.81). */
 const GRAVITY = 9.81;
 /** Item collision radii (m): gift box ~0.6 m, coal lump ~0.45 m — oversized for readability. */
@@ -134,6 +137,12 @@ export class Throwables {
   ) {
     this.tuning = { ...DEFAULT_THROW_TUNING, ...tuning };
     physics.addGround();
+    // A gift leaves Santa's hand centimetres from the sleigh's lantern light, where inverse-square
+    // falloff burned it white and bloomed it into a glowing box. Capped under the bloom threshold
+    // it keeps its wrapping colours (clones share these materials, so this runs once).
+    giftModel.traverse((object) => {
+      if (object instanceof THREE.Mesh) capBrightness(object.material as THREE.Material, GIFT_BRIGHTNESS_CAP);
+    });
     // Coal: a small dark faceted lump (the GLB is a whole pile, not a lump).
     this.coalGeometry = new THREE.IcosahedronGeometry(COAL_RADIUS * 1.15, 0);
     // Toon directly: coal meshes are created after the scene's one-time toonify pass.
@@ -263,6 +272,15 @@ export class Throwables {
       }
     }
     return this.landings;
+  }
+
+  /**
+   * Visits each item still in the air (the VFX trail follows these).
+   *
+   * @param visit - Called with the item kind and its current centre (do not keep the vector).
+   */
+  forEachInFlight(visit: (item: ThrowItem, position: THREE.Vector3) => void): void {
+    for (const live of this.live) if (live.landedFor < 0) visit(live.item, live.mesh.position);
   }
 
   /** Removes every live item (run reset). */

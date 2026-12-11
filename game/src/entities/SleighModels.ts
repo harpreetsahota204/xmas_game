@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { getToonGradient } from '../render/ToonMaterials';
 import { loadModelVerified } from '../utils/loadModel';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
@@ -126,7 +127,206 @@ export const SLEIGH_LANDMARKS = {
   seatBackZ: -0.25 * SLEIGH_SCALE,
   /** Front tub corners for the harness traces: source (±0.5, 0.5, 0.95). */
   traceAnchor: new THREE.Vector3(0.5 * SLEIGH_SCALE, 0.5 * SLEIGH_SCALE, -0.95 * SLEIGH_SCALE),
+  /**
+   * The flat rear panel of the tub (rig metres, already scaled), from a grid
+   * of -Z ray casts against the fitted mesh: flat at z 1.301 for x -0.61..0.41
+   * (the gold corner posts stand proud either side; the model is off-centre
+   * by its side lantern) and y 0.54..1.19 (curving in below, rim above).
+   */
+  rearPanel: { centreX: -0.1, centreY: 0.865, halfWidth: 0.51, halfHeight: 0.325, z: 1.301 },
 } as const;
+
+/** Rear-panel decal: canvas size (px) and how far it stands off the panel (m) to stay clear of z-fighting. */
+const PANEL_DECAL_WIDTH = 512;
+const PANEL_DECAL_HEIGHT = 320;
+const PANEL_DECAL_LIFT = 0.002;
+/** Emissive share of the decal's own colours: gilt that still reads with the panel in shadow (well under bloom). */
+const PANEL_DECAL_SELF_LIGHT = 0.3;
+/** Coach-paint palette for the decal (the HUD's gold, holly and ribbon, with the ink line). */
+const PANEL_GOLD = '#e8b64c';
+const PANEL_INK = '#24140c';
+const PANEL_HOLLY = '#2f6b3a';
+const PANEL_HOLLY_LIGHT = '#4f9a55';
+const PANEL_BERRY = '#d0262b';
+
+/**
+ * The sleigh's rear panel, painted like a 1930s coach: an inked gold
+ * pinstripe frame with curled corners, gold scrollwork either side, and a
+ * holly wreath with berries and a red bow in the middle (the art
+ * reference's wreaths). The panel is the largest surface on screen for the
+ * whole shift; flat red it read as a placeholder box.
+ *
+ * Returns a transparent toon-lit quad on the panel plane; the canvas texture
+ * goes with it when the rig is disposed (disposeObject3D frees maps).
+ */
+export function createRearPanelDecal(): THREE.Mesh {
+  const canvas = document.createElement('canvas');
+  canvas.width = PANEL_DECAL_WIDTH;
+  canvas.height = PANEL_DECAL_HEIGHT;
+  const context = canvas.getContext('2d');
+  if (context) paintRearPanel(context, PANEL_DECAL_WIDTH, PANEL_DECAL_HEIGHT);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  // Toon-lit like the panel under it, so the paint takes the same lamp and moon light; a
+  // little self-light from the same texture keeps the gilt legible with the moon behind.
+  const material = new THREE.MeshToonMaterial({
+    map: texture,
+    emissiveMap: texture,
+    emissive: 0xffffff,
+    emissiveIntensity: PANEL_DECAL_SELF_LIGHT,
+    gradientMap: getToonGradient(),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const panel = SLEIGH_LANDMARKS.rearPanel;
+  const decal = new THREE.Mesh(new THREE.PlaneGeometry(panel.halfWidth * 2, panel.halfHeight * 2), material);
+  decal.name = 'sleighRearPanelDecal';
+  // PlaneGeometry faces +Z: the panel's outward side (the rig faces -Z).
+  decal.position.set(panel.centreX, panel.centreY, panel.z + PANEL_DECAL_LIFT);
+  decal.receiveShadow = true;
+  return decal;
+}
+
+/** Strokes the current path twice: a wide ink line, then the colour on top (the cartoon inked stroke). */
+function inkedStroke(context: CanvasRenderingContext2D, color: string, width: number): void {
+  context.strokeStyle = PANEL_INK;
+  context.lineWidth = width + 4;
+  context.stroke();
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.stroke();
+}
+
+/** Paints the rear-panel design (see {@link createRearPanelDecal}) on a transparent canvas. */
+function paintRearPanel(context: CanvasRenderingContext2D, width: number, height: number): void {
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  const roundRect = (inset: number, radius: number): void => {
+    context.beginPath();
+    context.roundRect(inset, inset, width - inset * 2, height - inset * 2, radius);
+  };
+  // Pinstripe frame: a heavy outer line and a fine inner one.
+  roundRect(16, 28);
+  inkedStroke(context, PANEL_GOLD, 8);
+  roundRect(34, 16);
+  inkedStroke(context, PANEL_GOLD, 3);
+
+  // A tightening gold curl tucked into each inner corner.
+  const curl = (cx: number, cy: number, sx: number, sy: number): void => {
+    context.beginPath();
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40;
+      const angle = t * Math.PI * 3.2;
+      const r = 22 * (1 - 0.8 * t);
+      const x = cx + sx * (r * Math.cos(angle) - 22);
+      const y = cy + sy * (r * Math.sin(angle));
+      if (i === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    }
+    inkedStroke(context, PANEL_GOLD, 3);
+  };
+  const inset = 64;
+  curl(inset + 22, inset, 1, 1);
+  curl(width - inset - 22, inset, -1, 1);
+  curl(inset + 22, height - inset, 1, -1);
+  curl(width - inset - 22, height - inset, -1, -1);
+
+  const cx = width / 2;
+  const cy = height / 2;
+  const wreathRadius = 70;
+  // Scrollwork either side of the wreath: an S-curve ending in a curl.
+  for (const side of [-1, 1]) {
+    context.beginPath();
+    context.moveTo(cx + side * (wreathRadius + 18), cy);
+    context.bezierCurveTo(
+      cx + side * (wreathRadius + 60), cy - 34,
+      cx + side * (wreathRadius + 90), cy + 34,
+      cx + side * (wreathRadius + 128), cy,
+    );
+    context.arc(cx + side * (wreathRadius + 128), cy - 12, 12, Math.PI / 2, side > 0 ? Math.PI * 2.2 : -Math.PI * 1.2, side < 0);
+    inkedStroke(context, PANEL_GOLD, 4);
+  }
+
+  // Wreath: a dark evergreen ring under two rows of holly leaves.
+  context.beginPath();
+  context.arc(cx, cy, wreathRadius, 0, Math.PI * 2);
+  inkedStroke(context, '#1f4a2a', 20);
+  const leaf = (x: number, y: number, angle: number, length: number, color: string): void => {
+    context.save();
+    context.translate(x, y);
+    context.rotate(angle);
+    context.beginPath();
+    // Holly: a pointed leaf with three scallops a side.
+    context.moveTo(-length, 0);
+    for (const sign of [-1, 1]) {
+      for (let k = 1; k <= 3; k++) {
+        const px = -length + (k * 2 * length) / 4;
+        context.quadraticCurveTo(px - length / 4, sign * length * 0.42, px, sign * length * 0.3);
+      }
+      context.quadraticCurveTo(length * 0.75, sign * length * 0.3, length, 0);
+      if (sign < 0) context.moveTo(-length, 0);
+    }
+    context.closePath();
+    context.fillStyle = color;
+    context.fill();
+    context.strokeStyle = PANEL_INK;
+    context.lineWidth = 2.5;
+    context.stroke();
+    context.restore();
+  };
+  const leaves = 18;
+  for (let i = 0; i < leaves; i++) {
+    const angle = (i / leaves) * Math.PI * 2;
+    const r = wreathRadius + (i % 2 === 0 ? -6 : 6);
+    leaf(cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, angle + Math.PI / 2 + (i % 2 === 0 ? 0.5 : -0.5), 17, i % 3 === 0 ? PANEL_HOLLY_LIGHT : PANEL_HOLLY);
+  }
+  // Berry clusters with a highlight glint.
+  for (const angle of [-2.4, -0.75, 0.2, 2.9]) {
+    for (let k = 0; k < 3; k++) {
+      const bx = cx + Math.cos(angle) * wreathRadius + Math.cos(k * 2.1) * 6;
+      const by = cy + Math.sin(angle) * wreathRadius + Math.sin(k * 2.1) * 6;
+      context.beginPath();
+      context.arc(bx, by, 6, 0, Math.PI * 2);
+      context.fillStyle = PANEL_BERRY;
+      context.fill();
+      context.strokeStyle = PANEL_INK;
+      context.lineWidth = 2;
+      context.stroke();
+      context.beginPath();
+      context.arc(bx - 2, by - 2, 1.6, 0, Math.PI * 2);
+      context.fillStyle = '#ffe9d0';
+      context.fill();
+    }
+  }
+  // Red bow at the bottom: two loops and two tails.
+  const bowY = cy + wreathRadius;
+  for (const side of [-1, 1]) {
+    context.beginPath();
+    context.moveTo(cx, bowY);
+    context.bezierCurveTo(cx + side * 40, bowY - 30, cx + side * 44, bowY + 22, cx, bowY);
+    context.fillStyle = PANEL_BERRY;
+    context.fill();
+    context.strokeStyle = PANEL_INK;
+    context.lineWidth = 3;
+    context.stroke();
+    context.beginPath();
+    context.moveTo(cx, bowY);
+    context.lineTo(cx + side * 22, bowY + 40);
+    context.lineTo(cx + side * 10, bowY + 36);
+    context.closePath();
+    context.fill();
+    context.stroke();
+  }
+  context.beginPath();
+  context.arc(cx, bowY, 8, 0, Math.PI * 2);
+  context.fillStyle = PANEL_BERRY;
+  context.fill();
+  context.stroke();
+}
 
 // --- Rudolph -------------------------------------------------------------------
 
