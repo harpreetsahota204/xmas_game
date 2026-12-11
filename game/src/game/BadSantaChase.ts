@@ -32,8 +32,12 @@
  * gives him a fix on the sleigh for `landingTrackSeconds` (he watched it
  * come down), and if he is more than `regroupDistance` m away he cuts
  * through and reappears `regroupMin`–`regroupMax` m behind it (playtest:
- * "make sure he is on to us quickly once we land"). Flying buys a breather,
- * not an escape; losing him happens on the ground.
+ * "make sure he is on to us quickly once we land"). For `landingBoostSeconds`
+ * after the landing he runs at up to `landingBoostShare` of the sleigh's top
+ * ground speed, arriving from a shortcut already at that speed (playtest:
+ * "let him close distance faster"), so the sleigh's leftover flight speed
+ * doesn't carry it clear. Flying buys a breather, not an escape; losing him
+ * happens on the ground.
  */
 
 /** Every tunable in one place (defaults: {@link BAD_SANTA_TUNING}). */
@@ -53,12 +57,15 @@ export interface BadSantaTuning {
   regroupDistance: number;
   regroupMin: number;
   regroupMax: number;
+  landingBoostSeconds: number;
+  landingBoostShare: number;
   /** Chase speed as a share of the sleigh's top ground speed. */
   speedFraction: number;
   /**
    * Rubber band while he can see the sleigh: from `rubberBandStart` m away
    * the speed share rises linearly to `rubberBandMax` at `rubberBandEnd` m.
-   * At most 1: never faster than the sleigh at full speed.
+   * At most 1: never faster than the sleigh at full speed (outside the
+   * landing boost).
    */
   rubberBandStart: number;
   rubberBandEnd: number;
@@ -119,6 +126,8 @@ export const BAD_SANTA_TUNING: BadSantaTuning = {
   regroupDistance: 70,
   regroupMin: 35,
   regroupMax: 50,
+  landingBoostSeconds: 4,
+  landingBoostShare: 1.3,
   speedFraction: 0.92,
   rubberBandStart: 30,
   rubberBandEnd: 90,
@@ -259,6 +268,8 @@ export class BadSantaChase {
   private trackLeft = 0;
   /** The sleigh has flown at least `throwMinAltitude` up since it last touched down. */
   private flew = false;
+  /** Seconds left of the post-landing speed boost. */
+  private boostLeft = 0;
   private throwTimer = 0;
   private rngState: number;
 
@@ -298,6 +309,7 @@ export class BadSantaChase {
     this.sees = false;
     this.trackLeft = 0;
     this.flew = false;
+    this.boostLeft = 0;
     this.lastX = Number.NaN;
     this.vx = this.vy = this.vz = 0;
     for (const ball of this.balls) ball.active = false;
@@ -382,7 +394,7 @@ export class BadSantaChase {
     return hit ? 'hit' : event;
   }
 
-  /** Chase speed cap for a target (m/s): the rubber band's top. Never above the sleigh's top speed. */
+  /** Cruising speed cap for a target (m/s): the rubber band's top, never above the sleigh's top speed (the landing boost aside). */
   maxChaseSpeed(maxSpeed: number): number {
     return maxSpeed * Math.min(1, Math.max(this.tuning.speedFraction, this.tuning.rubberBandMax));
   }
@@ -415,10 +427,13 @@ export class BadSantaChase {
     if (distance <= t.catchRadius && target.altitude <= t.catchMaxAltitude) return this.end('caught');
     if (this.chaseTime >= t.maxChaseSeconds) return this.end('timeout');
     this.trackLeft = Math.max(0, this.trackLeft - delta);
+    this.boostLeft = Math.max(0, this.boostLeft - delta);
     if (this.landed(target)) {
-      // He watched it come down: a fix on the spot, and a shortcut if he fell far behind.
+      // He watched it come down: a fix on the spot, a burst of speed, and a shortcut if he fell far behind.
       this.trackLeft = t.landingTrackSeconds;
+      this.boostLeft = t.landingBoostSeconds;
       const regroup = distance > t.regroupDistance && this.spawnBehind(target, t.regroupMin, t.regroupMax);
+      if (regroup) this.speed = target.maxSpeed * t.landingBoostShare;
       if (regroup || this.phase === 'searching') {
         this.sees = true;
         this.sightTimer = t.sightInterval;
@@ -456,7 +471,8 @@ export class BadSantaChase {
     // Chasing.
     if (!this.sees) return this.setPhase('searching', 'lost-sight');
     const band = clamp01((distance - t.rubberBandStart) / (t.rubberBandEnd - t.rubberBandStart));
-    const share = Math.min(1, t.speedFraction + (t.rubberBandMax - t.speedFraction) * band);
+    const cruise = Math.min(1, t.speedFraction + (t.rubberBandMax - t.speedFraction) * band);
+    const share = this.boostLeft > 0 ? Math.max(cruise, t.landingBoostShare) : cruise;
     this.drive(delta, Math.atan2(dx, dz), target.maxSpeed * share);
     this.throwTimer -= delta;
     if (this.throwTimer <= 0 && target.altitude >= t.throwMinAltitude && distance <= t.throwRange) {

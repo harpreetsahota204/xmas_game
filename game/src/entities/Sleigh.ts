@@ -351,8 +351,9 @@ export const DEFAULT_SLEIGH_TUNING: SleighTuning = {
   diveFlareBase: 4, // touchdown at ~5 m/s
   diveFlarePerMetre: 2.5, // flare starts ~14 m up
   diveResponse: 5,
-  magicRechargePerSecond: 0.08, // 12.5 s to refill driving straight
-  slideRechargeMultiplier: 2.5, // 5 s to refill while sliding
+  // Playtest: losses (Bad Santa, mistakes) must sting, so half the old 0.08 (12.5 s).
+  magicRechargePerSecond: 0.04, // 25 s to refill driving straight
+  slideRechargeMultiplier: 2.5, // 10 s to refill while sliding
 
   slideAngleThreshold: deg(10),
   slideMinSpeed: 6,
