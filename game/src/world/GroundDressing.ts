@@ -176,6 +176,7 @@ export function buildGroundDressing(map: GameMap, options: GroundDressingOptions
   const roads = map.roads.filter((road) => road.points.length >= 2).map(prepareRoad);
   const junctions = findJunctions(roads);
   const grid = new SegmentGrid(roads);
+  assignOverlapLayers(roads, grid);
   const strips = splitIntoStrips(roads, junctions);
 
   const group = new THREE.Group();
@@ -271,6 +272,8 @@ interface PreparedRoad {
   kerbed: boolean;
   /** Class rank (higher = more important); the top-ranked street keeps its ruts through junctions. */
   rank: number;
+  /** Tie-break layer among overlapping same-rank roads (0..OVERLAP_LAYERS-1), see {@link assignOverlapLayers}. */
+  layer: number;
 }
 
 /**
@@ -281,6 +284,17 @@ interface PreparedRoad {
 const CLASS_RANK: Record<string, number> = { motorway: 4, trunk: 4, primary: 3, secondary: 2, tertiary: 1 };
 /** Height step (m) per class rank: 4 mm resolves in a 24-bit depth buffer out to ~150 m (near = 0.5 m). */
 const ROAD_LAYER_STEP = 0.004;
+/**
+ * Same-rank roads that overlap without a shared OSM junction node (T-junctions
+ * onto a way with no vertex there, bends where the next way continues) used to
+ * sit at the same height and z-fight: one street's ruts and slush flashed
+ * through the other. Each overlapping pair gets distinct 1 mm layers (graph
+ * colouring); 3 steps stay under one rank step, so ranks never interleave.
+ */
+const OVERLAP_LAYERS = 4;
+const OVERLAP_LAYER_STEP = 0.001;
+/** Sample spacing (m) along each road when looking for overlapping roads. */
+const OVERLAP_PROBE_SPACING = 2;
 
 /** Derives cumulative distances, mitred normals and tint for one road. */
 function prepareRoad(road: RoadSegment, id: number): PreparedRoad {
@@ -310,6 +324,7 @@ function prepareRoad(road: RoadSegment, id: number): PreparedRoad {
     tint: new THREE.Color(ROAD_TINTS[baseClass] ?? DEFAULT_ROAD_TINT),
     kerbed: !NO_KERB_CLASSES.has(road.class),
     rank: CLASS_RANK[baseClass] ?? 0,
+    layer: 0,
   };
 }
 
@@ -494,6 +509,54 @@ class SegmentGrid {
     }
     return false;
   }
+
+  /** Adds to `out` every road other than `exceptRoad` whose surface covers (x, z). */
+  roadsAt(x: number, z: number, exceptRoad: number, out: Set<number>): void {
+    const list = this.grid.cellOf(x, z);
+    if (!list) return;
+    for (const s of list) {
+      if (s.road === exceptRoad || out.has(s.road)) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const lengthSq = dx * dx + dz * dz || 1;
+      const t = Math.min(Math.max(((x - s.ax) * dx + (z - s.az) * dz) / lengthSq, 0), 1);
+      const ex = s.ax + dx * t - x;
+      const ez = s.az + dz * t - z;
+      if (ex * ex + ez * ez < s.halfWidth * s.halfWidth) out.add(s.road);
+    }
+  }
+}
+
+/**
+ * Gives every road a {@link PreparedRoad.layer} so that no two overlapping
+ * roads of the same rank share a height. Overlaps are found by sampling each
+ * ribbon's centre line and both edges every {@link OVERLAP_PROBE_SPACING} m;
+ * then a greedy colouring in id order (deterministic) picks the lowest layer
+ * no already-coloured neighbour uses. Different ranks are already separated
+ * by {@link ROAD_LAYER_STEP}.
+ */
+function assignOverlapLayers(roads: PreparedRoad[], grid: SegmentGrid): void {
+  const sample: RoadSample = { x: 0, z: 0, nx: 0, nz: 0 };
+  const touching = new Set<number>();
+  for (const road of roads) {
+    touching.clear();
+    const length = road.along[road.along.length - 1];
+    const count = Math.max(1, Math.ceil(length / OVERLAP_PROBE_SPACING));
+    for (let k = 0; k <= count; k++) {
+      const p = sampleRoad(road, (length * k) / count, sample);
+      for (const reach of [0, road.halfWidth * 0.95, -road.halfWidth * 0.95]) {
+        grid.roadsAt(p.x + p.nx * reach, p.z + p.nz * reach, road.id, touching);
+      }
+    }
+    const used = new Set<number>();
+    for (const other of touching) {
+      const neighbour = roads[other];
+      if (other < road.id && neighbour.rank === road.rank) used.add(neighbour.layer);
+    }
+    let layer = 0;
+    while (used.has(layer) && layer < OVERLAP_LAYERS - 1) layer++;
+    road.layer = layer;
+  }
 }
 
 // =============================================================================
@@ -580,7 +643,7 @@ function addRoadRibbon(builder: SurfaceBuilder, strip: Strip): void {
     const [nx, nz] = road.normals[i];
     const s = road.along[i];
     const j = junctionDistances(strip, s);
-    const y = ROAD_Y + road.rank * ROAD_LAYER_STEP;
+    const y = ROAD_Y + road.rank * ROAD_LAYER_STEP + road.layer * OVERLAP_LAYER_STEP;
     const left = builder.vertex(x + nx * hw, y, z + nz * hw, road.tint, [hw, s, hw, SurfaceKind.Road], j);
     const right = builder.vertex(x - nx * hw, y, z - nz * hw, road.tint, [-hw, s, hw, SurfaceKind.Road], j);
     if (previous) builder.quad(previous[0], previous[1], left, right);
