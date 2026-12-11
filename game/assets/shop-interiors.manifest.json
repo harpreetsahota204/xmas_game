@@ -1,28 +1,5 @@
 {
-  "$comment": "Back atlas for the interior-mapped shop windows (src/world/ShopWindows.ts, three-fenestra). One 4x4 sheet generated with the threejs-image-generator skill (Gemini), saved to assets/.cache/shops/sheet.png (gitignored), then packed by scripts/build-shop-atlas.mjs into public/textures/shops/shop-interiors-{2048,1024}.webp. Cells are read row by row, top-left first. Each cell follows three-fenestra's atlas spec: square, back wall centred and filling ~66% of the cell (the outer third shows the side walls, floor and ceiling in one-point perspective), pre-lit.",
-  "generator": "gemini-nano-banana-3 (threejs-image-generator skill)",
-  "aspectRatio": "1:1",
-  "resolution": "4K",
+  "$comment": "Back atlas for the interior-mapped shop windows (src/world/ShopWindows.ts, three-fenestra). Baked in-engine (no image generation): scripts/bake-shop-interiors.mjs renders the sixteen authored rooms of src/tools/shopBake/rooms.ts through the game's toon materials and cartoon-noir pipeline into assets/.cache/shops/sheet.png (gitignored), then scripts/build-shop-atlas.mjs packs public/textures/shops/shop-interiors-{2048,1024}.webp. Cells are read row by row from the top left, framed to three-fenestra's room box (back wall at 66% of the cell).",
   "grid": [4, 4],
-  "cellInset": 0.03,
-  "styleReference": "docs/art/cartoon-noir-reference.jpg",
-  "prompt": "A 4x4 grid of sixteen equal square panels separated by thin solid black gutters, each panel a different 1930s small-town Christmas shop interior at night, seen straight on from the street through the shop window, in a hand-inked 1930s rubber-hose cartoon-noir style matching the reference image: bold confident black ink outlines, flat painted colour with soft cel shading, limited palette of warm lamplight amber, oxblood red, bottle green, cream and deep navy shadows. Every panel uses the same strict one-point perspective: the back wall is a centred rectangle filling about two thirds of the panel, the side walls, wooden floor and ceiling recede symmetrically to it, like looking into a box. Warm glowing pendant lamps, Christmas garlands, small decorated trees and wrapped presents in every shop. No people, no text, no lettering, no signs, no numbers, no window frame, no glass reflections, nothing in the foreground. Panels, left to right, top to bottom: {subjects}.",
-  "subjects": [
-    "toy shop with tin soldiers, rocking horse and dolls on shelves",
-    "bakery with gingerbread, cakes and bread loaves behind a glass counter",
-    "candy shop with jars of peppermints and candy canes",
-    "butcher with hanging hams and a marble counter",
-    "hardware store with tools, sleds and lanterns on pegboard walls",
-    "tailor and haberdashery with suits on mannequins and bolts of cloth",
-    "barber shop with two red leather chairs and a mirror wall",
-    "diner counter with stools, coffee urns and pies under domes",
-    "drugstore soda fountain with stools and a mirrored back bar",
-    "bookshop with tall wooden bookcases and a reading lamp",
-    "florist with red poinsettias, wreaths and holly",
-    "department-store toy display with a model train around a Christmas tree",
-    "hat shop with hats on stands and round hat boxes",
-    "shoe shop with boots on wall shelves and a fitting bench",
-    "general store with barrels, sacks and a pot-bellied stove",
-    "tea room with small round tables, lace cloths and a cake stand"
-  ]
+  "cellInset": 0
 }
