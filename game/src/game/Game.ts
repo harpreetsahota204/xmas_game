@@ -27,6 +27,7 @@ import type { GameMap } from '../world/MapData';
 import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
+import { BuildingLights } from '../world/BuildingLights';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
 import { createChaseWorld } from './ChaseObstacles';
@@ -155,6 +156,8 @@ export class Game {
   private readonly world: WorldBuild;
   /** Festive street props, strung lights and lamp light pools. */
   private readonly dressing: StreetDressing;
+  /** Christmas bulb strings and wreaths on the buildings' street fronts. */
+  private readonly buildingLights: BuildingLights;
 
   // ---- M2 delivery loop ----------------------------------------------------
   private readonly map: GameMap;
@@ -281,6 +284,9 @@ export class Game {
     // Built before toonifyScene so its standard materials get cel-shaded.
     this.dressing = new StreetDressing(map, props, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.dressing.group);
+    // Building lights and wreaths (bulbs are Points, which take no ink).
+    this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites);
+    this.scene.add(this.buildingLights.group);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;
@@ -392,6 +398,7 @@ export class Game {
         this.sleigh.reset(x, z, heading);
         this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
         this.dressing.update(this.sleigh.position);
+        this.buildingLights.update(this.sleigh.position);
       };
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
       // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
@@ -464,6 +471,7 @@ export class Game {
     this.world.landmarks.dispose();
     disposeObject3D(this.world.group);
     this.dressing.dispose();
+    this.buildingLights.dispose();
     this.kids.dispose();
     this.badSantaRig.dispose();
     this.route.dispose();
@@ -549,6 +557,7 @@ export class Game {
     const animDelta = this.reducedMotion ? 0 : delta;
     // Near-detail LOD swaps + warm lamp lights follow the sleigh; the yeti walks.
     this.dressing.update(this.sleigh.position, animDelta);
+    this.buildingLights.update(this.sleigh.position, animDelta);
     this.kids.update(animDelta, this.sleigh.position.x, this.sleigh.position.z);
     this.updateBadSanta(delta);
     this.world.groundDressing.update(this.sleigh.position);
