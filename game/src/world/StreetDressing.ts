@@ -284,6 +284,36 @@ const RINK_YAW = -0.255;
 const RINK_SCALE = 1.25;
 /** Reserved radius (m) around the rink for scatter props. */
 const RINK_RESERVED_RADIUS = 22;
+/** Rinks drawn at full detail (16.5k tris each) within this radius (m); the rest use the 2.7k-tri LOD1. */
+const RINK_NEAR_COUNT = 2;
+const RINK_NEAR_RADIUS = 160;
+
+/**
+ * Neighbourhood rinks: Winnipeg floods a rink in nearly every park. The
+ * biggest parks near spawn get one each (≥ the min area, within the radius,
+ * nearest first), at community scale (24 × 12 m), in view of a road
+ * (5–40 m off it) and at least the spacing apart from every other rink.
+ */
+const PARK_RINK_CAP = 6;
+const PARK_RINK_MIN_AREA = 5000;
+const PARK_RINK_RADIUS = 1800;
+const PARK_RINK_SCALE = 1;
+const PARK_RINK_ROAD_GAP_MIN = 5;
+const PARK_RINK_ROAD_GAP_MAX = 40;
+/** Reserved radius (m) round a community rink: its 24 × 12 m boards plus the hut, lamps and benches. */
+const PARK_RINK_RESERVED_RADIUS = 17;
+/** Minimum distance (m) between rinks, so each neighbourhood has its own. */
+const RINK_SPACING = 260;
+
+/**
+ * Rinks on the river ice, like the river trail rinks below The Forks: up to
+ * the cap, at least the shore gap (m) from either bank and the bridge gap
+ * from any road over the river, long axis along the river.
+ */
+const RIVER_RINK_CAP = 3;
+const RIVER_RINK_SCALE = 1.15;
+const RIVER_RINK_SHORE_GAP = 6;
+const RIVER_RINK_BRIDGE_GAP = 40;
 
 // ---- Cottages (real houses on small OSM lots; see HouseSites.ts) -----------
 
@@ -323,12 +353,17 @@ const STABLE_DRESSING: readonly { id: 'hay-bale' | 'display-sleigh'; x: number; 
 ];
 /** River ice sits on the water flats WorldBuilder draws at y = 0.03 (its WATER_Y). */
 const RIVER_ICE_Y = 0.03;
-/** Ice-fishing spots within this distance (m) of the Red–Assiniboine confluence at The Forks. */
+/**
+ * Ice-fishing camps spread along both rivers within this distance (m) of The
+ * Forks (the Red–Assiniboine confluence); count cap, spacing (m) and
+ * clearance from the riverbank and bridges (m).
+ */
 const FISHING_CENTRE = new THREE.Vector2(330, 890);
-const FISHING_RADIUS = 420;
-/** Fishing spots: count, spacing (m) and clearance from the riverbank and bridges (m). */
-const FISHING_COUNT = 8;
-const FISHING_SPACING = 22;
+const FISHING_RADIUS = 2600;
+const FISHING_COUNT = 30;
+const FISHING_SPACING = 60;
+/** Share of camps with a snowmobile parked beside the hole (how anglers get out on the ice). */
+const FISHING_SNOWMOBILE_CHANCE = 0.4;
 const FISHING_SHORE_GAP = 9;
 const FISHING_BRIDGE_GAP = 10;
 /** Kit scale: the 1.4 m source slab → a 2.1 m patch, readable from the bank. */
@@ -351,6 +386,20 @@ const ICE_PATCH_BRIDGE_GAP = 6;
 const ICE_PATCH_CAMP_GAP = 5;
 /** Ice blocks cut from each hole, stacked 2.5–4.5 m away. */
 const ICE_BLOCKS_PER_SPOT = 3;
+
+/**
+ * Ice blocks left on the roads (cut from the river for ice sculptures and
+ * stacked at the kerb): little stacks of 2–3 just inside the kerb, which
+ * the sleigh smashes through. Every spacing (m) along streets of these
+ * classes within the radius (m) of spawn, a hashed chance; cluster cap.
+ */
+const ROAD_ICE_CLASSES = new Set(['residential', 'unclassified', 'tertiary', 'secondary']);
+const ROAD_ICE_SPACING = 45;
+const ROAD_ICE_CHANCE = 0.4;
+const ROAD_ICE_RADIUS = 1800;
+const ROAD_ICE_CAP = 70;
+/** How far (m) inside the kerb the stack's centre sits: the blocks are ~1.3 m across. */
+const ROAD_ICE_KERB_INSET = 1.1;
 
 // ---- Old Market Square mall Santa, nutcrackers + spawn signpost --------------
 
@@ -573,6 +622,9 @@ export interface DressingStats {
   nutcrackers: number;
   fishingKits: number;
   iceBlocks: number;
+  /** Of those, the kerbside stacks, and the rinks (The Forks, river, parks). */
+  roadIceBlocks: number;
+  rinks: number;
   /** Snow-crusted hex ice patches on the rivers round The Forks. */
   icePatches: number;
   hayBales: number;
@@ -629,6 +681,9 @@ export interface DressingLandmarks {
   icePatch: LandmarkSpot | null;
   /** Every ice star (market first, then the park stars, then the corner stars). */
   stars: LandmarkSpot[];
+  /** Every rink (The Forks, the river, the parks) and the first kerbside ice-block stack. */
+  rinks: LandmarkSpot[];
+  roadIce: LandmarkSpot | null;
   /** Live snowmobile rider positions (updated every frame; QA captures read it). */
   riders: LandmarkSpot[];
 }
@@ -793,7 +848,8 @@ export class StreetDressing {
     // market clusters there are ~25, so beyond a block they draw as boxes.
     addLayer(models['market-stall'], plan.stalls, { castShadow: false, nearCount: near(6), nearRadius: 80 * this.viewScale, detail: false, pooled: true });
     addLayer(models['ice-star'], plan.stars, { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
-    addLayer(models.rink, [plan.rink], { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
+    // Rinks: the nearest two at full detail, the rest as the LOD1 (the hut, boards and lamps still read).
+    addLayer(models.rink, plan.rinks, { castShadow: false, nearCount: near(RINK_NEAR_COUNT), nearRadius: RINK_NEAR_RADIUS * this.viewScale, detail: false, farLod: true });
 
     // Cottages: three LOD rings (see COTTAGE_* constants). Far proxies sit
     // in the fog-distance chunks like the extruded houses they replace.
@@ -833,7 +889,8 @@ export class StreetDressing {
     const sacks = addLayer(models.sack, plan.sacks, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
     // River camps: a handful of light props, full detail within the detail range.
     addLayer(models['ice-fishing-hole-kit'], plan.fishingKits, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
-    const iceBlocks = addLayer(models['ice-block'], plan.iceBlocks, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
+    // Ice blocks: river camps and kerbside stacks; full detail near the sleigh, box proxies beyond.
+    const iceBlocks = addLayer(models['ice-block'], plan.iceBlocks, { castShadow: false, nearCount: near(16), nearRadius: 70 * this.viewScale, detail: true, pooled: true });
     // Ice patches: flat 300-tri tiles near the sleigh, hexagonal lathe proxies
     // (one pooled mesh) out to the detail range. No collider, not breakable.
     addLayer(models['hex-tile'], plan.icePatches, { castShadow: false, nearCount: near(16), nearRadius: 70 * this.viewScale, detail: true, pooled: true, ink: false });
@@ -965,6 +1022,8 @@ export class StreetDressing {
       nutcrackers: plan.nutcrackers.length,
       fishingKits: plan.fishingKits.length,
       iceBlocks: plan.iceBlocks.length,
+      roadIceBlocks: plan.iceBlocks.length - plan.roadIceStart,
+      rinks: plan.rinks.length,
       icePatches: plan.icePatches.length,
       hayBales: plan.hayBales.length,
       snowmobiles: plan.snowmobiles.length,
@@ -991,6 +1050,8 @@ export class StreetDressing {
       yeti: plan.yetiPaths[0] ? { x: plan.yetiPaths[0].x, z: plan.yetiPaths[0].z, yaw: 0 } : null,
       nutcracker: spot(plan.nutcrackers[0]),
       fishingKit: spot(plan.fishingKits[0]),
+      rinks: plan.rinks.map((rink) => ({ x: rink.x, z: rink.z, yaw: rink.yaw })),
+      roadIce: spot(plan.iceBlocks[plan.roadIceStart]),
       igloo: spot(plan.igloos[0]),
       realSnowman: spot(plan.realSnowmen[0]),
       snowmobile: spot(plan.snowmobiles[0]),
@@ -1489,6 +1550,12 @@ interface LayerOptions {
    */
   ink?: boolean;
   /**
+   * Far instances draw the model's LOD1 parts instead of a proxy (set
+   * pieces like the rink, whose flat footprint no lathe proxy captures).
+   * Needs `nearCount > 0` and a model with LOD1; no mid ring.
+   */
+  farLod?: boolean;
+  /**
    * Per-instance colours (linear RGB, 3 per placement) for the model's
    * {@link PropPart.tintable} parts (the cottage wall paint).
    */
@@ -1595,8 +1662,9 @@ class PropLayer implements BreakableLayer {
     this.scales = new Float32Array(count);
     this.broken = new Uint8Array(count);
     this.tints = options.tints ?? null;
-    const lod = model.proxy !== null && options.nearCount > 0;
-    const mid = lod && model.lod !== null && (options.midCount ?? 0) > 0;
+    const farLod = options.farLod === true ? model.lod : null;
+    const lod = (model.proxy !== null || farLod !== null) && options.nearCount > 0;
+    const mid = lod && farLod === null && model.lod !== null && (options.midCount ?? 0) > 0;
     this.nearCapacity = lod ? options.nearCount : 0;
     this.midCapacity = mid ? options.midCount ?? 0 : 0;
     this.nearRadius2 = options.nearRadius * options.nearRadius;
@@ -1628,8 +1696,9 @@ class PropLayer implements BreakableLayer {
     // Far layer: body parts (proxy, or the full model) and glow parts each
     // bucketed by the group chunkGroupAt picks for an instance (its chunk's
     // props or detail group, or one map-wide bucket when pooled).
-    const farGlow = (model.lod && mid ? model.lod : model.parts).filter((part) => part.kind === 'glow');
-    const farBody: PropPart[] = lod && model.proxy ? [model.proxy] : model.parts.filter((part) => part.kind !== 'glow');
+    const farParts = lod && farLod ? farLod : model.parts;
+    const farGlow = (model.lod && mid ? model.lod : farParts).filter((part) => part.kind === 'glow');
+    const farBody: PropPart[] = lod && !farLod && model.proxy ? [model.proxy] : farParts.filter((part) => part.kind !== 'glow');
     const farShadow = options.farCastShadow ?? options.castShadow;
     for (const [parts, glow] of [[farBody, false], [farGlow, true]] as const) {
       if (parts.length === 0) continue;
@@ -2014,7 +2083,8 @@ interface DressingPlan {
   stalls: Placement[];
   /** Ice-star sculptures: the market star (if it fits) first, then the park and corner stars. */
   stars: Placement[];
-  rink: Placement;
+  /** Rinks: The Forks lawn first, then the rinks on the river ice, then the park rinks. */
+  rinks: Placement[];
   /** Cottages on converted house lots and infill homes (HouseSites). */
   cottages: Placement[];
   /** Santa's stable corner at The Forks (stable, hay bales, display sleigh). */
@@ -2035,6 +2105,8 @@ interface DressingPlan {
   /** Ice-fishing spots and cut ice blocks on the frozen river near The Forks. */
   fishingKits: Placement[];
   iceBlocks: Placement[];
+  /** Index of the first kerbside ice block in {@link iceBlocks} (the river camps' come first). */
+  roadIceStart: number;
   /** Snow-crusted hex ice patches on the rivers round The Forks. */
   icePatches: Placement[];
   /** Nutcracker guards: those flanking the Old Market Square tree first, then the market clusters' pairs. */
@@ -2142,6 +2214,125 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   if (stable) setPieceSpots.push(stable);
   const markets = findClearings(MARKET_CLEAR_RADIUS, MARKET_CLUSTER_CAP, 161);
   const extraStables = findClearings(STABLE_CLEAR_RADIUS + 1, EXTRA_STABLE_CAP, 162);
+
+  /** Yaw that turns a park prop's front (+Z) toward the nearest road, else a hashed angle. */
+  const faceRoad = (x: number, z: number, fallback: number): number => {
+    const road = roadIndex.nearest(x, z, nearestRoad);
+    return Number.isFinite(road.distance) ? Math.atan2(nearestRoad[0] - x, nearestRoad[1] - z) : fallback;
+  };
+
+  // ---- Rinks: The Forks lawn, the river ice, then the neighbourhood parks ------
+  /** Distance (m) from (x, z) to the edge of the river it is on, or -1 if on land. */
+  const onRiver = (x: number, z: number): number => {
+    const id = water.hit(x, z, 0);
+    return id < 0 ? -1 : ringDistance(x, z, map.water[id].points);
+  };
+  const rinkSize = kit.models.rink.size;
+  /** Corners and side midpoints of a rink's footprint (padded by `pad` m), in world space. */
+  const rinkOutline = (x: number, z: number, yaw: number, scale: number, pad: number): [number, number][] => {
+    const halfX = (rinkSize.x / 2) * scale + pad;
+    const halfZ = (rinkSize.z / 2) * scale + pad;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const points: [number, number][] = [];
+    for (const [lx, lz] of [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      points.push([x + lx * halfX * cos + lz * halfZ * sin, z - lx * halfX * sin + lz * halfZ * cos]);
+    }
+    return points;
+  };
+  /** A grid of points (≤ 5 m apart) over a rink's footprint padded by `pad` m, in world space. */
+  const rinkGrid = (x: number, z: number, yaw: number, scale: number, pad: number): [number, number][] => {
+    const halfX = (rinkSize.x / 2) * scale + pad;
+    const halfZ = (rinkSize.z / 2) * scale + pad;
+    const stepsX = Math.ceil((2 * halfX) / 5);
+    const stepsZ = Math.ceil((2 * halfZ) / 5);
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const points: [number, number][] = [];
+    for (let i = 0; i <= stepsX; i++) {
+      for (let j = 0; j <= stepsZ; j++) {
+        const lx = -halfX + (2 * halfX * i) / stepsX;
+        const lz = -halfZ + (2 * halfZ * j) / stepsZ;
+        points.push([x + lx * cos + lz * sin, z - lx * sin + lz * cos]);
+      }
+    }
+    return points;
+  };
+  const rinks: Placement[] = [{ x: RINK_POSITION.x, y: 0, z: RINK_POSITION.y, yaw: RINK_YAW, scale: RINK_SCALE }];
+  const rinkClear = (x: number, z: number): boolean =>
+    rinks.every((other) => Math.hypot(other.x - x, other.z - z) >= RINK_SPACING);
+
+  // River rinks: dart over the rivers' bounds, nearest spawn first; the long
+  // axis takes whichever of 12 headings leaves the most ice to either bank.
+  const riverCandidates: Placement[] = [];
+  const [waterMinX, waterMinZ, waterMaxX, waterMaxZ] = map.water.reduce(
+    (box, area) => {
+      const [minX, minZ, maxX, maxZ] = polygonBounds(area.points);
+      return [Math.min(box[0], minX), Math.min(box[1], minZ), Math.max(box[2], maxX), Math.max(box[3], maxZ)];
+    },
+    [Infinity, Infinity, -Infinity, -Infinity],
+  );
+  for (let attempt = 0; attempt < 4000 && map.water.length > 0; attempt++) {
+    const x = waterMinX + hash01(attempt, 0, 121) * (waterMaxX - waterMinX);
+    const z = waterMinZ + hash01(attempt, 0, 122) * (waterMaxZ - waterMinZ);
+    if (onRiver(x, z) < rinkSize.z / 2 + RIVER_RINK_SHORE_GAP) continue;
+    if (roadIndex.surfaceDistance(x, z) < RIVER_RINK_BRIDGE_GAP) continue;
+    let bestYaw = 0;
+    let bestGap = -Infinity;
+    for (let k = 0; k < 12; k++) {
+      const yaw = (k / 12) * Math.PI;
+      const gap = Math.min(...rinkOutline(x, z, yaw, RIVER_RINK_SCALE, 0).map(([px, pz]) => onRiver(px, pz)));
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestYaw = yaw;
+      }
+    }
+    if (bestGap < RIVER_RINK_SHORE_GAP) continue;
+    // Open ice: no landmark looming over the boards, and no building (rail-bridge
+    // counterweights and piers are thin OSM footprints over the water) anywhere
+    // in a 5 m grid over the rink plus 12 m.
+    if (nearLandmark(x, z, SETPIECE_LANDMARK_GAP) || rinkGrid(x, z, bestYaw, RIVER_RINK_SCALE, 12).some(([px, pz]) => buildings.blocked(px, pz, 2.5))) continue;
+    riverCandidates.push({ x, y: RIVER_ICE_Y, z, yaw: bestYaw, scale: RIVER_RINK_SCALE });
+  }
+  riverCandidates.sort((a, b) => fromSpawn(a.x, a.z) - fromSpawn(b.x, b.z));
+  for (const candidate of riverCandidates) {
+    if (rinks.length > RIVER_RINK_CAP) break;
+    if (!rinkClear(candidate.x, candidate.z)) continue;
+    rinks.push(candidate);
+    reserved.push({ x: candidate.x, z: candidate.z, radius: PARK_RINK_RESERVED_RADIUS * RIVER_RINK_SCALE });
+  }
+
+  // Park rinks: per park, the clear spot nearest its road (so it is seen from the street).
+  let parkRinks = 0;
+  for (const park of parks) {
+    if (parkRinks >= PARK_RINK_CAP) break;
+    if (park.area < PARK_RINK_MIN_AREA || fromSpawn(park.centre[0], park.centre[1]) > PARK_RINK_RADIUS) continue;
+    const [minX, minZ, maxX, maxZ] = polygonBounds(park.points);
+    let best: Placement | null = null;
+    let bestGap = Infinity;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const x = minX + hash01(park.id, attempt, 123) * (maxX - minX);
+      const z = minZ + hash01(park.id, attempt, 124) * (maxZ - minZ);
+      if (!pointInPolygon(x, z, park.points)) continue;
+      const roadGap = roadIndex.surfaceDistance(x, z);
+      if (roadGap < PARK_RINK_ROAD_GAP_MIN + rinkSize.z / 2 || roadGap > PARK_RINK_ROAD_GAP_MAX || roadGap >= bestGap) continue;
+      if (!rinkClear(x, z) || inReserved(x, z, PARK_RINK_RESERVED_RADIUS)) continue;
+      if (homes.hasWithin(x, z, PARK_RINK_RESERVED_RADIUS + 4) || nearLandmark(x, z, PARK_RINK_RESERVED_RADIUS + SETPIECE_LANDMARK_GAP)) continue;
+      // Boards parallel to the street: the rink's +Z (its short side) faces the road.
+      const yaw = faceRoad(x, z, 0);
+      const fits = rinkOutline(x, z, yaw, PARK_RINK_SCALE, 2).every(([px, pz]) =>
+        pointInPolygon(px, pz, park.points) && roadIndex.surfaceDistance(px, pz) > 1.5 &&
+        !buildings.blocked(px, pz, 1) && !water.blocked(px, pz, 1));
+      if (!fits || !discClear(x, z, 6)) continue;
+      bestGap = roadGap;
+      best = { x, y: 0, z, yaw, scale: PARK_RINK_SCALE };
+    }
+    if (!best) continue;
+    rinks.push(best);
+    reserved.push({ x: best.x, z: best.z, radius: PARK_RINK_RESERVED_RADIUS });
+    setPieceSpots.push(best);
+    parkRinks++;
+  }
 
   // ---- Lamps (+ strung light spans) ----------------------------------------
   const lampModel = kit.models['lamp-post'];
@@ -2412,11 +2603,6 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   }
 
   // ---- Parks: igloo houses and realistic snowmen ------------------------------
-  /** Yaw that turns a park prop's front (+Z) toward the nearest road, else a hashed angle. */
-  const faceRoad = (x: number, z: number, fallback: number): number => {
-    const road = roadIndex.nearest(x, z, nearestRoad);
-    return Number.isFinite(road.distance) ? Math.atan2(nearestRoad[0] - x, nearestRoad[1] - z) : fallback;
-  };
   const igloos: Placement[] = [];
   for (const park of parks) {
     if (igloos.length >= IGLOO_CAP) break;
@@ -2560,9 +2746,6 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     }
   });
 
-  // ---- The Forks rink --------------------------------------------------------
-  const rink: Placement = { x: RINK_POSITION.x, y: 0, z: RINK_POSITION.y, yaw: RINK_YAW, scale: RINK_SCALE };
-
   // ---- Stable corners: hay bales, the display sleigh, a gift sack -------------
   const hayBales: Placement[] = [];
   const displaySleighs: Placement[] = [];
@@ -2675,12 +2858,9 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   const fishingKits: Placement[] = [];
   const iceBlocks: Placement[] = [];
   const fishingPoints = new PointIndex(FISHING_SPACING);
-  /** Distance (m) from (x, z) to the bank of the river it is on, or -1 if on land. */
-  const onRiver = (x: number, z: number): number => {
-    const id = water.hit(x, z, 0);
-    return id < 0 ? -1 : ringDistance(x, z, map.water[id].points);
-  };
-  for (let attempt = 0; attempt < 600 && fishingKits.length < FISHING_COUNT; attempt++) {
+  const campSnowmobiles: Placement[] = [];
+  // Dart throwing over the disc: most darts land on land (the rivers are ~100 m bands), hence the many attempts.
+  for (let attempt = 0; attempt < 8000 && fishingKits.length < FISHING_COUNT; attempt++) {
     const angle = hash01(attempt, 0, 101) * Math.PI * 2;
     const reach = Math.sqrt(hash01(attempt, 0, 102)) * FISHING_RADIUS;
     const x = FISHING_CENTRE.x + Math.cos(angle) * reach;
@@ -2688,6 +2868,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     if (onRiver(x, z) < FISHING_SHORE_GAP) continue;
     // Bridges are roads over the river: keep the camps out from under them.
     if (roadIndex.surfaceDistance(x, z) < FISHING_BRIDGE_GAP || fishingPoints.hasWithin(x, z, FISHING_SPACING)) continue;
+    if (inReserved(x, z, 6)) continue; // the river rinks
     fishingPoints.add(x, z);
     fishingKits.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 103) * Math.PI * 2, scale: FISHING_SCALE });
     for (let b = 0; b < ICE_BLOCKS_PER_SPOT; b++) {
@@ -2697,6 +2878,15 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
       const bz = z + Math.sin(around) * distance;
       if (onRiver(bx, bz) < 2 || roadIndex.surfaceDistance(bx, bz) < FISHING_BRIDGE_GAP) continue;
       iceBlocks.push({ x: bx, y: RIVER_ICE_Y, z: bz, yaw: hash01(attempt, b, 106) * Math.PI, scale: 0.8 + hash01(attempt, b, 107) * 0.35 });
+    }
+    if (hash01(attempt, 0, 108) < FISHING_SNOWMOBILE_CHANCE) {
+      // Parked on the far side of the hole from the blocks' first spot, nose out.
+      const around = hash01(attempt, 0, 104) * Math.PI * 2 + Math.PI;
+      const sx = x + Math.cos(around) * 4;
+      const sz = z + Math.sin(around) * 4;
+      if (onRiver(sx, sz) >= 2.5 && roadIndex.surfaceDistance(sx, sz) >= FISHING_BRIDGE_GAP) {
+        campSnowmobiles.push({ x: sx, y: RIVER_ICE_Y, z: sz, yaw: around + Math.PI / 2, scale: 1 });
+      }
     }
   }
 
@@ -2715,7 +2905,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     // The whole tile on the ice (hex circumradius 1.15 m at scale 1).
     if (onRiver(x, z) < ICE_PATCH_SHORE_GAP + 1.15 * scale) continue;
     if (roadIndex.surfaceDistance(x, z) < ICE_PATCH_BRIDGE_GAP + 1.15 * scale) continue;
-    if (Math.hypot(x - RINK_POSITION.x, z - RINK_POSITION.y) < RINK_RESERVED_RADIUS + 4) continue;
+    if (inReserved(x, z, 4)) continue;
     if (patchPoints.hasWithin(x, z, ICE_PATCH_SPACING) || campPoints.hasWithin(x, z, ICE_PATCH_CAMP_GAP)) continue;
     patchPoints.add(x, z);
     icePatches.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 114) * Math.PI * 2, scale });
@@ -2761,6 +2951,41 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   });
 
   for (const plow of plows) solid(plow, kit.models['snow-plow'].size, 0.9);
+  snowmobiles.push(...campSnowmobiles);
+
+  // ---- Ice blocks stacked inside the kerb (smash-through) ----------------------
+  const roadIceStart = iceBlocks.length;
+  let roadIceStacks = 0;
+  const roadIcePoints = new PointIndex(ROAD_ICE_SPACING);
+  map.roads.forEach((road, roadId) => {
+    if (!ROAD_ICE_CLASSES.has(road.class)) return;
+    walkRoad(road, ROAD_ICE_SPACING / 2, ROAD_ICE_SPACING, (x, z, tx, tz, station) => {
+      if (roadIceStacks >= ROAD_ICE_CAP || fromSpawn(x, z) > ROAD_ICE_RADIUS) return;
+      if (hash01(roadId, station, 251) >= ROAD_ICE_CHANCE) return;
+      const side = hash01(roadId, station, 252) < 0.5 ? 1 : -1;
+      const nx = -tz * side;
+      const nz = tx * side;
+      const offset = road.width / 2 - ROAD_ICE_KERB_INSET;
+      const cx = x + nx * offset;
+      const cz = z + nz * offset;
+      // A real kerb (just outside is off every road: not a median or a merge), not a junction or bridge.
+      if (roadIndex.surfaceDistance(cx + nx * (ROAD_ICE_KERB_INSET + 1), cz + nz * (ROAD_ICE_KERB_INSET + 1)) <= 0) return;
+      if (intersections.hasWithin(cx, cz, INTERSECTION_CLEARANCE + 8) || water.blocked(cx, cz, 2)) return;
+      if (parkedPoints.hasWithin(cx, cz, 8) || roadIcePoints.hasWithin(cx, cz, ROAD_ICE_SPACING) || inReserved(cx, cz, 2)) return;
+      roadIcePoints.add(cx, cz);
+      roadIceStacks++;
+      const count = 2 + (hash01(roadId, station, 253) < 0.5 ? 1 : 0);
+      for (let b = 0; b < count; b++) {
+        // In a row along the kerb, ~1.5 m apart, each turned a little.
+        const along = (b - (count - 1) / 2) * 1.5;
+        iceBlocks.push({
+          x: cx + tx * along, y: 0, z: cz + tz * along,
+          yaw: Math.atan2(tx, tz) + (hash01(roadId, station * 4 + b, 254) - 0.5) * 0.6,
+          scale: 0.8 + hash01(roadId, station * 4 + b, 255) * 0.3,
+        });
+      }
+    });
+  });
 
   // ---- Cottages (converted lots + infill homes) and their yards ----------------
   // Small per-house jitter so rows of cottages don't read as copies: a few
@@ -2872,7 +3097,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     marketTree,
     stalls,
     stars,
-    rink,
+    rinks,
     cottages,
     stable,
     stables,
@@ -2885,6 +3110,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     signposts,
     fishingKits,
     iceBlocks,
+    roadIceStart,
     icePatches,
     nutcrackers,
     igloos,

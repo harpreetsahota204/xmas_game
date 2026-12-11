@@ -67,7 +67,16 @@
       "aiContent": false,
       "targetTriangles": 15000,
       "textureSize": 1024,
-      "use": "The Forks river-rink centrepiece"
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 2500,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "use": "Community rinks: The Forks lawn, the river ice and open parks"
     },
     {
       "id": "kid",
