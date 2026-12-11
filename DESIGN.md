@@ -30,6 +30,7 @@ decorated trees, a skating rink in the square.
    - Naughty house + **coal** → points, Spirit up
    - Wrong item → **stumble**, Spirit down
 4. Correct deliveries add a few seconds to the clock and light the town.
+   Every third correct delivery in a row (a **perfect streak**) adds 15 s more.
 5. Clock hits zero → run ends, graded on **Score + Christmas Spirit %**.
 
 ## Controls
@@ -49,6 +50,8 @@ decorated trees, a skating rink in the square.
 - **One combined score.**
 - Each correct delivery = base points × combo multiplier.
 - Consecutive correct deliveries build the multiplier; a miss or wrong item breaks it.
+- **Perfect streak (2026-12-11):** every 3rd correct delivery in a row (combo 3, 6, 9 …)
+  adds +15 s on top of the per-delivery +6 s. Anything that breaks the combo restarts it.
 - Time left at the end folds in as a **time bonus**.
 - **Tuning knob:** the size of the time bonus vs. delivery points decides whether it
   feels more "racer" or more "delivery."

@@ -21,6 +21,14 @@ import { stuntTier, TIER_NAMES, type BankedStunt, type StuntTracker } from './St
 const MS_TO_KMH = 3.6;
 /** How long a banner stays visible, in ms. */
 const BANNER_MS = 1400;
+/** A perfect-streak banner holds longer: it carries a second line and is the rarer beat. */
+const STREAK_BANNER_MS = 2200;
+/** How long a clock tag (+6s, −3s, +15s) stays up, in ms. */
+const CLOCK_TAG_MS = 1500;
+/** The gold streak tag lands just after the per-delivery tag, so the two read as "+6, then +15 more". */
+const STREAK_TAG_DELAY_MS = 220;
+/** Clock pulse on a perfect streak, in ms. */
+const CLOCK_PULSE_MS = 650;
 /** Circumference of the clock ring (r = 18 in the SVG viewBox). */
 const CLOCK_CIRCUMFERENCE = 2 * Math.PI * 18;
 
@@ -82,7 +90,9 @@ export class Hud {
   private readonly spiritMeter = this.getElement('#spirit-meter');
   private readonly stuntLive = this.getElement('#stunt-live');
   private readonly stuntBanked = this.getElement('#stunt-banked');
+  private readonly clockBadge = this.getElement('.clock-badge');
   private readonly clockValue = this.getElement('#clock-value');
+  private readonly clockTags = this.getElement('#clock-tags');
   private readonly clockArc = this.getElement('#clock-arc');
   private readonly niceLeft = this.getElement('#nice-left');
   private readonly naughtyLeft = this.getElement('#naughty-left');
@@ -158,12 +168,18 @@ export class Hud {
   /**
    * Shows delivery feedback. Correct deliveries celebrate with points;
    * coal-to-nice is the loudest, saddest banner on purpose (DESIGN: "the sin").
+   * A delivery that completes a perfect streak leads with the streak bonus and
+   * keeps the points as a second line: banners replace each other, so a
+   * separate streak banner would wipe the delivery one.
    */
   showDelivery(result: DeliveryResult, item: ThrowItem, household: Household): void {
+    this.popClock(result);
     if (result.correct) {
       const what = item === 'gift' ? 'Merry Christmas!' : 'Coal for you!';
       const combo = result.combo > 1 ? ` · combo ${result.combo}` : '';
-      this.banner(`${what} +${result.points}${combo}`, 'delivery-good');
+      const line = `${what} +${result.points}${combo}`;
+      if (result.streakBonus > 0) this.banner(`Perfect streak! +${result.streakBonus}s`, 'streak', line, STREAK_BANNER_MS);
+      else this.banner(line, 'delivery-good');
     } else if (household === 'nice') {
       this.banner('Oh no — coal for a nice kid!', 'delivery-sin');
     } else {
@@ -400,10 +416,80 @@ export class Hud {
     }
   }
 
-  /** One centre-top banner at a time: pop in, hold, float up and fade. */
-  private banner(text: string, kind: string): void {
+  /**
+   * Shows where a delivery's seconds went, at the shift clock: a small tag
+   * for the per-delivery bonus (green) or stumble (red) and, when a perfect
+   * streak paid out, a bigger gold tag plus a gold pulse of the clock. The
+   * clock's own jump is too small to notice mid-drive.
+   */
+  private popClock(result: DeliveryResult): void {
+    const still = prefersReducedMotion();
+    // Only this delivery's tags: a leftover from a quick previous delivery would make the row ambiguous.
+    this.clockTags.replaceChildren();
+    const base = result.timeDelta - result.streakBonus;
+    if (base !== 0) this.clockTag(`${base > 0 ? '+' : '−'}${Math.abs(base)}s`, base > 0 ? 'gain' : 'loss', 0, still);
+    if (result.streakBonus <= 0) return;
+    this.clockTag(`+${result.streakBonus}s`, 'streak', STREAK_TAG_DELAY_MS, still);
+    // Literal colours: --ink and --gold-bright (keyframe values don't take var() everywhere).
+    const rest = '3px 3px 0 #140e0a';
+    const glow = '3px 3px 0 #140e0a, 0 0 0 4px #ffd27a, 0 0 22px 8px rgba(255, 210, 122, 0.85)';
+    this.clockBadge.animate(
+      still
+        ? [{ boxShadow: rest }, { boxShadow: glow, offset: 0.3 }, { boxShadow: rest }]
+        : [
+            { transform: 'scale(1)', boxShadow: rest },
+            { transform: 'scale(1.22)', boxShadow: glow, offset: 0.3 },
+            { transform: 'scale(1)', boxShadow: rest },
+          ],
+      { duration: CLOCK_PULSE_MS, delay: STREAK_TAG_DELAY_MS, easing: 'ease-out' },
+    );
+  }
+
+  /**
+   * Spawns one clock tag under the clock that pops in, rises over the
+   * clock's lower edge and fades, then removes itself.
+   *
+   * @param text - Tag text, e.g. "+6s".
+   * @param kind - 'gain', 'loss' or 'streak' (styles.css colours it).
+   * @param delay - Start delay (ms).
+   * @param still - Reduced motion: fade only, no pop or rise.
+   */
+  private clockTag(text: string, kind: string, delay: number, still: boolean): void {
+    const tag = document.createElement('span');
+    tag.className = 'clock-tag';
+    tag.dataset.kind = kind;
+    tag.textContent = text;
+    this.clockTags.append(tag);
+    const frames: Keyframe[] = still
+      ? [{ opacity: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }]
+      : [
+          { opacity: 0, transform: 'translateY(6px) scale(0.5)' },
+          { opacity: 1, transform: 'translateY(0) scale(1.2)', offset: 0.12 },
+          { opacity: 1, transform: 'translateY(-4px) scale(1)', offset: 0.7 },
+          { opacity: 0, transform: 'translateY(-16px) scale(1)' },
+        ];
+    // 'backwards' holds the invisible first frame through the delay.
+    const animation = tag.animate(frames, { duration: CLOCK_TAG_MS, delay, easing: 'ease-out', fill: 'backwards' });
+    animation.onfinish = () => tag.remove();
+  }
+
+  /**
+   * One centre-top banner at a time: pop in, hold, float up and fade.
+   *
+   * @param text - Headline.
+   * @param kind - Style hook (styles.css `#stunt-banked[data-kind]`).
+   * @param detail - Optional smaller second line.
+   * @param duration - Visible time (ms).
+   */
+  private banner(text: string, kind: string, detail = '', duration = BANNER_MS): void {
     this.stuntBanked.textContent = text;
     this.stuntBanked.dataset.kind = kind;
+    if (detail) {
+      const line = document.createElement('small');
+      line.className = 'banner-detail';
+      line.textContent = detail;
+      this.stuntBanked.append(line);
+    }
     this.stuntBanked.getAnimations().forEach((animation) => animation.cancel());
     this.stuntBanked.animate(
       [
@@ -412,7 +498,7 @@ export class Hud {
         { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.7 },
         { opacity: 0, transform: 'translateX(-50%) translateY(-14px) scale(1)' },
       ],
-      { duration: BANNER_MS, easing: 'ease-out' },
+      { duration, easing: 'ease-out' },
     );
   }
 
@@ -427,4 +513,9 @@ export class Hud {
     if (!element) throw new Error(`Missing HUD element: ${selector}`);
     return element;
   }
+}
+
+/** The OS "reduce motion" setting, read per event so a change applies without a reload. */
+function prefersReducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
