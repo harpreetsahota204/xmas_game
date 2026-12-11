@@ -234,6 +234,24 @@ const MARKET_STALL_COUNT = 5;
 /** Ice-star sculpture scale (source 1.66 m → ~3.3 m landmark) and distance from the tree (m). */
 const MARKET_STAR_SCALE = 2;
 const MARKET_STAR_RING = 6.2;
+/**
+ * More ice stars, one per park (nearest to spawn first, parks of at least
+ * ICE_STAR_MIN_PARK_AREA m²), set back 4–25 m from the road so they're seen.
+ */
+const ICE_STAR_EXTRA = 10;
+const ICE_STAR_MIN_PARK_AREA = 2000;
+const ICE_STAR_SCALE = 1.6;
+/**
+ * Ice-star glow, soft and warm (playtest: "illuminate, but soft and warm"):
+ * a halo billboard round the lantern (diameter per metre of star height,
+ * colour kept mostly under the bloom threshold) and a warm pool on the snow
+ * (radius per metre of star height, opacity).
+ */
+const STAR_HALO_PER_HEIGHT = 1.1;
+const STAR_HALO_COLOR = new THREE.Color(0xffc27a).multiplyScalar(0.6);
+const STAR_POOL_PER_HEIGHT = 1.5;
+const STAR_POOL_COLOR = 0xffb35c;
+const STAR_POOL_OPACITY = 0.32;
 /** Reserved radius (m) around the market: lamps, drifts, mailboxes and trees keep out. */
 const MARKET_RESERVED_RADIUS = 13;
 
@@ -596,6 +614,8 @@ export interface DressingLandmarks {
   /** Centre of the mall Santa's loop (the Old Market Square tree) and the first ice patch. */
   mallSanta: LandmarkSpot | null;
   icePatch: LandmarkSpot | null;
+  /** Every ice star (market first, then the park stars). */
+  stars: LandmarkSpot[];
   /** Live snowmobile rider positions (updated every frame; QA captures read it). */
   riders: LandmarkSpot[];
 }
@@ -759,7 +779,7 @@ export class StreetDressing {
     // shadow is invisible under the warm market light anyway. With the
     // market clusters there are ~25, so beyond a block they draw as boxes.
     addLayer(models['market-stall'], plan.stalls, { castShadow: false, nearCount: near(6), nearRadius: 80 * this.viewScale, detail: false, pooled: true });
-    addLayer(models['ice-star'], plan.star ? [plan.star] : [], { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
+    addLayer(models['ice-star'], plan.stars, { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
     addLayer(models.rink, [plan.rink], { castShadow: false, nearCount: 0, nearRadius: 0, detail: false });
 
     // Cottages: three LOD rings (see COTTAGE_* constants). Far proxies sit
@@ -874,6 +894,7 @@ export class StreetDressing {
     this.poolSlots = new Int32Array(plan.lamps.length);
     this.poolMatrices = new Float32Array(plan.lamps.length * 16);
     this.buildPools(plan.lamps, plan.lampStreetDirs, excluded);
+    this.buildStarGlow(plan.stars, models['ice-star'], haloGeometry, haloMaterial, excluded);
 
     // --- Real light pool: PointLights re-assigned to the nearest lamps -------
     this.lampGrid = new CellGrid<number>(LAMP_GRID_CELL);
@@ -966,6 +987,7 @@ export class StreetDressing {
       infillHome: infill ? { x: infill.x, z: infill.z, yaw: infill.yaw } : null,
       mallSanta: spot(plan.marketTree),
       icePatch: spot(plan.icePatches[0]),
+      stars: plan.stars.map((star) => ({ x: star.x, z: star.z, yaw: star.yaw })),
       riders: Array.from({ length: RIDER_COUNT }, () => ({ x: 0, z: 0, yaw: 0 })),
     };
   }
@@ -1256,6 +1278,55 @@ export class StreetDressing {
   }
 
   /**
+   * Soft warm light for the ice stars: one halo billboard per star round its
+   * lantern (all stars in one InstancedMesh; it fades with distance in its
+   * shader) and a warm pool on the snow under each, in its chunk's glow
+   * group so it hides with the lamp pools beyond POOL_VIEW_DISTANCE.
+   */
+  private buildStarGlow(
+    stars: Placement[],
+    model: PropModel,
+    haloGeometry: THREE.BufferGeometry,
+    haloMaterial: THREE.Material,
+    excluded: THREE.Object3D[],
+  ): void {
+    if (stars.length === 0) return;
+    const lanternY = model.glowBounds ? (model.glowBounds.min.y + model.glowBounds.max.y) / 2 : model.size.y * 0.5;
+    const halos = new THREE.InstancedMesh(haloGeometry, haloMaterial, stars.length);
+    halos.name = 'StarHalos';
+    const poolGeometry = new THREE.PlaneGeometry(2, 2);
+    poolGeometry.rotateX(-Math.PI / 2); // lie flat, facing up
+    const poolMaterial = new THREE.MeshBasicMaterial({
+      map: this.poolTexture,
+      color: STAR_POOL_COLOR,
+      transparent: true,
+      opacity: STAR_POOL_OPACITY,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false, // as the lamp pools: hidden with their chunk instead
+    });
+    const matrix = new THREE.Matrix4();
+    stars.forEach((star, index) => {
+      const height = model.size.y * star.scale;
+      const halo = STAR_HALO_PER_HEIGHT * height;
+      matrix.makeScale(halo, halo, halo).setPosition(star.x, lanternY * star.scale, star.z);
+      halos.setMatrixAt(index, matrix);
+      halos.setColorAt(index, STAR_HALO_COLOR);
+      const pool = new THREE.Mesh(poolGeometry, poolMaterial);
+      pool.name = 'StarPool';
+      pool.position.set(star.x, POOL_Y, star.z);
+      pool.scale.setScalar(STAR_POOL_PER_HEIGHT * height);
+      pool.renderOrder = 1;
+      this.chunkAt(star.x, star.z).glow.add(pool);
+      excluded.push(pool);
+    });
+    halos.computeBoundingSphere();
+    halos.renderOrder = 2;
+    this.group.add(halos);
+    excluded.push(halos);
+  }
+
+  /**
    * One InstancedMesh per chunk of soft additive warm discs on the ground,
    * centred under each lamp and shifted toward its street.
    */
@@ -1469,7 +1540,7 @@ class PropLayer implements BreakableLayer {
   private readonly tints: Float32Array | null;
   /** Far meshes of each chunk bucket; an instance has the same slot in each of its bucket's meshes. */
   private readonly farSets: FarSet[] = [];
-  /** Far glow meshes that should skip the ink prepass (see LayerOptions.farGlowInk). */
+  /** Glow meshes that skip the ink prepass: near/mid always, far per LayerOptions.farGlowInk. */
   readonly inkExcluded: THREE.InstancedMesh[] = [];
   private readonly nearMeshes: THREE.InstancedMesh[] = [];
   private readonly midMeshes: THREE.InstancedMesh[] = [];
@@ -1580,6 +1651,9 @@ class PropLayer implements BreakableLayer {
         mesh.count = 0;
         mesh.name = `${model.id}-${tier}`;
         out.push(mesh);
+        // Light sources take no ink: a black outline swallows a bulb a few cm
+        // across (playtest: the house lights read as black dots).
+        if (part.kind === 'glow') this.inkExcluded.push(mesh);
         nearParent.add(mesh);
       }
     };
@@ -1920,7 +1994,8 @@ interface DressingPlan {
   mailboxes: Placement[];
   marketTree: Placement;
   stalls: Placement[];
-  star: Placement | null;
+  /** Ice-star sculptures: the market star (if it fits) first, then the park stars. */
+  stars: Placement[];
   rink: Placement;
   /** Cottages on converted house lots and infill homes (HouseSites). */
   cottages: Placement[];
@@ -2530,6 +2605,28 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     sacks.push({ x: sx, y: 0, z: sz, yaw: hash01(marketIndex, 0, 182) * Math.PI * 2, scale: SACK_SCALE });
   });
   for (const stall of stalls) solid(stall, stallModel.size, 0.85);
+  // Park ice stars (the market star goes first; see ICE_STAR_EXTRA).
+  const stars: Placement[] = star ? [star] : [];
+  const starModel = kit.models['ice-star'];
+  const parkStarStart = stars.length;
+  for (const park of parks) {
+    if (stars.length - parkStarStart >= ICE_STAR_EXTRA) break;
+    if (park.area < ICE_STAR_MIN_PARK_AREA) continue;
+    const [minX, minZ, maxX, maxZ] = polygonBounds(park.points);
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const x = minX + hash01(park.id, attempt, 81) * (maxX - minX);
+      const z = minZ + hash01(park.id, attempt, 82) * (maxZ - minZ);
+      if (!pointInPolygon(x, z, park.points) || ringDistance(x, z, park.points) < 3) continue;
+      const roadGap = roadIndex.surfaceDistance(x, z);
+      if (roadGap < 4 || roadGap > 25) continue;
+      if (pinePoints.hasWithin(x, z, 4) || inReserved(x, z, 4) || !discClear(x, z, 3) || nearLandmark(x, z, 25)) continue;
+      pinePoints.add(x, z);
+      const placement = { x, y: 0, z, yaw: faceRoad(x, z, 0), scale: ICE_STAR_SCALE };
+      stars.push(placement);
+      solid(placement, starModel.size, 0.6);
+      break;
+    }
+  }
   const solidTrees = xmasTrees.length;
 
   // ---- Ice fishing on the frozen river by The Forks ----------------------------
@@ -2732,7 +2829,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     mailboxes,
     marketTree,
     stalls,
-    star,
+    stars,
     rink,
     cottages,
     stable,
