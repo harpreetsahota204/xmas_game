@@ -982,6 +982,23 @@ kbd {
   .banner-detail {
     font-size: 0.6em;
   }
+
+  /* Phones: the top corners fill the width, so the badge drops under the
+     list plate (clear of the clock's +6s tags below the clock). */
+  .pursuit {
+    top: max(76px, calc(env(safe-area-inset-top) + 64px));
+    left: calc(var(--edge) + 64px);
+    transform: none;
+    padding: 4px 10px;
+  }
+
+  .pursuit-label {
+    font-size: 1.05rem;
+  }
+
+  .pursuit-track {
+    width: 64px;
+  }
 }
 
 /* Portrait phones: the Spirit meter, street name and minimap fill the band
@@ -1021,18 +1038,10 @@ kbd {
     padding: 4px 9px;
   }
 
-  /* Phones: below the top corners, which fill the width. */
+  /* Portrait phones: the Spirit meter takes the strip under the top bar, so the badge goes under it. */
   .pursuit {
-    top: max(64px, calc(env(safe-area-inset-top) + 54px));
-    padding: 4px 10px;
-  }
-
-  .pursuit-label {
-    font-size: 1.05rem;
-  }
-
-  .pursuit-track {
-    width: 64px;
+    top: max(150px, calc(env(safe-area-inset-top) + 138px));
+    left: var(--edge);
   }
 
   #score-value {
