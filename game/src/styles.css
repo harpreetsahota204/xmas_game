@@ -381,6 +381,95 @@ body {
   }
 }
 
+/* ===== Top-centre: Bad Santa's pursuit =====
+   Red plate with his glowing eyes while he can see you; amber "stay hidden"
+   with a bar that fills toward losing him while he searches. */
+.pursuit {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  background: var(--plate-bg);
+  box-shadow: var(--ink-shadow);
+  white-space: nowrap;
+}
+
+.pursuit[data-state='off'] {
+  display: none;
+}
+
+.pursuit[data-state='spotted'] {
+  background: rgba(122, 20, 16, 0.9);
+}
+
+.pursuit-eyes {
+  width: 9px;
+  height: 9px;
+  margin-right: 13px;
+  border-radius: 50%;
+  background: #ff3a1e;
+  box-shadow: 13px 0 0 #ff3a1e, 0 0 8px #ff3a1e, 13px 0 8px #ff3a1e;
+  animation: pursuit-blink 2.6s steps(1) infinite;
+}
+
+.pursuit[data-state='searching'] .pursuit-eyes {
+  opacity: 0.35;
+  animation: none;
+}
+
+.pursuit-label {
+  font-family: var(--font-festive);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--cream);
+  text-shadow: var(--ink-text);
+}
+
+.pursuit-track {
+  width: 96px;
+  height: 10px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: rgba(255, 243, 214, 0.15);
+}
+
+.pursuit[data-state='spotted'] .pursuit-track {
+  display: none;
+}
+
+.pursuit-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--gold-bright);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+@keyframes pursuit-blink {
+  0%,
+  92% {
+    opacity: 1;
+  }
+  93%,
+  100% {
+    opacity: 0.1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pursuit-eyes {
+    animation: none;
+  }
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
@@ -838,6 +927,20 @@ kbd {
 
   .score-plate {
     padding: 4px 9px;
+  }
+
+  /* Phones: below the top corners, which fill the width. */
+  .pursuit {
+    top: max(64px, calc(env(safe-area-inset-top) + 54px));
+    padding: 4px 10px;
+  }
+
+  .pursuit-label {
+    font-size: 1.05rem;
+  }
+
+  .pursuit-track {
+    width: 64px;
   }
 
   #score-value {

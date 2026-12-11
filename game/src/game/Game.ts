@@ -29,7 +29,7 @@ import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
-import { createChaseObstacles } from './ChaseObstacles';
+import { createChaseWorld } from './ChaseObstacles';
 import { RunState, type Household, type ThrowItem } from './RunState';
 
 declare global {
@@ -44,7 +44,7 @@ declare global {
     __THREE_GAME_CAMERA__?: (eye: [number, number, number], target: [number, number, number]) => void;
     /** QA only: land a right (or wrong) delivery on route house `index`. */
     __THREE_GAME_DELIVER__?: (index: number, correct: boolean) => void;
-    /** QA only: Bad Santa's chase state; `start` summons him as if after a big landing. */
+    /** QA only: Bad Santa's chase state; `start` brings him in now (if he isn't about). */
     __THREE_GAME_BAD_SANTA__?: (start?: boolean) => unknown;
     /** QA only: dressing prop counts and set-piece anchor points. */
     __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks; mallSanta: [number, number] };
@@ -114,7 +114,7 @@ function rightItemFor(household: Household): ThrowItem {
  * Flow: playing → (Esc) paused → playing; clock or cleared list → results
  * → (R / Enter / button) a new shift with a fresh seeded route.
  * Update order while playing: input intent → vehicle → throws → landing
- * tracking (may summon Bad Santa) → wall collisions → prop hits → ramp
+ * tracking (landing puffs) → wall collisions → prop hits → ramp
  * pads → stunts → physics step → throw landings + run rules → moon follow
  * → dressing → kids → Bad Santa → ground dressing → camera → snow, VFX,
  * beacons, aim lock, guide lights, minimap → audio → HUD → diagnostics →
@@ -145,11 +145,11 @@ export class Game {
   private route: DeliveryRoute;
   /** A kid on each delivery doorstep: waits, then celebrates a right delivery. */
   private readonly kids: DoorstepKids;
-  /** Bad Santa: chases the sleigh after big landings (simulation + its snowmobile rig). */
+  /** Bad Santa: hunts the sleigh like a patrol car all shift (simulation + its snowmobile rig). */
   private readonly badSanta: BadSantaChase;
   private readonly badSantaRig: BadSantaRig;
   /** The sleigh as the chase sees it, refreshed every frame. */
-  private readonly chaseTarget: ChaseTarget = { x: 0, z: 0, altitude: 0, maxSpeed: 0 };
+  private readonly chaseTarget: ChaseTarget = { x: 0, z: 0, altitude: 0, heading: 0, maxSpeed: 0 };
   /** Gifts/coal in flight (Rapier bodies). */
   private readonly throwables: Throwables;
   /** Shift rules: clock, score, combo, outcome matrix. */
@@ -275,8 +275,8 @@ export class Game {
     this.kids.setRoute(this.route.houses);
     this.scene.add(this.kids.group);
     // Bad Santa's snowmobile (hidden until a chase; cel-shaded with the scene below).
-    this.badSantaRig = new BadSantaRig(props.badSanta, props.models.snowmobile);
-    this.scene.add(this.badSantaRig.group);
+    this.badSantaRig = new BadSantaRig(props.badSanta, props.models.snowmobile, BAD_SANTA_TUNING.maxBalls);
+    this.scene.add(this.badSantaRig.group, this.badSantaRig.snowballs);
     toonifyScene(models.gift); // the gift template is cloned per throw, never in the scene itself
     this.throwables = new Throwables(physics, models.gift, this.route);
     this.scene.add(this.throwables.group);
@@ -304,16 +304,13 @@ export class Game {
     this.physics.addStaticBoxes(this.world.landmarks.colliders);
     // Solid set pieces (market stalls/trees, stables, plows); small props are breakable instead.
     this.physics.addStaticBoxes(this.dressing.colliders);
-    // Bad Santa steers round the same solids (2D: footprints + boxes).
-    this.badSanta = new BadSantaChase(
-      BAD_SANTA_TUNING,
-      this.routeSeed,
-      createChaseObstacles(map, [
-        ...this.world.houseSites.map((site) => site.collider),
-        ...this.world.landmarks.colliders,
-        ...this.dressing.colliders,
-      ]),
-    );
+    // Bad Santa steers round the same solids (2D: footprints + boxes) and can't see through them.
+    const chaseWorld = createChaseWorld(map, [
+      ...this.world.houseSites.map((site) => site.collider),
+      ...this.world.landmarks.colliders,
+      ...this.dressing.colliders,
+    ]);
+    this.badSanta = new BadSantaChase(BAD_SANTA_TUNING, this.routeSeed, chaseWorld.blocked, chaseWorld.sightClear);
 
     // Vehicle + camera. The lantern rides the sleigh body (sleighRoot), not
     // the rig's identity-transform group.
@@ -387,13 +384,22 @@ export class Game {
         }));
       // QA: the doorstep kids (position, facing, waiting/celebrating/happy/sad).
       window.__THREE_GAME_KIDS__ = () => this.kids.positions();
-      // QA: Bad Santa's state; `start` summons him (a landing 0.5 s past minAirtime, cooldown permitting).
+      // QA: Bad Santa's state; `start` brings him in now (if he isn't about).
       window.__THREE_GAME_BAD_SANTA__ = (start?: boolean) => {
         const chase = this.badSanta;
-        const { x, z } = this.sleigh.position;
-        if (start && chase.onLanding(chase.tuning.minAirtime + 0.5, x, z, this.sleigh.heading)) this.onBadSantaStart();
+        if (start && chase.arrive(this.refreshChaseTarget())) this.onBadSantaArrive();
         this.badSantaRig.update(chase, 0);
-        return { phase: chase.phase, x: chase.x, z: chase.z, yaw: chase.yaw, speed: chase.speed, phaseTime: chase.phaseTime, cooldown: chase.cooldownLeft };
+        return {
+          phase: chase.phase,
+          x: chase.x,
+          z: chase.z,
+          yaw: chase.yaw,
+          speed: chase.speed,
+          phaseTime: chase.phaseTime,
+          hiddenTime: chase.hiddenTime,
+          cooldown: chase.cooldownLeft,
+          balls: chase.balls.filter((ball) => ball.active).length,
+        };
       };
       // QA stills: while paused for a screenshot, place the camera (eye → target) to frame a prop the sleigh would hide.
       window.__THREE_GAME_CAMERA__ = (eye: [number, number, number], target: [number, number, number]) => {
@@ -731,7 +737,7 @@ export class Game {
     }
   }
 
-  /** Spawns a landing puff when the sleigh touches down, sized by airtime; a big landing may summon Bad Santa. */
+  /** Spawns a landing puff when the sleigh touches down, sized by airtime. */
   private trackLanding(): void {
     if (this.sleigh.isAirborne) {
       if (this.airStartedAt < 0) this.airStartedAt = this.elapsed;
@@ -739,41 +745,67 @@ export class Game {
       const airtime = this.elapsed - this.airStartedAt;
       this.airStartedAt = -1;
       if (airtime > 0.25) this.vfx.landing(this.sleigh.position, airtime);
-      // A big landing can summon Bad Santa (cooldown permitting).
-      if (this.badSanta.onLanding(airtime, this.sleigh.position.x, this.sleigh.position.z, this.sleigh.heading)) {
-        this.onBadSantaStart();
-      }
     }
   }
 
-  /** Chase start: banner (held clear of stunt banners for a moment). */
-  private onBadSantaStart(): void {
-    this.hud.showAlert('BAD SANTA!');
+  /** He arrived: banner (held clear of stunt banners for a moment). */
+  private onBadSantaArrive(): void {
+    this.announce('BAD SANTA!');
+  }
+
+  /** A chase banner, held clear of stunt banners for a moment. */
+  private announce(text: string): void {
+    this.hud.showAlert(text);
     this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
   }
 
-  /** Steps Bad Santa's chase and applies a catch: speed loss, a thud, stolen Spirit, combo back to x1. */
-  private updateBadSanta(delta: number): void {
+  /** The sleigh as the chase sees it (refreshed in place). */
+  private refreshChaseTarget(): ChaseTarget {
     const target = this.chaseTarget;
     target.x = this.sleigh.position.x;
     target.z = this.sleigh.position.z;
     target.altitude = this.sleigh.altitude;
+    target.heading = this.sleigh.heading;
     target.maxSpeed = this.sleigh.tuning.maxSpeed;
-    const event = this.badSanta.update(delta, target);
+    return target;
+  }
+
+  /**
+   * Steps Bad Santa's chase and applies its events: a catch (speed loss,
+   * a thud, stolen Spirit, combo back to x1), a snowball hit (Spirit knocked
+   * out, a jolt) and the arrival / spotted / lost-him banners.
+   */
+  private updateBadSanta(delta: number): void {
+    const target = this.refreshChaseTarget();
+    const chase = this.badSanta;
+    const t = chase.tuning;
+    const event = chase.update(delta, target);
     if (event === 'caught') {
-      const t = this.badSanta.tuning;
-      const dx = target.x - this.badSanta.x;
-      const dz = target.z - this.badSanta.z;
+      const dx = target.x - chase.x;
+      const dz = target.z - chase.z;
       const length = Math.hypot(dx, dz) || 1;
       this.sleigh.applySpeedLoss(t.catchSpeedLoss, dx / length, dz / length);
       this.chaseCamera.addTrauma(t.catchTrauma);
       this.sfx.bounce(0.9, false);
       this.sleigh.adjustMagic(-t.spiritSteal);
       this.run.combo = 0;
-      this.hud.showAlert('BAD SANTA stole your Spirit!');
-      this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
+      this.announce('BAD SANTA stole your Spirit!');
+    } else if (event === 'hit') {
+      this.chaseCamera.addTrauma(t.hitTrauma);
+      this.sfx.bounce(0.5, false);
+      this.sleigh.adjustMagic(-t.hitSpiritSteal);
+      if (this.elapsed >= this.nextAnnounceAt) this.announce('SNOWBALL!');
+    } else if (event === 'arrived') {
+      this.onBadSantaArrive();
+    } else if (event === 'spotted') {
+      if (this.elapsed >= this.nextAnnounceAt) this.announce('SPOTTED!');
+    } else if (event === 'escaped') {
+      this.announce('Lost him!');
+    } else if (event === 'timeout') {
+      this.announce('Bad Santa gave up');
     }
-    this.badSantaRig.update(this.badSanta, this.reducedMotion ? 0 : delta);
+    this.hud.setPursuit(chase.phase === 'chasing' ? 'spotted' : chase.phase === 'searching' ? 'searching' : 'off', chase.hiddenTime / t.loseSeconds);
+    this.badSantaRig.update(chase, this.reducedMotion ? 0 : delta);
   }
 
   /** Ends the shift: results screen with grade, score and high score. */
@@ -942,7 +974,7 @@ export class Game {
   /**
    * Starts a new shift: fresh seeded route and rules, spawn, camera, clock,
    * ramp cooldowns, stunts, VFX, knocked-over props, doorstep kids and Bad
-   * Santa (gone, cooldown cleared); closes pause/results.
+   * Santa (gone; back a few seconds into the shift); closes pause/results.
    */
   private resetRun(): void {
     this.elapsed = 0;
@@ -974,8 +1006,9 @@ export class Game {
     this.dressing.resetProps(); // knocked-over props stand again, yetis restart
     this.dressing.update(this.sleigh.position);
     this.kids.update(0, this.sleigh.position.x, this.sleigh.position.z);
-    this.badSanta.reset(this.routeSeed); // gone, cooldown cleared
+    this.badSanta.reset(this.routeSeed); // gone; arrives firstChaseDelay s into the shift
     this.badSantaRig.update(this.badSanta, 0);
+    this.hud.setPursuit('off');
     this.updateMinimap(0);
     this.sleigh.reset(this.spawn[0], this.spawn[1], this.spawnHeading);
     this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
