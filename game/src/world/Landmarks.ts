@@ -2141,13 +2141,14 @@ function buildHotelFortGarry(kit: Kit): void {
   const eave = 36;
   const deck = 47.2;
   const inset = 5.0;
-  const flood = 0.3;
+  // Floodlight wash: a touch, not a glow (playtest: the hotel outshone the city at 0.3).
+  const flood = 0.1;
   // Two-storey podium on the real footprint: lobby and dining-room windows.
-  geo.use({ color: stoneShade, style: S.Rect, bay: 3.3, storey: 4.1, y0: 0.4, y1: podium - 0.2, seed: 101, lit: 0.72, flood }).prism(FORT_GARRY_RING, 0, podium);
+  geo.use({ color: stoneShade, style: S.Rect, bay: 3.3, storey: 4.1, y0: 0.4, y1: podium - 0.2, seed: 101, lit: 0.5, flood }).prism(FORT_GARRY_RING, 0, podium);
   geo.use({ color: 0xbdb299, flood }).prism(offsetRing(FORT_GARRY_RING, 0.3), podium, podium + 0.5);
   // Eight storeys of rooms, a string course, then a top storey of arched windows.
   const attic = eave - 4.0;
-  const rooms = (seed: number, y0: number, y1: number, style: number = S.Rect): Surface => ({ color: stone, style, bay: 2.7, storey: (attic - podium - 0.5) / 8, y0, y1, seed, lit: 0.4, flood });
+  const rooms = (seed: number, y0: number, y1: number, style: number = S.Rect): Surface => ({ color: stone, style, bay: 2.7, storey: (attic - podium - 0.5) / 8, y0, y1, seed, lit: 0.28, flood });
   geo.use(rooms(102, podium + 0.5, attic)).box(0, podium + 0.5, cz, W, attic - podium - 0.5, D, { top: false, bottom: false });
   geo.use({ ...rooms(105, attic + 0.4, eave - 0.8, S.Arch), storey: eave - attic - 1.0 }).box(0, attic + 0.4, cz, W, eave - attic - 0.4, D, { top: false, bottom: false });
   // Slightly proud end bays break up the long front, as on the real building.
@@ -2158,7 +2159,7 @@ function buildHotelFortGarry(kit: Kit): void {
   geo.use({ color: stoneShade, flood }).box(0, attic, cz, W + 1.6, 0.4, D + 2.0);
   geo.use({ color: stoneShade, flood }).box(0, eave - 0.8, cz, W + 1.6, 0.8, D + 2.6);
   // Steep copper roof, truncated to a deck, then chimneys.
-  geo.use({ color: copper, style: S.NoSnow, flood: 0.3 });
+  geo.use({ color: copper, style: S.NoSnow, flood });
   roof(geo, 0, cz, W + 0.8, D + 1.8, eave, deck - eave, inset, inset);
   geo.use({ color: 0xbfb49b, flood });
   for (const [x, z] of [[-W / 2 + 8, cz + 4], [-W / 2 + 8, cz - 4], [W / 2 - 8, cz + 4], [W / 2 - 8, cz - 4], [-6, cz - 6], [6, cz - 6]] as const) {
