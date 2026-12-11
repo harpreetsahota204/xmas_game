@@ -242,6 +242,19 @@ const ICE_STAR_EXTRA = 30;
 const ICE_STAR_MIN_PARK_AREA = 1000;
 const ICE_STAR_SCALE = 1.6;
 /**
+ * Corner ice stars: up to CORNER_STAR_CAP within CORNER_STAR_RADIUS of spawn,
+ * at CORNER_STAR_CHANCE of intersections, at least CORNER_STAR_SPACING from
+ * any other star, CORNER_STAR_DISTANCE from the crossing and set back
+ * CORNER_STAR_MIN_GAP..CORNER_STAR_MAX_GAP past the kerb (all m).
+ */
+const CORNER_STAR_CAP = 30;
+const CORNER_STAR_RADIUS = 1400;
+const CORNER_STAR_CHANCE = 0.5;
+const CORNER_STAR_SPACING = 150;
+const CORNER_STAR_DISTANCE = 12;
+const CORNER_STAR_MIN_GAP = 3;
+const CORNER_STAR_MAX_GAP = 8;
+/**
  * Ice-star glow, soft and warm (playtest: "illuminate, but soft and warm"):
  * a halo billboard round the lantern (diameter per metre of star height,
  * colour kept mostly under the bloom threshold) and a warm pool on the snow
@@ -614,7 +627,7 @@ export interface DressingLandmarks {
   /** Centre of the mall Santa's loop (the Old Market Square tree) and the first ice patch. */
   mallSanta: LandmarkSpot | null;
   icePatch: LandmarkSpot | null;
-  /** Every ice star (market first, then the park stars). */
+  /** Every ice star (market first, then the park stars, then the corner stars). */
   stars: LandmarkSpot[];
   /** Live snowmobile rider positions (updated every frame; QA captures read it). */
   riders: LandmarkSpot[];
@@ -893,8 +906,10 @@ export class StreetDressing {
     this.poolTexture = createPoolTexture();
     this.poolSlots = new Int32Array(plan.lamps.length);
     this.poolMatrices = new Float32Array(plan.lamps.length * 16);
-    this.buildPools(plan.lamps, plan.lampStreetDirs, excluded);
-    this.buildStarGlow(plan.stars, models['ice-star'], haloGeometry, haloMaterial, excluded);
+    const starModel = models['ice-star'];
+    const starPools = plan.stars.map((star) => ({ x: star.x, z: star.z, radius: STAR_POOL_PER_HEIGHT * starModel.size.y * star.scale }));
+    this.buildPools(plan.lamps, plan.lampStreetDirs, starPools, excluded);
+    this.buildStarHalos(plan.stars, starModel, haloGeometry, haloMaterial, excluded);
 
     // --- Real light pool: PointLights re-assigned to the nearest lamps -------
     this.lampGrid = new CellGrid<number>(LAMP_GRID_CELL);
@@ -1278,12 +1293,11 @@ export class StreetDressing {
   }
 
   /**
-   * Soft warm light for the ice stars: one halo billboard per star round its
-   * lantern (all stars in one InstancedMesh; it fades with distance in its
-   * shader) and a warm pool on the snow under each, in its chunk's glow
-   * group so it hides with the lamp pools beyond POOL_VIEW_DISTANCE.
+   * Halo billboards round the ice stars' lanterns (all stars in one
+   * InstancedMesh; it fades with distance in its shader). Their warm snow
+   * pools are built with the lamp pools (see buildPools).
    */
-  private buildStarGlow(
+  private buildStarHalos(
     stars: Placement[],
     model: PropModel,
     haloGeometry: THREE.BufferGeometry,
@@ -1294,31 +1308,12 @@ export class StreetDressing {
     const lanternY = model.glowBounds ? (model.glowBounds.min.y + model.glowBounds.max.y) / 2 : model.size.y * 0.5;
     const halos = new THREE.InstancedMesh(haloGeometry, haloMaterial, stars.length);
     halos.name = 'StarHalos';
-    const poolGeometry = new THREE.PlaneGeometry(2, 2);
-    poolGeometry.rotateX(-Math.PI / 2); // lie flat, facing up
-    const poolMaterial = new THREE.MeshBasicMaterial({
-      map: this.poolTexture,
-      color: STAR_POOL_COLOR,
-      transparent: true,
-      opacity: STAR_POOL_OPACITY,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false, // as the lamp pools: hidden with their chunk instead
-    });
     const matrix = new THREE.Matrix4();
     stars.forEach((star, index) => {
-      const height = model.size.y * star.scale;
-      const halo = STAR_HALO_PER_HEIGHT * height;
+      const halo = STAR_HALO_PER_HEIGHT * model.size.y * star.scale;
       matrix.makeScale(halo, halo, halo).setPosition(star.x, lanternY * star.scale, star.z);
       halos.setMatrixAt(index, matrix);
       halos.setColorAt(index, STAR_HALO_COLOR);
-      const pool = new THREE.Mesh(poolGeometry, poolMaterial);
-      pool.name = 'StarPool';
-      pool.position.set(star.x, POOL_Y, star.z);
-      pool.scale.setScalar(STAR_POOL_PER_HEIGHT * height);
-      pool.renderOrder = 1;
-      this.chunkAt(star.x, star.z).glow.add(pool);
-      excluded.push(pool);
     });
     halos.computeBoundingSphere();
     halos.renderOrder = 2;
@@ -1327,30 +1322,53 @@ export class StreetDressing {
   }
 
   /**
-   * One InstancedMesh per chunk of soft additive warm discs on the ground,
-   * centred under each lamp and shifted toward its street.
+   * One InstancedMesh per chunk of soft additive warm discs on the ground:
+   * one under each lamp, shifted toward its street, then one under each ice
+   * star (sized per star). Each instance carries its colour × opacity, so
+   * both kinds share a draw call per chunk.
    */
-  private buildPools(lamps: Placement[], streetDirs: Float32Array, excluded: THREE.Object3D[]): void {
+  private buildPools(
+    lamps: Placement[],
+    streetDirs: Float32Array,
+    starPools: readonly { x: number; z: number; radius: number }[],
+    excluded: THREE.Object3D[],
+  ): void {
     const geometry = new THREE.PlaneGeometry(POOL_RADIUS * 2, POOL_RADIUS * 2);
     geometry.rotateX(-Math.PI / 2); // lie flat, facing up
     const material = new THREE.MeshBasicMaterial({
       map: this.poolTexture,
-      color: POOL_COLOR,
       transparent: true,
-      opacity: POOL_OPACITY,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       // Fog would add fog-blue in additive blending; chunks beyond
       // POOL_VIEW_DISTANCE are hidden instead.
       fog: false,
     });
+    // Additive: colour × opacity per instance equals the material's colour at that opacity.
+    const lampColor = new THREE.Color(POOL_COLOR).multiplyScalar(POOL_OPACITY);
+    const starColor = new THREE.Color(STAR_POOL_COLOR).multiplyScalar(STAR_POOL_OPACITY);
     const byChunk = new Map<Chunk, number[]>();
+    const starsByChunk = new Map<Chunk, number[]>();
     lamps.forEach((lamp, index) => appendTo(byChunk, this.chunkAt(lamp.x, lamp.z), index));
+    starPools.forEach((pool, index) => {
+      const chunk = this.chunkAt(pool.x, pool.z);
+      if (!byChunk.has(chunk)) byChunk.set(chunk, []);
+      appendTo(starsByChunk, chunk, index);
+    });
     const matrix = new THREE.Matrix4();
     for (const [chunk, indices] of byChunk) {
-      const mesh = new THREE.InstancedMesh(geometry, material, indices.length);
+      const stars = starsByChunk.get(chunk) ?? [];
+      const mesh = new THREE.InstancedMesh(geometry, material, indices.length + stars.length);
       mesh.name = 'LampPools';
+      stars.forEach((starIndex, k) => {
+        const pool = starPools[starIndex];
+        const scale = pool.radius / POOL_RADIUS;
+        matrix.makeScale(scale, 1, scale).setPosition(pool.x, POOL_Y, pool.z);
+        mesh.setMatrixAt(indices.length + k, matrix);
+        mesh.setColorAt(indices.length + k, starColor);
+      });
       indices.forEach((lampIndex, slot) => {
+        mesh.setColorAt(slot, lampColor);
         const lamp = lamps[lampIndex];
         const x = lamp.x + streetDirs[lampIndex * 2] * POOL_STREET_SHIFT;
         const z = lamp.z + streetDirs[lampIndex * 2 + 1] * POOL_STREET_SHIFT;
@@ -1994,7 +2012,7 @@ interface DressingPlan {
   mailboxes: Placement[];
   marketTree: Placement;
   stalls: Placement[];
-  /** Ice-star sculptures: the market star (if it fits) first, then the park stars. */
+  /** Ice-star sculptures: the market star (if it fits) first, then the park and corner stars. */
   stars: Placement[];
   rink: Placement;
   /** Cottages on converted house lots and infill homes (HouseSites). */
@@ -2627,6 +2645,30 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
       break;
     }
   }
+  // Corner ice stars: parks are mostly off the driving line (playtest: still
+  // too rare), so more stand on street corners, CORNER_STAR_SPACING apart.
+  const cornerStarStart = stars.length;
+  intersections.forEach((ix, iz, id) => {
+    if (stars.length - cornerStarStart >= CORNER_STAR_CAP) return;
+    if (fromSpawn(ix, iz) > CORNER_STAR_RADIUS || hash01(id, 0, 193) > CORNER_STAR_CHANCE) return;
+    if (stars.some((other) => Math.hypot(other.x - ix, other.z - iz) < CORNER_STAR_SPACING)) return;
+    const startAngle = hash01(id, 0, 194) * Math.PI * 2;
+    for (let k = 0; k < 8; k++) {
+      const angle = startAngle + (k * Math.PI) / 4;
+      const x = ix + Math.cos(angle) * CORNER_STAR_DISTANCE;
+      const z = iz + Math.sin(angle) * CORNER_STAR_DISTANCE;
+      const roadGap = roadIndex.surfaceDistance(x, z);
+      if (roadGap < CORNER_STAR_MIN_GAP || roadGap > CORNER_STAR_MAX_GAP) continue;
+      if (!discClear(x, z, 2.5) || inReserved(x, z, 3) || nearLandmark(x, z, 20)) continue;
+      if (lampPoints.hasWithin(x, z, 3) || pinePoints.hasWithin(x, z, 3) || homes.hasWithin(x, z, 8)) continue;
+      if ([...signposts, ...mailboxes].some((other) => Math.hypot(other.x - x, other.z - z) < 4)) continue;
+      pinePoints.add(x, z);
+      const placement = { x, y: 0, z, yaw: faceRoad(x, z, 0), scale: ICE_STAR_SCALE };
+      stars.push(placement);
+      solid(placement, starModel.size, 0.6);
+      break;
+    }
+  });
   const solidTrees = xmasTrees.length;
 
   // ---- Ice fishing on the frozen river by The Forks ----------------------------
