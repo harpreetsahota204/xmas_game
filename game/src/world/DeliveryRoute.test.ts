@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from './MapData';
-import { DeliveryRoute } from './DeliveryRoute';
+import { DEFAULT_DELIVERY_ROUTE_TUNING, DeliveryRoute } from './DeliveryRoute';
 import { findHouseSites } from './HouseSites';
 
 const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
@@ -11,8 +11,8 @@ describe('DeliveryRoute on the real Winnipeg map', () => {
   const route = new DeliveryRoute(map, 7);
 
   it('picks the full list of houses with the nice/naughty split', () => {
-    expect(route.houses).toHaveLength(14);
-    expect(route.houses.filter((h) => h.household === 'nice')).toHaveLength(8);
+    expect(route.houses).toHaveLength(DEFAULT_DELIVERY_ROUTE_TUNING.count);
+    expect(route.houses.filter((h) => h.household === 'nice')).toHaveLength(Math.round(DEFAULT_DELIVERY_ROUTE_TUNING.count * DEFAULT_DELIVERY_ROUTE_TUNING.niceFraction));
   });
 
   it('puts the first house near spawn and spaces the rest apart', () => {
@@ -41,7 +41,7 @@ describe('DeliveryRoute on the real Winnipeg map', () => {
     expect(route.houseAt(house.target.clone().add(new THREE.Vector3(2, 0, 0)))).toBe(house);
     route.markDelivered(house);
     expect(route.houseAt(house.target)).toBeNull();
-    expect(route.remaining).toBe(13);
+    expect(route.remaining).toBe(DEFAULT_DELIVERY_ROUTE_TUNING.count - 1);
   });
 });
 
@@ -51,7 +51,7 @@ describe('DeliveryRoute with cottage homes (the in-game path)', () => {
   const lots = new Set(homes.map((h) => `${h.collider.x},${h.collider.z}`));
 
   it('only ever lights up homes', () => {
-    expect(route.houses).toHaveLength(14);
+    expect(route.houses).toHaveLength(DEFAULT_DELIVERY_ROUTE_TUNING.count);
     for (const house of route.houses) {
       expect(house.lot).not.toBeNull();
       expect(lots.has(`${house.lot!.x},${house.lot!.z}`)).toBe(true);
@@ -68,8 +68,8 @@ describe('DeliveryRoute with cottage homes (the in-game path)', () => {
     const firstLimit = Math.max(120, nearestHome) + 1e-6;
     for (let seed = 1; seed <= 20; seed++) {
       const shift = new DeliveryRoute(map, seed, {}, homes);
-      expect(shift.houses, `seed ${seed}`).toHaveLength(14);
-      expect(shift.houses.filter((h) => h.household === 'nice'), `seed ${seed}`).toHaveLength(8);
+      expect(shift.houses, `seed ${seed}`).toHaveLength(DEFAULT_DELIVERY_ROUTE_TUNING.count);
+      expect(shift.houses.filter((h) => h.household === 'nice'), `seed ${seed}`).toHaveLength(Math.round(DEFAULT_DELIVERY_ROUTE_TUNING.count * DEFAULT_DELIVERY_ROUTE_TUNING.niceFraction));
       const first = shift.houses[0].lot!;
       expect(Math.hypot(first.x - sx, first.z - sz), `seed ${seed}`).toBeLessThanOrEqual(firstLimit);
       for (const a of shift.houses) {
