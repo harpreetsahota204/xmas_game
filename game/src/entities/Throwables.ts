@@ -24,6 +24,15 @@ import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
  */
 
 /** What happened when a thrown item came to rest. */
+/** A moving target a throw leads (Bad Santa): ground position (m), velocity (m/s) and aim height (m). */
+export interface MovingTarget {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  height: number;
+}
+
 export interface ThrowLanding {
   item: ThrowItem;
   /** The house it hit, or null for a miss. */
@@ -106,8 +115,15 @@ interface LiveItem {
   age: number;
   /** Seconds since it landed (−1 while flying). */
   landedFor: number;
+  /** Centre last frame: strikes test the segment flown since, so a fast throw can't skip through a target. */
+  previous: THREE.Vector3;
 }
 
+/** Fastball throws at a moving target: speed (m/s) and flight-time clamp (s). */
+const FASTBALL_SPEED = 32;
+const FASTBALL_MIN_FLIGHT = 0.2;
+const FASTBALL_MAX_FLIGHT = 1.2;
+const scratchStrike = new THREE.Vector3();
 const scratchVelocity = new THREE.Vector3();
 const scratchForward = new THREE.Vector3();
 const scratchToss = new THREE.Vector3();
@@ -184,15 +200,26 @@ export class Throwables {
    * @param sleighPosition - Sleigh ground point.
    * @param sleighVelocity - Sleigh velocity (m/s, horizontal).
    * @param heading - Sleigh heading (rad, 0 = -Z, clockwise +).
-   * @returns The assist target, or null for a free lob.
+   * @param moving - Lead this target instead of a house (coal at Bad Santa): fully aimed.
+   * @returns The assist target, or null for a free lob (or a moving target).
    */
-  throw(item: ThrowItem, sleighPosition: THREE.Vector3, sleighVelocity: THREE.Vector3, heading: number): DeliveryHouse | null {
+  throw(
+    item: ThrowItem,
+    sleighPosition: THREE.Vector3,
+    sleighVelocity: THREE.Vector3,
+    heading: number,
+    moving: MovingTarget | null = null,
+  ): DeliveryHouse | null {
     if (!this.ready) return null;
     this.cooldown = this.tuning.cooldownSeconds;
     const t = this.tuning;
 
     const origin = sleighPosition.clone();
     origin.y += t.releaseHeight;
+    if (moving) {
+      this.launchAt(item, origin, moving);
+      return null;
+    }
     const target = this.aimTarget(sleighPosition, sleighVelocity, heading);
 
     // Toss direction: toward the assist target if there is one, else forward
@@ -224,15 +251,71 @@ export class Throwables {
       scratchVelocity.z += (exactZ - scratchVelocity.z) * t.rangeAssist;
     }
 
-    const handle = this.physics.addDynamicBall(origin, scratchVelocity, radius, item === 'gift' ? 0.35 : 0.1);
+    this.spawn(item, origin, scratchVelocity);
+    return target;
+  }
+
+  /**
+   * Fires an item straight at a moving target, fastball style: a short,
+   * flat flight (≈ FASTBALL_SPEED) so a pursuer can't close the gap before
+   * it arrives (a lob led an oncoming chaser onto the sleigh itself). The
+   * target is led by the flight time (two passes) and the launch velocity
+   * solved for that time, gravity and drag included.
+   */
+  private launchAt(item: ThrowItem, origin: THREE.Vector3, moving: MovingTarget): void {
+    let aimX = moving.x;
+    let aimZ = moving.z;
+    let flight = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const distance = Math.hypot(aimX - origin.x, moving.height - origin.y, aimZ - origin.z);
+      flight = Math.min(FASTBALL_MAX_FLIGHT, Math.max(FASTBALL_MIN_FLIGHT, distance / FASTBALL_SPEED));
+      aimX = moving.x + moving.vx * flight;
+      aimZ = moving.z + moving.vz * flight;
+    }
+    const c = DYNAMIC_BALL_LINEAR_DAMPING;
+    const dragBoost = (c * flight) / (1 - Math.exp(-c * flight));
+    const rise = moving.height - origin.y + 0.5 * GRAVITY * flight * flight;
+    scratchVelocity.set((aimX - origin.x) / flight, rise / flight, (aimZ - origin.z) / flight).multiplyScalar(dragBoost);
+    this.spawn(item, origin, scratchVelocity);
+  }
+
+  /** Adds a thrown item's physics ball and mesh. */
+  private spawn(item: ThrowItem, origin: THREE.Vector3, velocity: THREE.Vector3): void {
+    const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;
+    const handle = this.physics.addDynamicBall(origin, velocity, radius, item === 'gift' ? 0.35 : 0.1);
     const mesh = item === 'gift' ? this.giftModel.clone() : new THREE.Mesh(this.coalGeometry, this.coalMaterial);
     mesh.traverse((object) => {
       object.castShadow = true;
     });
     mesh.position.copy(origin);
     this.group.add(mesh);
-    this.live.push({ item, handle, mesh, radius, age: 0, landedFor: -1 });
-    return target;
+    this.live.push({ item, handle, mesh, radius, age: 0, landedFor: -1, previous: origin.clone() });
+  }
+
+  /**
+   * Checks the items of one kind still in the air against an upright
+   * cylinder (Bad Santa on his snowmobile). The first one inside is spent
+   * there: it stops counting as a throw (no house landing) and lingers.
+   *
+   * @returns The hit point (shared vector, valid until the next call), or null.
+   */
+  strikeInFlight(item: ThrowItem, x: number, z: number, radius: number, top: number): THREE.Vector3 | null {
+    for (const live of this.live) {
+      if (live.landedFor >= 0 || live.item !== item) continue;
+      // Closest point to the cylinder's axis on the segment flown this frame.
+      const a = live.previous;
+      const b = live.mesh.position;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const length2 = dx * dx + dz * dz;
+      const s = length2 > 1e-9 ? Math.min(1, Math.max(0, ((x - a.x) * dx + (z - a.z) * dz) / length2)) : 1;
+      scratchStrike.lerpVectors(a, b, s);
+      if (scratchStrike.y > top + live.radius) continue;
+      if (Math.hypot(scratchStrike.x - x, scratchStrike.z - z) > radius + live.radius) continue;
+      live.landedFor = 0;
+      return scratchStrike;
+    }
+    return null;
   }
 
   /**
@@ -248,6 +331,7 @@ export class Throwables {
     for (let i = this.live.length - 1; i >= 0; i--) {
       const live = this.live[i];
       live.age += deltaSeconds;
+      live.previous.copy(live.mesh.position);
       const speed = this.physics.readBody(live.handle, live.mesh.position, scratchQuaternion);
       live.mesh.quaternion.copy(scratchQuaternion);
 

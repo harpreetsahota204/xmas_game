@@ -106,6 +106,11 @@ export interface BadSantaTuning {
   /** Snowball hit: Spirit knocked out (0..1) and camera trauma. */
   hitSpiritSteal: number;
   hitTrauma: number;
+  /** Coal hit: seconds he spins out (no driving, throwing or catching) and hits that drive him off. */
+  coalStunSeconds: number;
+  coalHitsToDriveOff: number;
+  /** Coal hit: how far round (rad) he spins over the stun. */
+  coalSpin: number;
   /** Peel-away after the chase: duration (s) and speed share. */
   leaveSeconds: number;
   leaveSpeedFraction: number;
@@ -157,6 +162,9 @@ export const BAD_SANTA_TUNING: BadSantaTuning = {
   maxBalls: 3,
   hitSpiritSteal: 0.06,
   hitTrauma: 0.25,
+  coalStunSeconds: 2.5, // ~55 m of breathing room at top speed
+  coalHitsToDriveOff: 3,
+  coalSpin: Math.PI * 4,
   leaveSeconds: 3,
   leaveSpeedFraction: 0.8,
   probeNear: 3,
@@ -169,7 +177,8 @@ export type BadSantaPhase = 'idle' | 'chasing' | 'searching' | 'leaving';
 /**
  * What happened this update (Game applies the effects): he arrived, saw the
  * sleigh again, lost sight of it, cut through to catch up after a landing,
- * caught it, hit it with a snowball, was lost, gave up, or finished leaving.
+ * caught it, hit it with a snowball, was knocked spinning or driven off by
+ * coal ({@link BadSantaChase.hitWithCoal}), was lost, gave up, or finished leaving.
  */
 export type BadSantaEvent =
   | 'none'
@@ -179,6 +188,8 @@ export type BadSantaEvent =
   | 'regrouped'
   | 'caught'
   | 'hit'
+  | 'stunned'
+  | 'driven-off'
   | 'escaped'
   | 'timeout'
   | 'gone';
@@ -270,6 +281,9 @@ export class BadSantaChase {
   private flew = false;
   /** Seconds left of the post-landing speed boost. */
   private boostLeft = 0;
+  /** Seconds left spinning out from a coal hit, and coal hits this chase. */
+  stunLeft = 0;
+  coalHits = 0;
   private throwTimer = 0;
   private rngState: number;
 
@@ -299,6 +313,8 @@ export class BadSantaChase {
 
   /** New shift: gone, arriving `firstChaseDelay` s in, re-seeded. */
   reset(seed: number): void {
+    this.stunLeft = 0;
+    this.coalHits = 0;
     this.phase = 'idle';
     this.speed = 0;
     this.phaseTime = 0;
@@ -335,6 +351,8 @@ export class BadSantaChase {
   arrive(target: ChaseTarget): boolean {
     if (this.phase !== 'idle') return false;
     if (!this.spawnBehind(target, this.tuning.spawnMin, this.tuning.spawnMax)) return false;
+    this.stunLeft = 0;
+    this.coalHits = 0;
     this.phase = 'chasing';
     this.phaseTime = 0;
     this.chaseTime = 0;
@@ -394,6 +412,31 @@ export class BadSantaChase {
     return hit ? 'hit' : event;
   }
 
+  /** True while he can be hit with coal (on the street, chasing or searching). */
+  get hittable(): boolean {
+    return this.phase === 'chasing' || this.phase === 'searching';
+  }
+
+  /**
+   * A lump of coal hit him: he spins out for `coalStunSeconds` (no driving,
+   * snowballs or catching), and the `coalHitsToDriveOff`-th hit of a chase
+   * sends him packing.
+   *
+   * @returns 'stunned', 'driven-off', or 'none' if he wasn't hittable.
+   */
+  hitWithCoal(): BadSantaEvent {
+    if (!this.hittable) return 'none';
+    this.coalHits++;
+    this.speed = 0;
+    if (this.coalHits >= this.tuning.coalHitsToDriveOff) {
+      this.stunLeft = 0;
+      this.end('escaped');
+      return 'driven-off';
+    }
+    this.stunLeft = this.tuning.coalStunSeconds;
+    return 'stunned';
+  }
+
   /** Cruising speed cap for a target (m/s): the rubber band's top, never above the sleigh's top speed (the landing boost aside). */
   maxChaseSpeed(maxSpeed: number): number {
     return maxSpeed * Math.min(1, Math.max(this.tuning.speedFraction, this.tuning.rubberBandMax));
@@ -424,6 +467,15 @@ export class BadSantaChase {
 
     // Chasing or searching.
     this.chaseTime += delta;
+    if (this.stunLeft > 0) {
+      // Spinning out from a coal hit: the spin eases off as the stun runs out; he still watches the sleigh.
+      const t0 = this.stunLeft / t.coalStunSeconds;
+      this.stunLeft = Math.max(0, this.stunLeft - delta);
+      this.yawRate = (2 * t.coalSpin * t0) / t.coalStunSeconds;
+      this.yaw = wrapAngle(this.yaw + this.yawRate * delta);
+      this.speed = 0;
+      return 'none';
+    }
     if (distance <= t.catchRadius && target.altitude <= t.catchMaxAltitude) return this.end('caught');
     if (this.chaseTime >= t.maxChaseSeconds) return this.end('timeout');
     this.trackLeft = Math.max(0, this.trackLeft - delta);

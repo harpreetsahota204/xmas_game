@@ -239,4 +239,29 @@ describe('BadSantaChase', () => {
     expect(chase.cooldownLeft).toBe(T.firstChaseDelay);
     expect(chase.balls.some((ball) => ball.active)).toBe(false);
   });
+
+  it('a coal hit spins him out: he stops, cannot catch, then resumes the chase', () => {
+    const chase = arrived(3);
+    expect(chase.hitWithCoal()).toBe('stunned');
+    const start = { x: chase.x, z: chase.z };
+    // Parked sleigh right on top of him: no catch while he spins.
+    const events = run(chase, T.coalStunSeconds - 0.1, () => target(start.x, start.z));
+    expect(events).not.toContain('caught');
+    expect(Math.hypot(chase.x - start.x, chase.z - start.z)).toBeLessThan(0.01);
+    expect(run(chase, 0.5, () => target(start.x, start.z))).toContain('caught');
+  });
+
+  it('the third coal hit of a chase drives him off; a new chase starts the count again', () => {
+    const chase = arrived(4);
+    expect(chase.hitWithCoal()).toBe('stunned');
+    expect(chase.hitWithCoal()).toBe('stunned');
+    expect(chase.hitWithCoal()).toBe('driven-off');
+    expect(chase.phase).toBe('leaving');
+    expect(chase.hittable).toBe(false);
+    expect(chase.hitWithCoal()).toBe('none');
+    let back = false;
+    for (let t = 0; t < T.leaveSeconds + T.cooldown + 1 && !back; t += DT) back = chase.update(DT, target(0, 0)) === 'arrived';
+    expect(back).toBe(true);
+    expect(chase.coalHits).toBe(0);
+  });
 });

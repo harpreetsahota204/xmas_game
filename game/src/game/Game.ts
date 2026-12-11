@@ -5,7 +5,7 @@ import { QA_ENABLED } from '../core/qa';
 import { createRenderer, resizeRenderer } from '../core/Renderer';
 import { DEFAULT_SLEIGH_TUNING, Sleigh, type DriveIntent } from '../entities/Sleigh';
 import type { SleighModels } from '../entities/SleighModels';
-import { Throwables } from '../entities/Throwables';
+import { Throwables, type MovingTarget } from '../entities/Throwables';
 import { CartoonNoirPipeline } from '../render/CartoonNoirPipeline';
 import { toonifyScene } from '../render/ToonMaterials';
 import { ChaseCamera } from '../systems/ChaseCamera';
@@ -77,6 +77,23 @@ const ROOF_PROBE_LIFT = 0.5;
 const MAX_WALL_NORMAL_Y = 0.7;
 /** Minimum seconds between announcements (stunt or bounce popup + sound). */
 const ANNOUNCE_COOLDOWN_SECONDS = 2;
+
+/**
+ * Coal at Bad Santa. A coal throw goes at him instead of a house when he is
+ * on the street within the range (m), and either within the priority range
+ * (he's on you) or no house is in the aim lock. His hit cylinder (radius,
+ * top in m) is generous: he is a big target on a snowmobile. Each hit pays
+ * Spirit and points; the drive-off hit pays the bigger reward.
+ */
+const COAL_AT_BAD_SANTA_RANGE = 45;
+const COAL_AT_BAD_SANTA_PRIORITY = 25;
+const BAD_SANTA_HIT_RADIUS = 1.7;
+const BAD_SANTA_HIT_TOP = 2.8;
+const BAD_SANTA_AIM_HEIGHT = 1.3;
+const COAL_HIT_SPIRIT = 0.05;
+const COAL_HIT_SCORE = 150;
+const DRIVE_OFF_SPIRIT = 0.12;
+const DRIVE_OFF_SCORE = 500;
 /** Wall impacts below this speed (m/s) thud quietly with no popup. */
 const BOUNCE_ANNOUNCE_SPEED = 9;
 /** Camera trauma per m/s of impact speed (a 25 m/s hit ≈ full shake). */
@@ -149,6 +166,8 @@ export class Game {
   private readonly badSanta: BadSantaChase;
   private readonly badSantaRig: BadSantaRig;
   /** The sleigh as the chase sees it, refreshed every frame. */
+  /** Coal's aim at Bad Santa (refreshed in place by badSantaAim). */
+  private readonly badSantaTarget: MovingTarget = { x: 0, z: 0, vx: 0, vz: 0, height: 0 };
   private readonly chaseTarget: ChaseTarget = { x: 0, z: 0, altitude: 0, heading: 0, maxSpeed: 0 };
   /** Gifts/coal in flight (Rapier bodies). */
   private readonly throwables: Throwables;
@@ -399,8 +418,16 @@ export class Game {
           speed: chase.speed,
           phaseTime: chase.phaseTime,
           hiddenTime: chase.hiddenTime,
+          coalHits: chase.coalHits,
+          stunLeft: chase.stunLeft,
           cooldown: chase.cooldownLeft,
           balls: chase.balls.filter((ball) => ball.active).length,
+          // Items in the air (kind and centre), to check coal against him.
+          thrown: (() => {
+            const items: [string, number, number, number][] = [];
+            this.throwables.forEachInFlight((item, p) => items.push([item, p.x, p.y, p.z]));
+            return items;
+          })(),
         };
       };
       // QA stills: while paused for a screenshot, place the camera (eye → target) to frame a prop the sleigh would hide.
@@ -702,11 +729,12 @@ export class Game {
     this.minimap.update(delta, this.sleigh.position.x, this.sleigh.position.z, this.sleigh.heading, this.markers);
   }
 
-  /** Throws a gift (J) or coal (K) from Santa's seat. */
+  /** Throws a gift (A) or coal (D) from Santa's seat; coal goes at Bad Santa when he's in range (see COAL_AT_BAD_SANTA_RANGE). */
   private throwItem(item: ThrowItem): void {
     if (!this.throwables.ready) return;
     this.scratchVelocity.set(this.sleigh.velocityX, 0, this.sleigh.velocityZ);
-    this.throwables.throw(item, this.sleigh.position, this.scratchVelocity, this.sleigh.heading);
+    const moving = item === 'coal' ? this.badSantaAim() : null;
+    this.throwables.throw(item, this.sleigh.position, this.scratchVelocity, this.sleigh.heading, moving);
     // Anticipation flash at Santa's hand, where the throw starts.
     this.vfx.release(this.scratchPoint.copy(this.sleigh.position).setY(this.sleigh.position.y + this.throwables.tuning.releaseHeight), item);
     this.hud.flashThrow(item);
@@ -758,6 +786,40 @@ export class Game {
     }
   }
 
+  /** Bad Santa as a coal target (his position and velocity), or null if he isn't the one to hit. */
+  private badSantaAim(): MovingTarget | null {
+    const chase = this.badSanta;
+    if (!chase.hittable) return null;
+    const distance = Math.hypot(chase.x - this.sleigh.position.x, chase.z - this.sleigh.position.z);
+    if (distance > COAL_AT_BAD_SANTA_RANGE) return null;
+    if (distance > COAL_AT_BAD_SANTA_PRIORITY && this.throwables.aimTarget(this.sleigh.position, this.scratchVelocity, this.sleigh.heading)) return null;
+    const aim = this.badSantaTarget;
+    aim.x = chase.x;
+    aim.z = chase.z;
+    aim.vx = Math.sin(chase.yaw) * chase.speed;
+    aim.vz = Math.cos(chase.yaw) * chase.speed;
+    aim.height = BAD_SANTA_AIM_HEIGHT;
+    return aim;
+  }
+
+  /** Coal in the air that reached Bad Santa: he spins out, or is driven off on the last hit. */
+  private checkCoalOnBadSanta(): void {
+    const chase = this.badSanta;
+    if (!chase.hittable) return;
+    const point = this.throwables.strikeInFlight('coal', chase.x, chase.z, BAD_SANTA_HIT_RADIUS, BAD_SANTA_HIT_TOP);
+    if (!point) return;
+    const event = chase.hitWithCoal();
+    if (event === 'none') return;
+    this.vfx.delivery(point, 'coal');
+    this.chaseCamera.addTrauma(0.15);
+    this.sfx.bounce(0.8, true);
+    const drivenOff = event === 'driven-off';
+    this.sleigh.adjustMagic(drivenOff ? DRIVE_OFF_SPIRIT : COAL_HIT_SPIRIT);
+    this.run.score += drivenOff ? DRIVE_OFF_SCORE : COAL_HIT_SCORE;
+    const left = chase.tuning.coalHitsToDriveOff - chase.coalHits;
+    this.announce(drivenOff ? 'Bad Santa ran off! +500' : `Bullseye! +150 (${left} more)`);
+  }
+
   /** He arrived: banner (held clear of stunt banners for a moment). */
   private onBadSantaArrive(): void {
     this.announce('BAD SANTA!');
@@ -796,6 +858,7 @@ export class Game {
     const target = this.refreshChaseTarget();
     const chase = this.badSanta;
     const t = chase.tuning;
+    this.checkCoalOnBadSanta();
     const event = chase.update(delta, target);
     if (event === 'caught') {
       const dx = target.x - chase.x;
