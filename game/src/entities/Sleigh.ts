@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { disposeObject3D } from '../utils/dispose';
 import {
+  createRearPanelDecal,
   GallopingRudolph,
   RUDOLPH_LANDMARKS,
   type RudolphPose,
@@ -2012,6 +2013,10 @@ function buildHeroSleighModel(kit: ModelKit, sleighSource: THREE.Object3D, santa
   const sleighMesh = fitToRig(sleighSource, SLEIGH_SCALE);
   sleighMesh.name = 'sleighModel';
   body.add(sleighMesh);
+  // The rear panel faces the chase camera all shift: paint it like a 1930s coach panel.
+  body.add(createRearPanelDecal());
+
+
 
   // Seat-back/cushion corner: cushion top 0.905 m, back face 0.32 m forward of the sleigh centre.
   const santa = new THREE.Group();
