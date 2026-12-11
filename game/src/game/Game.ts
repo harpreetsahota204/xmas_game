@@ -967,18 +967,20 @@ export class Game {
   /**
    * Adapts the generic InputController into the vehicle's DriveIntent.
    * Keyboard: arrows drive and steer, W jump (tap = hop, hold in the air =
-   * fly), S handbrake on the ground / dive in the air (Space kept as an
+   * fly), S handbrake on the ground / dive in the air (↓ dives too; Space kept as an
    * alias), Shift Santa speed (faster anywhere, drains Spirit). Touch: stick
    * drives, Hop and Slide buttons.
    */
   private readIntent(): DriveIntent {
     const move = this.input.readMovement(this.moveVector);
     const jumpPressed = this.input.consumePress('KeyW');
+    // In the air, ↓ is "take me down": it dives (like S) instead of reversing.
+    const diveDown = this.sleigh.isAirborne && move.y > 0.5;
     return {
       // The input vector's y axis is negative for forward.
-      throttle: -move.y,
+      throttle: diveDown ? 0 : -move.y,
       steer: move.x,
-      drift: this.input.isDashHeld(),
+      drift: this.input.isDashHeld() || diveDown,
       jumpPressed,
       jumpHeld: this.input.isKeyHeld('KeyW'),
       speedHeld: this.input.isKeyHeld('ShiftLeft') || this.input.isKeyHeld('ShiftRight'),
