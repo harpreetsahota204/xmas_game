@@ -77,6 +77,12 @@ const COTTAGE_POOL_RADIUS = 600;
 const COTTAGE_WINDOW_RADIUS = 220;
 /** Chunks farther than this from the sleigh are hidden: the fog is opaque by 650 m. */
 const PROP_VIEW_DISTANCE = 680;
+/**
+ * Draw radius (m) for the small street and yard figures (snowmen,
+ * nutcrackers, yard/kerb trees): a 2 m figure is a few pixels past this,
+ * and there are hundreds of them since the playtest asked for more.
+ */
+const FIGURE_POOL_RADIUS = 260;
 /** Street furniture chunks hide beyond this (m): a 4.5 m post is ~10 px and half-fogged there. */
 const DETAIL_VIEW_DISTANCE = 400;
 /** Light pools fade into fog early; beyond this they'd only add faint discs on grey. */
@@ -405,12 +411,39 @@ const VERGE_PINE_MIN_SPAWN = 150;
 const VERGE_PINE_MAX_SPAWN = 1500;
 const VERGE_PINE_HOME_GAP = 7;
 const VERGE_PINE_CAP = 450;
-/** Yard dressing per cottage: decorated tree beside the porch, snowman in the front yard. */
-const YARD_TREE_CHANCE = 0.12;
+/**
+ * Yard dressing per cottage (independent rolls, so a home can have both): a
+ * decorated tree beside the porch, and a snowman or a nutcracker guard in
+ * the front yard. Homes are dressed nearest-to-spawn first, so the caps cut
+ * off on the map's outskirts, not round the delivery streets (playtest:
+ * 0.12 / 0.07 odds and 160 / 120 caps left the delivery streets bare).
+ */
+const YARD_TREE_CHANCE = 0.35;
 const YARD_TREE_HEIGHT = 2.9;
-const YARD_TREE_CAP = 160;
-const YARD_SNOWMAN_CHANCE = 0.07;
-const YARD_SNOWMAN_CAP = 120;
+const YARD_TREE_CAP = 700;
+const YARD_SNOWMAN_CHANCE = 0.3;
+const YARD_NUTCRACKER_CHANCE = 0.12;
+/** Front-yard figures (snowmen + nutcrackers) in all. */
+const YARD_FIGURE_CAP = 700;
+/** Yard nutcracker height (m): a life-size guard, not the giant market ones. */
+const YARD_NUTCRACKER_HEIGHT = 2;
+/**
+ * Kerbside figures along the streets round the shift area (downtown blocks
+ * have no yards, so the yard dressing never reaches them): a decorated tree,
+ * a nutcracker or a snowman on the sidewalk, at most one per side every
+ * VERGE_FIGURE_SPACING m. Candidates nearest to spawn are placed first, so
+ * the cap cuts off on the outskirts.
+ */
+const VERGE_FIGURE_CLASSES = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified']);
+const VERGE_FIGURE_SPACING = 26;
+const VERGE_FIGURE_ACCEPT = 0.45;
+/** Distance (m) past the carriageway edge: on the sidewalk, clear of parked cars. */
+const VERGE_FIGURE_SETBACK = 1.8;
+const VERGE_FIGURE_RADIUS = 1400;
+const VERGE_FIGURE_CAP = 900;
+/** Mix: below the first share a tree, below the second a nutcracker, else a snowman. */
+const VERGE_FIGURE_TREE_SHARE = 0.35;
+const VERGE_FIGURE_NUTCRACKER_SHARE = 0.6;
 /** Igloo villages: one igloo per this much park (m²), at most this many per park, this far apart (m). */
 const IGLOO_AREA_PER = 15000;
 const IGLOO_PER_PARK_MAX = 3;
@@ -706,7 +739,7 @@ export class StreetDressing {
       detail: false,
     });
     const drifts = addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
-    const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
+    const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const mailboxes = addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, detail: true });
     addLayer(models['xmas-tree'], [plan.marketTree], { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
     // Stalls (7.6k tris each) skip the shadow pass: at night their moon
@@ -746,9 +779,13 @@ export class StreetDressing {
     addLayer(models['reindeer-stable'], plan.stables, { castShadow: true, farCastShadow: false, nearCount: near(2), nearRadius: 90 * this.viewScale, detail: false, pooled: true });
     addLayer(models['display-sleigh'], plan.displaySleighs, { castShadow: false, nearCount: near(2), nearRadius: 70 * this.viewScale, detail: true, pooled: true });
     const hay = addLayer(models['hay-bale'], plan.hayBales, { castShadow: false, nearCount: near(6), nearRadius: 60 * this.viewScale, detail: true, pooled: true });
-    const nutcrackers = addLayer(models.nutcracker, plan.nutcrackers, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 90 * this.viewScale, detail: false, pooled: true });
+    // Mostly 2 m yard and kerbside guards now (a few giants at the markets): full detail
+    // only close by and no shadows, like the snowmen (4 shadowed out to 90 m cost ~70k tris).
+    const nutcrackers = addLayer(models.nutcracker, plan.nutcrackers, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: false, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const signposts = addLayer(models['north-pole-signpost'], plan.signposts, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 50 * this.viewScale, detail: true, pooled: true });
-    const trees = addLayer(models['xmas-tree'], plan.xmasTrees, { castShadow: true, farCastShadow: false, nearCount: near(1), nearRadius: 30 * this.viewScale, detail: true, pooled: true });
+    // Yard + kerb trees are common now: the nearest few at full detail, or the
+    // cone proxies show at 10 m.
+    const trees = addLayer(models['xmas-tree'], plan.xmasTrees, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 45 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const sacks = addLayer(models.sack, plan.sacks, { castShadow: false, nearCount: near(3), nearRadius: 40 * this.viewScale, detail: true, pooled: true });
     // River camps: a handful of light props, full detail within the detail range.
     addLayer(models['ice-fishing-hole-kit'], plan.fishingKits, { castShadow: false, nearCount: 0, nearRadius: 0, detail: true });
@@ -761,7 +798,7 @@ export class StreetDressing {
     // Realistic snowmen and parked vehicles: dozens spread over the map, so
     // near-detail slots + box/lathe proxies like the other street furniture.
     // Pooled: their far proxies share one mesh map-wide (see LayerOptions.pooled).
-    const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(3), nearRadius: 45 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
+    const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(3), nearRadius: 45 * this.viewScale, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS, farGlowInk: false });
     const snowmobiles = addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
     addLayer(models['snow-plow'], plan.plows, { castShadow: false, nearCount: near(2), nearRadius: 50 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
 
@@ -2585,41 +2622,93 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     yaw: site.yaw + (hash01(index, 0, 231) * 2 - 1) * COTTAGE_YAW_JITTER,
     scale: site.scale * (1 - hash01(index, 0, 232) * COTTAGE_SCALE_SHRINK),
   }));
-  // Yard dressing: a decorated tree beside some porches, a snowman in some front yards.
+  // Yard dressing: a decorated tree beside some porches, a snowman or a
+  // nutcracker guard in some front yards; nearest homes first (see YARD_TREE_CHANCE).
   const yardTreeScale = YARD_TREE_HEIGHT / treeModel.size.y;
+  const yardNutcrackerScale = YARD_NUTCRACKER_HEIGHT / kit.models.nutcracker.size.y;
   const yardSpots = new PointIndex(4);
-  let yardSnowmen = 0;
-  houseSites.forEach((site, index) => {
-    const roll = hash01(index, 0, 241);
-    const tree = roll < YARD_TREE_CHANCE;
-    const snowman = !tree && roll < YARD_TREE_CHANCE + YARD_SNOWMAN_CHANCE;
-    if (!tree && !snowman) return;
-    if (tree && xmasTrees.length - solidTrees >= YARD_TREE_CAP) return;
-    if (snowman && yardSnowmen >= YARD_SNOWMAN_CAP) return;
-    const side = hash01(index, 0, 242) < 0.5 ? -1 : 1;
-    const box = site.collider;
-    // Site frame: +X right of the front door, +Z out of the front door.
-    const lx = side * (box.halfX + (tree ? 1.8 : -1.2));
-    const lz = box.halfZ + (tree ? -0.8 : 2.2);
+  let yardTrees = 0;
+  let yardFigures = 0;
+  // A yard spot (site frame: +X right of the front door, +Z out of it) if it is clear.
+  const yardSpot = (site: HouseSite, lx: number, lz: number): [number, number] | null => {
     const [x, z] = local(site, lx, lz);
-    if (roadIndex.surfaceDistance(x, z) < 1.6 || buildings.blocked(x, z, 0.8) || water.blocked(x, z, 0)) return;
-    if (lampPoints.hasWithin(x, z, 2) || driftPoints.hasWithin(x, z, 2.5) || yardSpots.hasWithin(x, z, 3) || inReserved(x, z, 1)) return;
+    if (roadIndex.surfaceDistance(x, z) < 1.6 || buildings.blocked(x, z, 0.8) || water.blocked(x, z, 0)) return null;
+    if (lampPoints.hasWithin(x, z, 2) || driftPoints.hasWithin(x, z, 2.5) || yardSpots.hasWithin(x, z, 3) || inReserved(x, z, 1)) return null;
     // Clear of every other cottage (the house itself is at least half a width away by construction).
     const clash = houseSites.some((other) =>
       other !== site && Math.abs(other.x - x) <= 8 && Math.abs(other.z - z) <= 8 &&
       Math.hypot(other.x - x, other.z - z) < Math.max(other.collider.halfX, other.collider.halfZ) + 0.8);
-    if (clash) return;
+    if (clash) return null;
     yardSpots.add(x, z);
-    if (tree) {
-      xmasTrees.push({ x, y: 0, z, yaw: hash01(index, 0, 243) * Math.PI * 2, scale: yardTreeScale });
-    } else {
-      const placement = { x, y: 0, z, yaw: site.yaw + (hash01(index, 0, 244) - 0.5), scale: 1 };
-      // Alternate the two snowman models down the street.
-      if (index % 2 === 0) snowmen.push(placement);
-      else realSnowmen.push({ ...placement, scale: 1.1 });
-      yardSnowmen++;
+    return [x, z];
+  };
+  const byDistance = houseSites.map((_, index) => index);
+  byDistance.sort((a, b) => fromSpawn(houseSites[a].x, houseSites[a].z) - fromSpawn(houseSites[b].x, houseSites[b].z));
+  for (const index of byDistance) {
+    const site = houseSites[index];
+    const side = hash01(index, 0, 242) < 0.5 ? -1 : 1;
+    const box = site.collider;
+    if (yardTrees < YARD_TREE_CAP && hash01(index, 0, 241) < YARD_TREE_CHANCE) {
+      const spot = yardSpot(site, side * (box.halfX + 1.8), box.halfZ - 0.8);
+      if (spot) {
+        xmasTrees.push({ x: spot[0], y: 0, z: spot[1], yaw: hash01(index, 0, 243) * Math.PI * 2, scale: yardTreeScale });
+        yardTrees++;
+      }
     }
+    const figure = hash01(index, 0, 245);
+    if (yardFigures >= YARD_FIGURE_CAP || figure >= YARD_NUTCRACKER_CHANCE + YARD_SNOWMAN_CHANCE) continue;
+    // Front yard, on the side away from the tree.
+    const spot = yardSpot(site, -side * (box.halfX - 1.2), box.halfZ + 2.2);
+    if (!spot) continue;
+    const [x, z] = spot;
+    const yaw = site.yaw + (hash01(index, 0, 244) - 0.5);
+    if (figure < YARD_NUTCRACKER_CHANCE) {
+      nutcrackers.push({ x, y: 0, z, yaw: site.yaw, scale: yardNutcrackerScale });
+    } else if (index % 2 === 0) {
+      // Alternate the two snowman models down the street.
+      snowmen.push({ x, y: 0, z, yaw, scale: 1 });
+    } else {
+      realSnowmen.push({ x, y: 0, z, yaw, scale: 1.1 });
+    }
+    yardFigures++;
+  }
+
+  // Kerbside figures (see VERGE_FIGURE_CLASSES): gather candidates, then place nearest-first.
+  const houseCentres = new PointIndex(8);
+  for (const site of houseSites) houseCentres.add(site.x, site.z);
+  const kerbCandidates: { x: number; z: number; yaw: number; roll: number; parity: number; distance: number }[] = [];
+  map.roads.forEach((road, roadId) => {
+    if (!VERGE_FIGURE_CLASSES.has(road.class)) return;
+    walkRoad(road, VERGE_FIGURE_SPACING / 3, VERGE_FIGURE_SPACING, (x, z, tx, tz, station) => {
+      for (const side of [1, -1]) {
+        const salt = station * 2 + (side > 0 ? 0 : 1);
+        if (hash01(roadId, salt, 251) > VERGE_FIGURE_ACCEPT) continue;
+        const offset = road.width / 2 + VERGE_FIGURE_SETBACK;
+        const px = x - tz * side * offset;
+        const pz = z + tx * side * offset;
+        const distance = fromSpawn(px, pz);
+        if (distance > VERGE_FIGURE_RADIUS) continue;
+        // Face the street: back toward the road centreline.
+        kerbCandidates.push({ x: px, z: pz, yaw: Math.atan2(tz * side, -tx * side), roll: hash01(roadId, salt, 252), parity: station % 2, distance });
+      }
+    });
   });
+  kerbCandidates.sort((a, b) => a.distance - b.distance);
+  const kerbPoints = new PointIndex(VERGE_FIGURE_SPACING);
+  let kerbFigures = 0;
+  for (const { x, z, yaw, roll, parity } of kerbCandidates) {
+    if (kerbFigures >= VERGE_FIGURE_CAP) break;
+    if (kerbPoints.hasWithin(x, z, VERGE_FIGURE_SPACING * 0.6)) continue;
+    if (roadIndex.surfaceDistance(x, z) < 1.2 || buildings.blocked(x, z, 0.8) || water.blocked(x, z, 0.5)) continue;
+    if (inReserved(x, z, 2) || nearLandmark(x, z, 30) || houseCentres.hasWithin(x, z, 6)) continue;
+    if (lampPoints.hasWithin(x, z, 2) || driftPoints.hasWithin(x, z, 2.5) || yardSpots.hasWithin(x, z, 3) || pinePoints.hasWithin(x, z, 2.5)) continue;
+    kerbPoints.add(x, z);
+    if (roll < VERGE_FIGURE_TREE_SHARE) xmasTrees.push({ x, y: 0, z, yaw, scale: yardTreeScale });
+    else if (roll < VERGE_FIGURE_NUTCRACKER_SHARE) nutcrackers.push({ x, y: 0, z, yaw, scale: yardNutcrackerScale });
+    else if (parity === 0) snowmen.push({ x, y: 0, z, yaw, scale: 1 });
+    else realSnowmen.push({ x, y: 0, z, yaw, scale: 1.1 });
+    kerbFigures++;
+  }
 
   return {
     lamps,
