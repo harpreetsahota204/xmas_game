@@ -12,7 +12,7 @@ import { riderSeatFrames } from './YetiRiders';
  * hidden whenever no chase is on. Allocation-free per frame.
  *
  * Role cues that keep him apart from the friendly yeti riders on the same
- * sled model: his sled is repainted in a black-oxblood livery (the yetis
+ * sled model: his sled is repainted in a blood-red livery (the yetis
  * keep the sky-blue paint), a hot amber-red headlamp throws a noir
  * searchlight cone ahead of him (where he points is where he is coming),
  * and his snowballs trail a powder streak so a throw reads in flight.
@@ -20,8 +20,14 @@ import { riderSeatFrames } from './YetiRiders';
 
 /** Santa's scale on the sled: a stout 1.9 m Santa (model 1.78 m tall). */
 const SANTA_SCALE = 1.07;
-/** Soot: multiplies the suit texture toward dark crimson, the white fur toward ash grey. */
-const SOOT_TINT = new THREE.Color(0.72, 0.42, 0.44);
+/**
+ * Soot: multiplies the suit texture toward a deeper crimson, the white fur
+ * toward ash. Light enough that the suit still reads red at night
+ * (playtest: 0.72/0.42/0.44 made him a black shape).
+ */
+const SOOT_TINT = new THREE.Color(0.9, 0.62, 0.64);
+/** Self-light (emissive share of his own suit texture) so he reads between lamp pools, like the nutcrackers. */
+const BAD_SANTA_SELF_LIGHT = 0.3;
 /**
  * Eyes: glow colour and radius (m, model frame). They sit on the face
  * surface found from the baked mesh: at EYE_HEIGHT of the way from the neck
@@ -41,12 +47,12 @@ const STREAK_LENGTH = 2.2;
 const STREAK_RADIUS = 0.22;
 const STREAK_OPACITY = 0.55;
 /**
- * Livery (linear RGB) replacing the sled's sky-blue paint: near-black
- * oxblood, so his silhouette is the darkest thing on a lamplit street and
- * the headlamp and eyes carry it. Paint is told from glass and chrome by how
+ * Livery (linear RGB) replacing the sled's sky-blue paint: a deep blood
+ * red, darker than Santa's own sleigh but readable away from the lamps
+ * (playtest: near-black oxblood read as a hole in the street). Paint is told from glass and chrome by how
  * much bluer than red it is (paint ≈ 0.52, window glass ≈ 0.33, chrome ≈ 0.09).
  */
-const LIVERY = new THREE.Color(0.16, 0.012, 0.016);
+const LIVERY = new THREE.Color(0.4, 0.025, 0.03);
 const PAINT_BLUE_MIN = 0.4;
 const PAINT_BLUE_FULL = 0.48;
 /**
@@ -133,6 +139,8 @@ export class BadSantaRig {
     const bodyMaterial = santa.body.material as THREE.MeshStandardMaterial;
     bodyMaterial.color.copy(SOOT_TINT);
     bodyMaterial.roughness = 1;
+    bodyMaterial.emissiveMap = bodyMaterial.map;
+    bodyMaterial.emissive.copy(SOOT_TINT).multiplyScalar(BAD_SANTA_SELF_LIGHT);
     const body = new THREE.Mesh(santa.body.geometry, bodyMaterial);
     body.name = 'bad-santa-body';
     body.receiveShadow = true;
@@ -215,7 +223,7 @@ export class BadSantaRig {
 
   /**
    * A toon copy of a sled material whose sky-blue paint is swapped for the
-   * oxblood livery (texture and vertex colours alike); everything else
+   * blood-red livery (texture and vertex colours alike); everything else
    * (chrome, rubber, decals, glass) keeps its colour.
    */
   private livery(source: THREE.Material): THREE.Material {
