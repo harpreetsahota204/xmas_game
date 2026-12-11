@@ -295,13 +295,13 @@ export class BuildingLights {
 
   /** Fills the near / far wreath instances with the wreaths around `position`. */
   private refillWreaths(position: THREE.Vector3): void {
+    // Mobile keeps most of the near radius: close wreaths are the ones you actually look at.
     const nearRadius = WREATH_NEAR_RADIUS * Math.max(this.viewScale, 0.75);
     const farRadius = WREATH_FAR_RADIUS * this.viewScale;
     const cells = Math.ceil(farRadius / WREATH_CELL);
     const cx = Math.floor(position.x / WREATH_CELL);
     const cz = Math.floor(position.z / WREATH_CELL);
-    const near: { index: number; distance: number }[] = [];
-    const far: number[] = [];
+    const inRange: { index: number; distance: number }[] = [];
     for (let ix = cx - cells; ix <= cx + cells; ix++) {
       for (let iz = cz - cells; iz <= cz + cells; iz++) {
         const list = this.wreathGrid.get(cellKey(ix, iz));
@@ -309,18 +309,23 @@ export class BuildingLights {
         for (const index of list) {
           const wreath = this.wreaths[index];
           const distance = Math.hypot(wreath.x - position.x, wreath.y - position.y, wreath.z - position.z);
-          if (distance < nearRadius) near.push({ index, distance });
-          else if (distance < farRadius) far.push(index);
+          if (distance < farRadius) inRange.push({ index, distance });
         }
       }
     }
-    near.sort((a, b) => a.distance - b.distance);
-    const nearCapacity = this.wreathNear.instanceMatrix.count;
-    for (const overflow of near.splice(nearCapacity)) far.push(overflow.index);
-    near.forEach(({ index }, slot) => this.wreathNear.setMatrixAt(slot, wreathMatrix(this.wreaths[index], scratchMatrix)));
-    this.wreathNear.count = near.length;
-    const farCount = Math.min(far.length, this.wreathFar.instanceMatrix.count);
-    for (let slot = 0; slot < farCount; slot++) this.wreathFar.setMatrixAt(slot, wreathMatrix(this.wreaths[far[slot]], scratchMatrix));
+    // Nearest first: the near model goes to the closest (up to its cap), the
+    // proxy to the rest, and any overflow past the proxy cap is the farthest.
+    inRange.sort((a, b) => a.distance - b.distance);
+    let nearCount = 0;
+    while (nearCount < inRange.length && nearCount < this.wreathNear.instanceMatrix.count && inRange[nearCount].distance < nearRadius) {
+      this.wreathNear.setMatrixAt(nearCount, wreathMatrix(this.wreaths[inRange[nearCount].index], scratchMatrix));
+      nearCount++;
+    }
+    const farCount = Math.min(inRange.length - nearCount, this.wreathFar.instanceMatrix.count);
+    for (let slot = 0; slot < farCount; slot++) {
+      this.wreathFar.setMatrixAt(slot, wreathMatrix(this.wreaths[inRange[nearCount + slot].index], scratchMatrix));
+    }
+    this.wreathNear.count = nearCount;
     this.wreathFar.count = farCount;
     this.wreathNear.instanceMatrix.needsUpdate = true;
     this.wreathFar.instanceMatrix.needsUpdate = true;
@@ -413,6 +418,7 @@ function buildBulbGeometry(strands: readonly LightStrand[], wreaths: readonly Wr
   return geometry;
 }
 
+/** Fractional part (GLSL `fract`). */
 function fract(x: number): number {
   return x - Math.floor(x);
 }
