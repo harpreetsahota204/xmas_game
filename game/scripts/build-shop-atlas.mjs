@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Packs the generated shop-interior sheet into the runtime back atlases for
- * the interior-mapped shop windows (src/world/ShopWindows.ts).
+ * Packs the baked shop-interior sheet into the runtime back atlases for the
+ * interior-mapped shop windows (src/world/ShopWindows.ts).
  *
- * Reads `assets/shop-interiors.manifest.json` and the generated 4x4 sheet
- * (default `assets/.cache/shops/sheet.png`, gitignored), then:
+ * Reads `assets/shop-interiors.manifest.json` and the 4x4 sheet written by
+ * bake-shop-interiors.mjs (default `assets/.cache/shops/sheet.png`,
+ * gitignored), then:
  *
  *   1. splits the sheet into equal cells and trims `cellInset` off every side
- *      (drops the generator's black gutters and any ragged panel edge)
+ *      (0 for the bake; a sheet with gutters between panels needs a little)
  *   2. squares each cell (centre crop) and resizes it to the atlas cell size
  *      less a 2 px edge-copied border, three-fenestra's insurance against
  *      mipmap bleed between neighbouring rooms

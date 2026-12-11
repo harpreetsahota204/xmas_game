@@ -96,6 +96,12 @@ card and the pause screen's Music credits). One track is picked at random per sh
   standalone basis, and files in a public repository are individually downloadable.
   Bundled in a built game they are fine.
 
+## Textures
+
+| Texture | Files | Origin | Licence | Use |
+|---|---|---|---|---|
+| Shop interiors atlas (16 rooms, 4×4) | `game/public/textures/shops/shop-interiors-{2048,1024}.webp` | Our own renders (no image generation): baked in-engine on 2026-12-11 by `node game/scripts/bake-shop-interiors.mjs <dev-server-url>` (rooms in `game/src/tools/shopBake/`, rendered through the game's toon materials and `CartoonNoirPipeline` ink pass, dressed with the CC0 `gift`, `xmas-tree`, `nutcracker`, `pine` and `ice-star` models above; `nutcracker` is one of the AI-assisted models flagged in the disclosure below), packed by `game/scripts/build-shop-atlas.mjs` (`game/assets/shop-interiors.manifest.json`). The 4096² source sheet stays in `game/assets/.cache/shops/` (gitignored). | Project-owned | Interior-mapped shop windows on one-storey shopfronts, drawn by [three-fenestra](https://www.npmjs.com/package/three-fenestra) (MIT) |
+
 ## Fonts
 
 | Font | Files | Licence | Use |
