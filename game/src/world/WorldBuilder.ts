@@ -192,8 +192,8 @@ export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: 
   for (const site of houseSites) replaced.add(site.buildingIndex);
   const { mesh: buildings, dressed } = createBuildingsMesh(map.buildings, replaced);
   group.add(buildings);
-  // Projecting cornices and fire escapes on those same blocks (one merged mesh).
-  group.add(buildFacadeDressing(dressed, { viewScale }).mesh);
+  // Projecting cornices and fire escapes on those same blocks (one frustum-culled mesh per map chunk).
+  group.add(buildFacadeDressing(dressed, { viewScale }).group);
   group.add(createAreaMesh(map.water, WATER_Y, createIceMaterial()));
   group.add(createAreaMesh(map.parks, PARK_Y, createParkMaterial()));
 
