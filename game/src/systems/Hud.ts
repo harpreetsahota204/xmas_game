@@ -62,7 +62,11 @@ export interface HudShiftState {
   comboMultiplier: number;
   niceLeft: number;
   naughtyLeft: number;
-  /** Nearest undelivered house relative to the camera: bearing (rad, 0 = ahead, + = right) and distance (m). */
+  /**
+   * The house the guide lights lead to (else the nearest undelivered one),
+   * relative to the sleigh's heading: bearing (rad, 0 = ahead, + = right)
+   * and distance (m).
+   */
   nearest: { bearing: number; distance: number } | null;
   throwReady: boolean;
   /** Aim lock: the item the locked house wants (its key glows), or null when no throw would be guided. */

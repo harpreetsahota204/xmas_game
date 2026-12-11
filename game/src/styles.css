@@ -1,5 +1,5 @@
 /* Mountains of Christmas (Tyler Finck, Apache-2.0; public/fonts/LICENSE-mountains-of-christmas.txt):
-   the festive hand-lettered face used for every piece of game text. Self-hosted, latin subset. */
+   the festive hand-lettered face for large display text (see --font-festive). Self-hosted, latin subset. */
 @font-face {
   font-family: "Mountains of Christmas";
   font-style: normal;
@@ -427,9 +427,6 @@ kbd {
   font-weight: 800;
   text-transform: none;
 }
-
-
-
 
 /* ===== Centre-top banners (stunts, deliveries) ===== */
 #stunt-live,
@@ -1076,7 +1073,6 @@ kbd {
   font-size: 0.92rem;
   text-transform: none;
 }
-
 
 @media (pointer: coarse), (max-width: 760px) {
   /* The phone layout shrinks these labels; script lettering needs more room than tracked caps did. */

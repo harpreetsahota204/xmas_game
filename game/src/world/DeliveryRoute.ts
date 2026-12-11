@@ -19,6 +19,9 @@ import type { GameMap } from './MapData';
  * safe. A tall light column of the same colour makes beacons findable from
  * blocks away.
  *
+ * The house a throw would be guided to right now (the aim lock) gets a ring
+ * at its doorstep and an enlarged roof icon.
+ *
  * Selection is deterministic per seed, so a run can be replayed and tests
  * are stable. Owned by Game; Throwables query it for targets.
  */
@@ -132,9 +135,9 @@ const AHEAD_BIAS = 0.6;
 export class DeliveryRoute {
   readonly tuning: DeliveryRouteTuning;
   readonly houses: DeliveryHouse[] = [];
-  /** Scene root for all beacons. */
+  /** Scene root for all beacons and the aim-lock ring. */
   readonly group = new THREE.Group();
-  /** Light columns are additive, transparent volumes: exclude from ink edges. */
+  /** Light columns and the aim-lock ring are additive, transparent volumes: exclude from ink edges. */
   readonly edgeExcluded: THREE.Object3D[] = [];
 
   private readonly visuals: BeaconVisual[] = [];
@@ -226,8 +229,9 @@ export class DeliveryRoute {
 
   /**
    * Finds the undelivered house a throw from `origin` along `forward` should
-   * go to under light aim assist: the nearest one within `maxDistance` whose
-   * bearing is within `maxAngle` of `forward`.
+   * go to under the aim assist: among those within `maxDistance` whose
+   * bearing is within `maxAngle` of `forward`, the nearest, with houses off to
+   * the side counted as further away (see {@link AHEAD_BIAS}).
    *
    * @returns The house, or null if none qualifies (the throw flies free).
    */
@@ -305,7 +309,8 @@ export class DeliveryRoute {
 
   /**
    * Animates beacons: nice stars spin and twinkle steadily; naughty coal
-   * flickers irregularly; delivered beacons shrink and fade.
+   * flickers irregularly; delivered beacons shrink and fade. The aim-lock
+   * ring breathes and the locked house's icon is enlarged.
    *
    * @param deltaSeconds - Frame time (0 freezes for screenshots).
    * @param elapsed - Total time (s).

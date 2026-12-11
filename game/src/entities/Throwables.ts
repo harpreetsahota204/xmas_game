@@ -18,8 +18,9 @@ import type { DeliveryHouse, DeliveryRoute } from '../world/DeliveryRoute';
  * Bodies tumble, bounce off walls and land on the snow; hitting the home or
  * landing near its doorstep counts.
  *
- * Owned by Game: `aimTarget()` each frame for the reticle, `throw()` on J/K, `update()` after `physics.step()`, which
- * returns the landings for the run rules and feedback to consume.
+ * Owned by Game: `aimTarget()` each frame for the reticle, `throw()` on J/K,
+ * `update()` after `physics.step()`, which returns the landings for the run
+ * rules and feedback to consume.
  */
 
 /** What happened when a thrown item came to rest. */
@@ -185,14 +186,15 @@ export class Throwables {
     origin.y += t.releaseHeight;
     const target = this.aimTarget(sleighPosition, sleighVelocity, heading);
 
-    // Toss direction: toward the assist target if there is one, else forward.
+    // Toss direction: toward the assist target if there is one, else forward
+    // (the travel direction aimTarget just left in scratchForward).
     if (target) {
       scratchToss.set(target.target.x - origin.x, 0, target.target.z - origin.z).normalize();
     } else {
       scratchToss.copy(scratchForward);
     }
-    // Momentum + fixed toss: the arc is never solved, so landing depends on
-    // speed and release timing.
+    // Momentum + fixed toss: the arc is never solved, so an unassisted lob's
+    // landing depends on speed and release timing.
     scratchVelocity.copy(sleighVelocity).addScaledVector(scratchToss, t.tossSpeed);
     scratchVelocity.y = t.tossUp;
     const radius = item === 'gift' ? GIFT_RADIUS : COAL_RADIUS;

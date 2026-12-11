@@ -37,17 +37,6 @@ if (QA_ENABLED) {
 }
 
 /**
- * Boots the game: fetch the processed OSM slice, initialise physics and load
- * the rig's hero models (sleigh, Rudolph, Santa, plus the gift) and the
- * street-prop kit in parallel, then construct and start the Game.
- *
- * PhysicsWorld is loaded with a dynamic import so Rapier (~1.6 MB gzipped,
- * WASM inlined) lands in its own chunk and downloads alongside map.json
- * instead of blocking the main bundle's parse. The HUD ships a
- * "Loading Winnipeg…" state in index.html that either the Game or a failure
- * message replaces.
- */
-/**
  * Waits for both weights of the game font (declared in styles.css). A
  * failed or blocked font only costs the look: text falls back, boot goes on.
  */
@@ -62,6 +51,18 @@ async function loadFestiveFont(): Promise<void> {
   }
 }
 
+/**
+ * Boots the game: fetch the processed OSM slice, initialise physics and load
+ * the rig's hero models (sleigh, Rudolph, Santa, plus the gift), the
+ * street-prop kit and the festive font in parallel, then construct and start
+ * the Game.
+ *
+ * PhysicsWorld is loaded with a dynamic import so Rapier (~1.6 MB gzipped,
+ * WASM inlined) lands in its own chunk and downloads alongside map.json
+ * instead of blocking the main bundle's parse. The HUD ships a
+ * "Loading Winnipeg…" state in index.html that either the Game or a failure
+ * message replaces.
+ */
 async function boot(): Promise<void> {
   try {
     // BASE_URL-relative so the game works under any static-hosting base path.
@@ -71,7 +72,7 @@ async function boot(): Promise<void> {
       loadSleighModels(import.meta.env.BASE_URL),
       // Street props (lamps, trees, market stalls…) for the festive dressing.
       loadPropKit(import.meta.env.BASE_URL),
-      // The festive face must be ready before canvases draw text (minimap labels, landmark signs).
+      // The festive face must be ready before canvases draw text with it (landmark signs).
       loadFestiveFont(),
     ]);
     const game = new Game(gameCanvas, map, physics, models, props);

@@ -18,8 +18,12 @@ import * as THREE from 'three';
  *    computed in the fragment shader from metre-scaled wall UVs, so 2,600
  *    real OSM buildings get façades in one draw call with no textures.
  *
- * Called by: WorldBuilder (façade material) and Game (toonifyScene after the
- * scene is assembled).
+ * Plus {@link ignorePointLights}, which keeps a light's own fixture (the
+ * street lamp post) from being lit by the PointLight inside it.
+ *
+ * Called by: WorldBuilder (façade material), Game (toonifyScene after the
+ * scene is assembled) and PropKit (ignorePointLights on the lamp post);
+ * several builders share {@link getToonGradient}.
  */
 
 /** Cel bands: shadow, mid, light. Kept high so night shadows stay readable. */

@@ -23,8 +23,9 @@ import type { HouseModelFrame } from './HouseSites';
  *   normalized integers would clamp everything outside [-1, 1];
  * - meshes sharing a textured material are merged into one part; untextured
  *   meshes are merged into a single vertex-coloured part; emissive untextured
- *   meshes (lantern glass, bulbs) are merged into one unlit vertex-coloured
- *   "glow" part, so a market stall is 2 draw calls instead of 6.
+ *   meshes (lantern glass, bulbs, plus the cottage's window panes) are merged
+ *   into one unlit vertex-coloured "glow" part, so a market stall is 2 draw
+ *   calls instead of 6.
  *
  * Each high-poly prop also gets a **proxy**: a few-dozen-triangle lathe of
  * the model's own silhouette, coloured per height band from its texture
@@ -32,8 +33,9 @@ import type { HouseModelFrame } from './HouseSites';
  * the full model only for the instances nearest the sleigh and the proxy
  * everywhere else (a lamp post is 3,432 triangles; two thousand of them at
  * full detail would blow the frame budget ~10×). Props with a coarser
- * `<id>-lod1.glb` (the cottage: ~1k of its ~4.6k triangles) also get a
- * **mid** level for the ring of instances between the two.
+ * `<id>-lod1.glb` (see {@link LOD1_IDS}; the cottage: ~1k of its ~4.6k
+ * triangles) also get a **mid** level for the ring of instances between the
+ * two.
  *
  * The cottage source is a diorama: a 12 × 12 m snowy base plate with yard
  * pines around a ~7.5 m house. A per-prop clip box keeps the house (and
@@ -163,12 +165,12 @@ export interface RiggedModel {
 }
 
 /**
- * The yeti baked into a seated riding pose (static geometry, instanceable):
- * the snowmobile riders draw it with one InstancedMesh instead of a
- * SkinnedMesh each.
+ * A rigged character (the yeti, or the workshop Santa as Bad Santa) baked
+ * into a seated riding pose (static geometry, instanceable): the snowmobile
+ * riders draw it with one InstancedMesh instead of a SkinnedMesh each.
  */
 export interface RiderModel {
-  /** Baked yeti body (textured), in the yeti's model frame at scale 1 (metres, +Z forward, feet frame y = 0). */
+  /** Baked body (textured), in the character's model frame at scale 1 (metres, +Z forward, feet frame y = 0). */
   readonly body: PropPart;
   /** Pelvis (hips bone) position in that frame: sits on the snowmobile seat. */
   readonly hips: THREE.Vector3;
@@ -232,6 +234,16 @@ interface GableSpec {
   doorColor: number;
 }
 
+/**
+ * Reference wall colour of the elf cottage (sRGB hex): the fir green its
+ * texture paints the walls with. The tint shader rescales wall texels so a
+ * texel of exactly this colour becomes the instance colour, keeping the
+ * texture's own light/dark detail (planks, shading) on the new paint. The
+ * gable proxy's walls use the same colour, so a tinted house keeps its
+ * shade when it swaps to the proxy.
+ */
+export const COTTAGE_WALL_COLOR = 0x2e5e45;
+
 const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
   // Lamp: mostly a thin pole; 6 bands catch base, pole and lantern head.
   'lamp-post': { segments: 5, bands: 6 },
@@ -262,7 +274,7 @@ const PROXY_SPECS: Partial<Record<PropId, ProxySpec>> = {
     bands: 0,
     gable: {
       halfWidth: 3.65, minZ: -3.65, maxZ: 3.65, eave: 2.45, ridge: 7.05, overhang: 0.35,
-      wallColor: 0x2e5e45, roofColor: 0xe8ecef, doorColor: 0xa83a2e,
+      wallColor: COTTAGE_WALL_COLOR, roofColor: 0xe8ecef, doorColor: 0xa83a2e,
     },
   },
   // Realistic snowman: three stacked snowballs under a top hat.
@@ -367,11 +379,11 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
     models,
     houseFrame: { width: cottage.x, depth: cottage.z, ridgeHeight: cottage.y * COTTAGE_RIDGE_FRACTION, height: cottage.y },
     yeti: { scene: yeti.scene, animations: yeti.animations },
-    riderYeti: bakeRiderYeti(yetiLod.scene),
+    riderYeti: bakeRider(yetiLod.scene),
     kid: { scene: kid.scene, animations: kid.animations },
     workshopSanta: { scene: workshopSanta.scene, animations: workshopSanta.animations },
     // Same Meshy rig (bone names) as the yeti; the bake clones, so the mall Santa keeps the scene.
-    badSanta: bakeRiderYeti(workshopSanta.scene),
+    badSanta: bakeRider(workshopSanta.scene),
   };
 }
 
@@ -419,14 +431,6 @@ function flattenY(model: PropModel, factor: number): PropModel {
 // =============================================================================
 // Cottage wall tint (per-instance colour, walls only)
 // =============================================================================
-
-/**
- * Reference wall colour of the elf cottage (sRGB hex): the fir green its
- * texture paints the walls with. The tint shader rescales wall texels so a
- * texel of exactly this colour becomes the instance colour, keeping the
- * texture's own light/dark detail (planks, shading) on the new paint.
- */
-export const COTTAGE_WALL_COLOR = 0x2e5e45;
 
 /**
  * A cel-shaded material that repaints the cottage's walls with the
@@ -582,12 +586,12 @@ function withWallTint(model: PropModel): PropModel {
 }
 
 // =============================================================================
-// The riding yeti: skinned pose baked to static geometry
+// Snowmobile riders: skinned pose baked to static geometry
 // =============================================================================
 
 /**
- * Bone aims for the seated pose, as world-space directions (yeti frame:
- * +Z forward, +X the yeti's left, +Y up): thighs forward along the seat,
+ * Bone aims for the seated pose, as world-space directions (rider frame:
+ * +Z forward, +X the rider's left, +Y up): thighs forward along the seat,
  * shins down to the footrests, arms reaching forward-down to the
  * handlebars. Each pair is (bone, child bone that sets its direction).
  */
@@ -603,11 +607,12 @@ const RIDER_POSE: readonly [string, string, [number, number, number]][] = [
 ];
 
 /**
- * Poses a clone of the rigged yeti astride a snowmobile and bakes the
- * skinned result into one static, instanceable geometry (linear blend
- * skinning on the CPU, once, at load). The source scene is not modified.
+ * Poses a clone of a character on the yeti's Meshy rig (same bone names:
+ * the yeti, the workshop Santa) astride a snowmobile and bakes the skinned
+ * result into one static, instanceable geometry (linear blend skinning on
+ * the CPU, once, at load). The source scene is not modified.
  */
-function bakeRiderYeti(source: THREE.Object3D): RiderModel {
+function bakeRider(source: THREE.Object3D): RiderModel {
   const root = cloneSkinned(source);
   root.updateMatrixWorld(true);
   let skinned: THREE.SkinnedMesh | null = null;
@@ -662,7 +667,6 @@ function bakeRiderYeti(source: THREE.Object3D): RiderModel {
   const blend = new THREE.Matrix4();
   const full = new THREE.Matrix4();
   const normalMatrix = new THREE.Matrix3();
-  const scratch = new THREE.Matrix4();
   const p = new THREE.Vector3();
   const n = new THREE.Vector3();
   for (let i = 0; i < count; i++) {
@@ -674,12 +678,10 @@ function bakeRiderYeti(source: THREE.Object3D): RiderModel {
       const m = boneMatrices[skinIndex.getComponent(i, k)].elements;
       for (let e = 0; e < 16; e++) elements[e] += m[e] * weight;
     }
-    full.multiplyMatrices(toRoot, blend).multiply(scratch.copy(mesh.bindMatrix));
-    p.fromBufferAttribute(position, i).applyMatrix4(full);
-    positions.set([p.x, p.y, p.z], i * 3);
+    full.multiplyMatrices(toRoot, blend).multiply(mesh.bindMatrix);
+    p.fromBufferAttribute(position, i).applyMatrix4(full).toArray(positions, i * 3);
     normalMatrix.getNormalMatrix(full);
-    n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
-    normals.set([n.x, n.y, n.z], i * 3);
+    n.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize().toArray(normals, i * 3);
     if (uv) uvs.set([uv.getX(i), uv.getY(i)], i * 2);
   }
   const baked = new THREE.BufferGeometry();
@@ -693,7 +695,7 @@ function bakeRiderYeti(source: THREE.Object3D): RiderModel {
   bone('Hips').getWorldPosition(hips);
   bone('neck').getWorldPosition(neck);
   const sourceMaterial = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
-  // Own material copy (same texture): the walking yetis keep the skinned original.
+  // Own material copy (same texture): the skinned original stays with the walking yetis / mall Santa.
   const material = new THREE.MeshStandardMaterial({ map: sourceMaterial.map, color: sourceMaterial.color, roughness: 0.9, metalness: 0 });
   return { body: makePart(baked, material, 'textured'), hips, neck };
 }
@@ -707,21 +709,18 @@ interface SharedMaterials {
   proxy: THREE.MeshStandardMaterial;
 }
 
-/** The lamp post's flat material: its PointLight sits in the glass, so it must not light the post itself. */
-function lampFlat(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
-  ignorePointLights(material);
-  return material;
-}
-
 function createSharedMaterials(): SharedMaterials {
-  return {
-    flat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }),
-    lampFlat: lampFlat(),
+  const flat = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  const shared: SharedMaterials = {
+    flat: flat(),
+    lampFlat: flat(),
     // Unlit: glass and bulbs are light sources, not lit surfaces.
     glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
     proxy: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }),
   };
+  // The lamp's PointLight sits in the glass, so it must not light the post itself.
+  ignorePointLights(shared.lampFlat);
+  return shared;
 }
 
 /** A baked mesh awaiting merge: float geometry in model space plus its source material. */
@@ -847,6 +846,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
   const texturedGroups = new Map<THREE.MeshStandardMaterial, THREE.BufferGeometry[]>();
   const flatGeometries: THREE.BufferGeometry[] = [];
   const glowGeometries: THREE.BufferGeometry[] = [];
+  const isLamp = id === 'lamp-post';
   // Cottage: tag the window panels (aWindow = 1) for the window-glow material.
   const tagWindows = baked.some((mesh) => WINDOW_NODES.has(mesh.name));
   for (const { geometry, material, name } of baked) {
@@ -856,7 +856,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
       list.push(geometry);
       texturedGroups.set(material, list);
     } else if (isWindow || isEmissive(material)) {
-      const glow = id === 'lamp-post' ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : emissiveColor(material);
+      const glow = isLamp ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : emissiveColor(material);
       const glowGeometry = withVertexColor(stripToPositionNormal(geometry), glow);
       if (tagWindows) {
         const flags = new Float32Array(glowGeometry.getAttribute('position').count).fill(isWindow ? 1 : 0);
@@ -871,7 +871,8 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
   const parts: PropPart[] = [];
   const unusedMaterials = new Set(baked.map((mesh) => mesh.material));
   for (const [material, geometries] of texturedGroups) {
-    if (id === 'lamp-post') ignorePointLights(material);
+    // The lamp's PointLight sits in the glass, so it must not light the post itself.
+    if (isLamp) ignorePointLights(material);
     // Normal/roughness maps are dropped by toonify; free them now.
     material.normalMap?.dispose();
     material.roughnessMap?.dispose();
@@ -882,7 +883,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
     parts.push(makePart(mergeOrSingle(geometries, id), material, 'textured'));
     unusedMaterials.delete(material);
   }
-  if (flatGeometries.length > 0) parts.push(makePart(mergeOrSingle(flatGeometries, id), id === 'lamp-post' ? shared.lampFlat : shared.flat, 'flat'));
+  if (flatGeometries.length > 0) parts.push(makePart(mergeOrSingle(flatGeometries, id), isLamp ? shared.lampFlat : shared.flat, 'flat'));
   let glowBounds: THREE.Box3 | null = null;
   if (glowGeometries.length > 0) {
     const glow = mergeOrSingle(glowGeometries, id);
@@ -1050,8 +1051,9 @@ function sampleTexture(texture: THREE.Texture): Uint8ClampedArray | null {
  * Builds the far-LOD proxy: an (elliptical) lathe of the model's silhouette.
  *
  * The model is cut into horizontal bands; in each band the outline radius is
- * the 85th-percentile vertex radius (normalized by the half-width and
- * half-depth, so non-round props become ellipses), and the band colour is
+ * a high-percentile vertex radius (`spec.percentile`, default the 85th;
+ * normalized by the half-width and half-depth, so non-round props become
+ * ellipses), and the band colour is
  * the average of its vertices' texture colours. Bands overlapping the glow
  * parts are pinched inside the glass so the lantern still shows at distance.
  */

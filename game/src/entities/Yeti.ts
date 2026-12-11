@@ -77,7 +77,7 @@ export class Yeti {
 
   /**
    * @param model - Loaded rigged yeti; the entity takes ownership of its scene.
-   * @param path - Loop to walk (counter-clockwise seen from above).
+   * @param path - Loop to walk (angle increasing from +X toward +Z: clockwise seen from above, north up).
    * @param options - Scale and view distance.
    */
   constructor(model: RiggedModel, private readonly path: YetiPath, private readonly options: YetiOptions = DEFAULT_YETI_OPTIONS) {

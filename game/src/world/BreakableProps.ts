@@ -7,9 +7,9 @@ import type { PropModel } from './PropKit';
  * knocked over / burst into snow with a small speed loss").
  *
  * Small props — trees, lamp posts, signposts, snowmen, mailboxes, drifts,
- * igloos, nutcrackers, parked snowmobiles, sacks — are registered here per
- * instanced layer. Each frame the sleigh's collision spheres are tested
- * against a uniform grid of prop discs (8 m cells: one 3×3 lookup per
+ * igloos, nutcrackers, parked snowmobiles, sacks, hay bales, ice blocks — are
+ * registered here per instanced layer. Each frame the sleigh's collision
+ * spheres are tested against a uniform grid of prop discs (8 m cells: one 3×3 lookup per
  * sphere). A hit prop is hidden in its layer (instance matrix collapsed)
  * and either **topples** — a short-lived copy tips over away from the
  * sleigh, skids, and sinks into the snow — or **bursts** (squashes flat in a
@@ -40,7 +40,7 @@ export interface BreakableKind {
   height: number;
   /** Fraction of the sleigh's speed lost in the smash (0..1). */
   speedLoss: number;
-  /** Topple (posts, trees, statues) or burst (snow, ice, gifts). */
+  /** Topple (posts, trees, statues), burst (snow, ice, hay) or gifts (a sack bursting into presents). */
   style: BreakStyle;
 }
 
@@ -347,8 +347,9 @@ export class BreakableProps {
     if (!this.broken[id]) return;
     this.broken[id] = 0;
     const entry = this.layers[this.layerOf[id]];
-    entry.layer.setBroken(this.indexOf[id], false);
-    entry.onBreak?.(this.indexOf[id], false);
+    const index = this.indexOf[id];
+    entry.layer.setBroken(index, false);
+    entry.onBreak?.(index, false);
   }
 
   private createDebris(model: PropModel, label: string): Debris {

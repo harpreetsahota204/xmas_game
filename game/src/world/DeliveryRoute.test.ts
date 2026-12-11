@@ -98,4 +98,3 @@ describe('DeliveryRoute aim lock', () => {
     expect(ring?.visible).toBe(false);
   });
 });
-

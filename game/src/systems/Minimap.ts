@@ -9,13 +9,14 @@ import type { GameMap, RoadSegment } from '../world/MapData';
  * in the familiar Google palette the user asked for. Each frame the minimap
  * canvas copies a rotated window of that image around the sleigh
  * (heading-up, like turn-by-turn navigation) and draws live markers on top:
- * delivery houses and the player chevron. Off-screen houses are pinned to
- * the rim so the player always knows which way to go.
+ * delivery houses, Bad Santa while he gives chase, and the player chevron.
+ * Off-screen markers are pinned to the rim so the player always knows which
+ * way to go.
  *
  * The current street is the nearest named road segment, found through a
  * uniform grid of segments and refreshed a few times per second.
  *
- * Owned by Game: `update()` once per frame with the sleigh pose and houses.
+ * Owned by Game: `update()` once per frame with the sleigh pose and markers.
  */
 
 /** Map texture resolution (pixels per metre); ~2,000 px across the district. */
@@ -62,7 +63,7 @@ interface StreetSegment {
   name: string;
 }
 
-/** A delivery marker to draw. */
+/** A marker to draw: a delivery house, or a pursuer (`threat`). */
 export interface MinimapMarker {
   x: number;
   z: number;
@@ -119,7 +120,7 @@ export class Minimap {
    * @param x - Sleigh x (m).
    * @param z - Sleigh z (m).
    * @param heading - Sleigh heading (rad, 0 = north / -z, clockwise +).
-   * @param markers - Undelivered houses.
+   * @param markers - Undelivered houses (plus Bad Santa while he is about).
    */
   update(deltaSeconds: number, x: number, z: number, heading: number, markers: readonly MinimapMarker[]): void {
     this.resizeIfNeeded();
@@ -149,7 +150,7 @@ export class Minimap {
     );
     ctx.restore();
 
-    // Delivery markers (rotated into view space; pinned to the rim if far).
+    // Markers (rotated into view space; pinned to the rim if far).
     const sin = Math.sin(-heading);
     const cos = Math.cos(-heading);
     for (const marker of markers) {

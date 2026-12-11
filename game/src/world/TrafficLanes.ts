@@ -65,7 +65,10 @@ export interface LaneGraph {
 /** Lane centre offset: a quarter of the carriageway (middle of the right half), clamped to sane lanes (m). */
 const LANE_OFFSET_MIN = 1.3;
 const LANE_OFFSET_MAX = 3.6;
-/** Edges shorter than this (m) are kept but never used to seed traffic. */
+/**
+ * Short-edge threshold (m): edges this short stay in the graph but never seed
+ * traffic (YetiRiders only starts riders on edges at least 10× this long).
+ */
 export const MIN_EDGE_LENGTH = 4;
 
 /**
@@ -102,6 +105,7 @@ export function buildLaneGraph(map: GameMap, classes: ReadonlySet<string> = TRAF
 
   const edges: RoadEdge[] = [];
   for (const road of roads) {
+    const offset = Math.min(LANE_OFFSET_MAX, Math.max(LANE_OFFSET_MIN, road.width / 4));
     let start = 0;
     for (let i = 1; i < road.points.length; i++) {
       const [x, z] = road.points[i];
@@ -112,7 +116,6 @@ export function buildLaneGraph(map: GameMap, classes: ReadonlySet<string> = TRAF
       if (polylineLength(polyline) < 0.5) continue; // duplicate vertices
       const a = nodeAt(polyline[0][0], polyline[0][1]);
       const b = nodeAt(polyline[polyline.length - 1][0], polyline[polyline.length - 1][1]);
-      const offset = Math.min(LANE_OFFSET_MAX, Math.max(LANE_OFFSET_MIN, road.width / 4));
       const edgeId = edges.length;
       const forward = makeLane(polyline, offset, a, b, edgeId);
       const backward = makeLane([...polyline].reverse(), offset, b, a, edgeId);
@@ -133,14 +136,16 @@ function polylineLength(points: readonly [number, number][]): number {
 
 /**
  * Offsets a polyline to the right of travel by `offset` metres (vertex
- * normals = averaged segment normals, so corners stay joined) and measures it.
+ * normals from the blended tangent of the segments meeting there, so
+ * corners stay joined) and measures it.
  */
 function makeLane(polyline: readonly [number, number][], offset: number, from: number, to: number, edge: number): Lane {
   const count = polyline.length;
   const points = new Float32Array(count * 2);
   const distances = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    // Average the tangents of the segments meeting at this vertex.
+    // Blend the segments meeting at this vertex: the chord from the previous
+    // to the next vertex (length-weighted sum of the two segment directions).
     const [px, pz] = polyline[Math.max(0, i - 1)];
     const [nx, nz] = polyline[Math.min(count - 1, i + 1)];
     let tx = nx - px;

@@ -50,7 +50,7 @@ const PLAYER_SLOW_MIN = 0.3;
 /** Slow down for turns sharper than ~35° within this distance of the junction (m). */
 const TURN_SLOW_DISTANCE = 16;
 const TURN_SLOW_MIN = 0.45;
-/** Riders roam within this radius of spawn (m): where the shifts are driven. */
+/** Riders keep within this radius of spawn (m), where the shifts are driven: junction exits leading beyond it are strongly down-weighted. */
 const HOME_RADIUS = 1100;
 /** Starting edges are this far from spawn (m) and this far from each other. */
 const START_MIN = 120;
@@ -111,12 +111,13 @@ interface Rider {
   speed: number;
   lean: number;
   phase: number;
-  /** Spin-out state. */
+  /** Spin-out state: seconds left, spin rate (rad/s), accumulated spin (rad), push velocity (m/s). */
   spin: number;
   spinRate: number;
   spinAngle: number;
   pushX: number;
   pushZ: number;
+  /** Seconds until this rider can be bumped again. */
   cooldown: number;
   random: () => number;
 }
@@ -199,7 +200,7 @@ export class YetiRiders {
       const s = lane.length * (0.2 + 0.6 * random());
       sampleLane(lane, s, this.sample);
       const baseSpeed = CRUISE_SPEED * (1 + (random() * 2 - 1) * SPEED_JITTER);
-      this.riders.push({
+      const rider: Rider = {
         lane,
         next: lane,
         s,
@@ -217,9 +218,9 @@ export class YetiRiders {
         pushZ: 0,
         cooldown: 0,
         random,
-      });
-      const rider = this.riders[this.riders.length - 1];
+      };
       rider.next = this.chooseNext(rider, lane);
+      this.riders.push(rider);
     });
   }
 
@@ -292,7 +293,7 @@ export class YetiRiders {
 
   /** Frees the scarf geometry/material (the yeti and sled parts belong to the kit owner). */
   dispose(): void {
-    const scarf = this.meshes[this.meshes.length - 1];
+    const scarf = this.meshes[this.meshes.length - 1]; // added last in the constructor
     scarf.geometry.dispose();
     (scarf.material as THREE.Material).dispose();
     for (const mesh of this.meshes) mesh.dispose();
@@ -446,13 +447,14 @@ function turnCosine(a: Lane, b: Lane): number {
   return ax * bx + az * bz;
 }
 
+/** Wraps an angle (rad) into [−π, π]. */
 function wrapAngle(angle: number): number {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
 /**
  * A knitted scarf: a ring round the neck (origin at the ring centre) and a
- * tail streaming back and down behind it (−Z), about 20 triangles.
+ * tail streaming back and down behind it (−Z), about 110 triangles.
  */
 function createScarfGeometry(): THREE.BufferGeometry {
   // Sized for the yeti's fur ruff (~0.6 m across at the neck), or the ring disappears into it.
