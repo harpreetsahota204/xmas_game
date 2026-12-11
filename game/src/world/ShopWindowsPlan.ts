@@ -25,9 +25,9 @@ import { buildingSeed, buildingSeed2, buildingStyle } from './WorldBuilder';
  * box, centre mullion and recessed door. The painted ink frame, bulkhead and
  * door (with the transom light over it) stay visible around the pane.
  *
- * Only one-storey shop blocks get them (warehouse/commercial façades whose
- * painted layout is a storefront with no upper floors), on walls facing a
- * street, never against a neighbouring building. Houses, sheds, landmarks and
+ * Every painted shop storey gets them (warehouse/commercial façades with a
+ * street-level storefront, one-storey blocks and the shop floors under taller
+ * blocks alike), on walls facing a street, never against a neighbouring building. Houses, sheds, landmarks and
  * cottages are left alone.
  *
  * Coordinates: local metres, +x east, +z south, y up (as MapData).
@@ -164,9 +164,13 @@ export function pickWindowId(building: number, bay: number, lit: boolean, cells:
 // Placement
 // =============================================================================
 
-/** True if the façade shader paints this building as a single shop storey (storefront, no upper floors). */
-export function isOneStoreyShop(style: FacadeStyle, groundHeight: number, upperFloors: number): boolean {
-  return (style === FacadeStyle.Commercial || style === FacadeStyle.Warehouse) && groundHeight > 0 && upperFloors === 0;
+/**
+ * True if the façade shader paints a shop storey at street level: any
+ * commercial or warehouse façade with a storefront, whatever sits above it
+ * (playtest: "I only see the inside of one building … I want this all over").
+ */
+export function hasStorefront(style: FacadeStyle, groundHeight: number): boolean {
+  return (style === FacadeStyle.Commercial || style === FacadeStyle.Warehouse) && groundHeight > 0;
 }
 
 /**
@@ -211,7 +215,7 @@ export function planShopWindows(map: GameMap, options: ShopWindowsOptions = {}):
     const seed = buildingSeed(index);
     const style = buildingStyle(building, buildingSeed2(seed));
     const layout = facadeLayout(building.height, seed, style);
-    if (!isOneStoreyShop(style, layout.groundHeight, layout.upperFloors)) return;
+    if (!hasStorefront(style, layout.groundHeight)) return;
     // Shader: piers 0.45 m (brick) / 0.3 m (stone) either side, glass at least 0.6 m half-width.
     const pier = style === FacadeStyle.Warehouse ? 0.45 : 0.3;
     const top = shopGlassTop(layout.groundHeight);

@@ -8,7 +8,7 @@ import { cellKey } from './MapSpatial';
 import { planShopWindows, SHOP_LIT_RATIO, type ShopPane } from './ShopWindowsPlan';
 
 /**
- * Interior-mapped shop windows on the one-storey shop blocks: through each
+ * Interior-mapped shop windows on every painted storefront: through each
  * painted storefront you see a lit 1930s Christmas shop with real parallax
  * depth (three-fenestra's `InteriorMappingMaterial`, Joost van Dongen's
  * interior mapping). Placement lives in ShopWindowsPlan.ts.
@@ -40,12 +40,12 @@ const ATLAS_ROWS = 4;
 
 /**
  * Panes are drawn within this distance of the sleigh (m, × viewScale). At
- * 170 m a 2.5 m window is ~25 px wide in the chase camera and the fog has
+ * 240 m a 2.5 m window is ~18 px wide in the chase camera and the fog has
  * started to swallow the street, so the swap to painted glass is invisible.
  */
-const VIEW_RADIUS = 170;
-/** Instance capacity (× viewScale): a dense shopping street holds ~400 panes inside the radius. */
-const MAX_PANES = 640;
+const VIEW_RADIUS = 240;
+/** Instance capacity (× viewScale): with every storefront glazed, downtown holds ~1,200 panes inside the radius. */
+const MAX_PANES = 1600;
 /** Pane lookup grid cell (m) and the sleigh travel (m) that triggers a refill. */
 const GRID_CELL = 50;
 const REFRESH_DISTANCE = 4;
