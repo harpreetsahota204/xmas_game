@@ -17,14 +17,23 @@ import { pointInPolygon, polygonCentroid } from './MapSpatial';
  * - Portage & Main: Richardson Building (dark ribbed slab) and the Bank of
  *   Montreal temple (Corinthian portico + pediment); Union Station (Beaux-Arts
  *   head house with its dome) on Main at Broadway.
+ * - Electric Railway Chambers (Notre Dame: terracotta tower outlined in bare
+ *   bulbs) and the Confederation Building (Main: its front bows round the
+ *   street's bend), both a short drive from spawn.
+ * - Broadway: Hotel Fort Garry (railway château, copper roof, dormers, red
+ *   neon name) and the Manitoba Legislative Building (Tyndall-stone H,
+ *   Ionic portico, colonnaded dome, the Golden Boy), both floodlit.
+ * - The Forks Market (brick stables, glass court, teal lookout tower, The
+ *   Canopy's tent cone) and the Johnston Terminal (painted name); across the
+ *   Red, Saint-Boniface Cathedral's ruined façade with its open rose window.
  *
  * Everything is geometry plus flat colours and procedural shader detail; no
  * photographic textures. The only texture is a canvas atlas of hand-lettered
  * signs drawn at runtime (skipped where there is no DOM, e.g. unit tests).
  *
  * Draw calls: one opaque mesh per landmark (all sharing a single cel-shaded
- * material whose fragment shader paints windows, curtain walls, glowing glass
- * and snow on up-facing surfaces), plus ONE mesh for the thin stay cables
+ * material whose fragment shader paints windows, curtain walls, glowing glass,
+ * floodlight washes and snow on up-facing surfaces), plus ONE mesh for the thin stay cables
  * (same material, no ink outline), ONE for every festive bulb (unlit, HDR
  * vertex colours, marquee chase in the shader) and ONE for every sign. The
  * meshes are in world space (identity transforms).
@@ -72,7 +81,14 @@ export type LandmarkId =
   | 'pantages-playhouse'
   | 'richardson-building'
   | 'bank-of-montreal'
-  | 'union-station';
+  | 'union-station'
+  | 'electric-railway-chambers'
+  | 'confederation-building'
+  | 'hotel-fort-garry'
+  | 'manitoba-legislature'
+  | 'forks-market'
+  | 'johnston-terminal'
+  | 'st-boniface-cathedral';
 
 /** Where one landmark landed on the map. */
 export interface LandmarkPlacement {
@@ -240,6 +256,75 @@ const SITES: readonly SiteSpec[] = [
     // Head house plus the small canopies/shelters along its front.
     claims: [{ x: 0, z: 0.5, halfX: 56, halfZ: 23.5 }],
   },
+  {
+    id: 'electric-railway-chambers',
+    name: 'Winnipeg Electric Railway Chambers',
+    osmWayId: 102589134,
+    lat: 49.895639,
+    lon: -97.140308,
+    yaw: yawToward(-0.449, 0.893), // front on Notre Dame Avenue, Albert Street on its west (-X) side
+    claims: [{ x: 0, z: 0, halfX: 13.4, halfZ: 16.4 }],
+  },
+  {
+    id: 'confederation-building',
+    name: 'Confederation Building (457 Main)',
+    osmWayId: 102913009,
+    lat: 49.898539,
+    lon: -97.13864,
+    yaw: yawToward(-0.996, -0.09), // curved front on Main Street
+    claims: [{ x: 0, z: 0, halfX: 14.2, halfZ: 19.2 }],
+  },
+  {
+    id: 'hotel-fort-garry',
+    name: 'Hotel Fort Garry',
+    osmWayId: 32530241,
+    lat: 49.887955,
+    lon: -97.136739,
+    yaw: yawToward(-0.325, -0.946), // front on Broadway
+    claims: [{ x: 0, z: 0, halfX: 29.4, halfZ: 24.5 }],
+  },
+  {
+    id: 'manitoba-legislature',
+    name: 'Manitoba Legislative Building',
+    osmWayId: 26378283,
+    lat: 49.884465,
+    lon: -97.146849,
+    yaw: yawToward(-0.331, -0.944), // portico north toward Broadway / Memorial Boulevard
+    claims: [{ x: 0, z: 0, halfX: 53, halfZ: 64 }],
+  },
+  {
+    id: 'forks-market',
+    name: 'The Forks Market',
+    osmWayId: 27073048,
+    lat: 49.887068,
+    lon: -97.131486,
+    yaw: yawToward(0.897, 0.443), // front range toward the plaza and the Johnston Terminal
+    // The market, then its lookout tower, glass pavilion and The Canopy on the plaza.
+    claims: [
+      { x: 0, z: 0, halfX: 45.2, halfZ: 39.8 },
+      { x: 5.45, z: 41.25, halfX: 4.6, halfZ: 4.6 },
+      { x: 1.8, z: 48, halfX: 8.8, halfZ: 8.6 },
+      { x: 18.25, z: 69.5, halfX: 13.6, halfZ: 13.6 },
+    ],
+  },
+  {
+    id: 'johnston-terminal',
+    name: 'Johnston Terminal',
+    osmWayId: 96899285,
+    lat: 49.887183,
+    lon: -97.129837,
+    yaw: yawToward(0.782, -0.624), // stair towers toward Forks Market Road
+    claims: [{ x: 0, z: 0, halfX: 41.2, halfZ: 20 }],
+  },
+  {
+    id: 'st-boniface-cathedral',
+    name: 'Saint-Boniface Cathedral',
+    osmWayId: 98266108,
+    lat: 49.889343,
+    lon: -97.121677,
+    yaw: yawToward(-0.997, 0.073), // the 1906 façade looks west across the Red River
+    claims: [{ x: 0, z: 0, halfX: 25, halfZ: 46.2 }],
+  },
 ];
 
 /** Real ends of the Esplanade Riel deck (OSM way 33066632). */
@@ -350,6 +435,12 @@ interface Surface {
   seed?: number;
   /** Lit fraction (or glow intensity for Glow). */
   lit?: number;
+  /**
+   * Floodlight wash (0–1): a warm uplight over the whole surface, fading
+   * with height, for the landmarks Winnipeg actually floodlights at night
+   * (the Legislature, the Fort Garry); keeps pale stone from going navy.
+   */
+  flood?: number;
 }
 
 /** Warm Technicolor palette (sRGB hex; three converts to linear). */
@@ -447,8 +538,9 @@ class GeoBuilder {
   private readonly uvs: number[] = [];
   private readonly win: number[] = [];
   private readonly win2: number[] = [];
+  private readonly flood: number[] = [];
   private readonly color = new THREE.Color();
-  private surface: Required<Surface> = { color: 0xffffff, style: 0, bay: 3, storey: 3.5, y0: 0, y1: 0, seed: 0, lit: 0 };
+  private surface: Required<Surface> = { color: 0xffffff, style: 0, bay: 3, storey: 3.5, y0: 0, y1: 0, seed: 0, lit: 0, flood: 0 };
   private faceWidth = 1;
   private readonly p = new THREE.Vector3();
   private readonly n = new THREE.Vector3();
@@ -468,6 +560,7 @@ class GeoBuilder {
       y1: surface.y1 ?? 0,
       seed: surface.seed ?? 0,
       lit: surface.lit ?? 0,
+      flood: surface.flood ?? 0,
     };
     this.color.setHex(surface.color);
     return this;
@@ -493,6 +586,7 @@ class GeoBuilder {
     const s = this.surface;
     this.win.push(style, s.bay, s.storey, this.faceWidth);
     this.win2.push(s.y0, s.y1, s.seed, s.lit);
+    this.flood.push(s.flood);
   }
 
   /** One flat triangle (normal from winding). */
@@ -860,6 +954,7 @@ class GeoBuilder {
     g.setAttribute('aLmUv', new THREE.Float32BufferAttribute(this.uvs, 2));
     g.setAttribute('aLmWin', new THREE.Float32BufferAttribute(this.win, 4));
     g.setAttribute('aLmWin2', new THREE.Float32BufferAttribute(this.win2, 4));
+    g.setAttribute('aLmFlood', new THREE.Float32BufferAttribute(this.flood, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
@@ -965,6 +1060,10 @@ const SIGN_REGIONS = {
   bmo: { x: 0, y: 432, w: 1024, h: 104 },
   blade: { x: 0, y: 536, w: 120, h: 488 },
   esplanade: { x: 128, y: 536, w: 896, h: 104 },
+  fortGarry: { x: 128, y: 640, w: 896, h: 96 },
+  forks: { x: 128, y: 736, w: 896, h: 96 },
+  erc: { x: 128, y: 832, w: 896, h: 96 },
+  johnston: { x: 128, y: 928, w: 896, h: 96 },
 } as const;
 type SignRegion = keyof typeof SIGN_REGIONS;
 const SIGN_ATLAS_SIZE = 1024;
@@ -1089,11 +1188,11 @@ function fittedBay(width: number, target: number): { count: number; size: number
   return { count, size: width / count };
 }
 
-/** Ionic/Corinthian-ish column standing at (x, y0, z): base, tapered shaft, flared capital. */
-function column(kit: Kit, x: number, y0: number, z: number, height: number, radius: number, color: number): void {
+/** Ionic/Corinthian-ish column standing at (x, y0, z): base, tapered shaft, flared capital (`flood`: see {@link Surface}). */
+function column(kit: Kit, x: number, y0: number, z: number, height: number, radius: number, color: number, flood = 0): void {
   const { geo } = kit;
   const seg = kit.high ? 12 : 8;
-  geo.use({ color });
+  geo.use({ color, flood });
   geo.box(x, y0, z, radius * 2.5, 0.5, radius * 2.5);
   geo.cylinder(x, y0 + 0.5, z, radius * 1.15, radius * 1.05, 0.35, seg);
   const shaft = height - 0.5 - 0.35 - 1.3;
@@ -1101,6 +1200,150 @@ function column(kit: Kit, x: number, y0: number, z: number, height: number, radi
   const capY = y0 + 0.85 + shaft;
   geo.lathe(x, z, [[radius * 0.86, capY], [radius * 1.05, capY + 0.45], [radius * 1.45, capY + 0.85]], seg);
   geo.box(x, capY + 0.85, z, radius * 3.1, 0.45, radius * 3.1);
+}
+
+/**
+ * Offsets a plan ring (current frame, any winding) outward by `d` metres with
+ * mitred corners. Miters are capped at 2.5 d so sharp notches in a real OSM
+ * footprint don't spike: cornices and belt courses that follow the lot.
+ */
+function offsetRing(ring: readonly [number, number][], d: number): [number, number][] {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    area += ax * bz - bx * az;
+  }
+  const sign = area > 0 ? 1 : -1;
+  const normals = ring.map(([ax, az], i) => {
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const length = Math.hypot(bx - ax, bz - az) || 1;
+    return [(sign * (bz - az)) / length, (sign * (ax - bx)) / length] as const;
+  });
+  return ring.map(([x, z], i): [number, number] => {
+    const [px, pz] = normals[(i + ring.length - 1) % ring.length];
+    const [nx, nz] = normals[i];
+    let mx = px + nx;
+    let mz = pz + nz;
+    const ml = Math.hypot(mx, mz);
+    if (ml < 1e-6) {
+      mx = nx;
+      mz = nz;
+    } else {
+      mx /= ml;
+      mz /= ml;
+    }
+    const k = Math.min(2.5, 1 / Math.max(0.2, mx * nx + mz * nz));
+    return [x + mx * d * k, z + mz * d * k];
+  });
+}
+
+/**
+ * Roof over a w × d rectangle (current frame) with eaves at `y0`, rising `h`.
+ * The top is the rectangle inset `ix` (x) / `iz` (z): iz = d/2 gives a ridge
+ * along X (ix = 0: vertical gable ends, ix > 0: hipped ends); smaller insets
+ * give a mansard with a flat (snowy) deck. Degenerate faces become triangles.
+ */
+function roof(geo: GeoBuilder, cx: number, cz: number, w: number, d: number, y0: number, h: number, ix: number, iz: number): void {
+  const x0 = cx - w / 2;
+  const x1 = cx + w / 2;
+  const z0 = cz - d / 2;
+  const z1 = cz + d / 2;
+  const y1 = y0 + h;
+  const tx0 = x0 + ix;
+  const tx1 = x1 - ix;
+  const tz0 = z0 + iz;
+  const tz1 = z1 - iz;
+  const ridgeX = tx1 - tx0 < 1e-3;
+  const ridgeZ = tz1 - tz0 < 1e-3;
+  const face = (a: V3, b: V3, c: V3, e: V3, width: number, collapsed: boolean): void => {
+    if (collapsed) geo.tri(a, b, c, 0, width, width / 2);
+    else geo.quad(a, b, c, e, width);
+  };
+  face(v3(x0, y0, z1), v3(x1, y0, z1), v3(tx1, y1, tz1), v3(tx0, y1, tz1), w, ridgeX);
+  face(v3(x1, y0, z0), v3(x0, y0, z0), v3(tx0, y1, tz0), v3(tx1, y1, tz0), w, ridgeX);
+  face(v3(x1, y0, z1), v3(x1, y0, z0), v3(tx1, y1, tz0), v3(tx1, y1, tz1), d, ridgeZ);
+  face(v3(x0, y0, z0), v3(x0, y0, z1), v3(tx0, y1, tz1), v3(tx0, y1, tz0), d, ridgeZ);
+  if (!ridgeX && !ridgeZ) geo.quad(v3(tx0, y1, tz1), v3(tx1, y1, tz1), v3(tx1, y1, tz0), v3(tx0, y1, tz0), 0);
+}
+
+/**
+ * Châteauesque wall dormer facing +Z (current frame): a stone face rising
+ * through the eave at z = `face`, a lit casement, and a steep little gable
+ * roof running back into the main roof.
+ */
+function dormer(kit: Kit, x: number, y0: number, face: number, w: number, h: number, depth: number, stone: number, roofColor: number, flood = 0): void {
+  const { geo } = kit;
+  geo.use({ color: stone, flood }).box(x, y0, face - depth / 2, w, h, depth, { top: false, bottom: false });
+  const gable = w * 0.75;
+  kit.xf.with(placeMatrix(x, 0, face - depth / 2, Math.PI / 2), () => {
+    geo.use({ color: roofColor, style: S.NoSnow, flood });
+    roof(geo, 0, 0, depth + 0.3, w + 0.36, y0 + h, gable, 0, (w + 0.36) / 2);
+  });
+  // Stone gable face with a finial, then the lit window.
+  geo.use({ color: stone, flood });
+  geo.tri(v3(x - w / 2, y0 + h, face + 0.16), v3(x + w / 2, y0 + h, face + 0.16), v3(x, y0 + h + gable * 0.96, face + 0.16));
+  geo.cylinder(x, y0 + h + gable * 0.9, face + 0.1, 0.12, 0.02, 0.9, 4, { smooth: false });
+  geo.lamp(x, y0 + h * 0.18, face + 0.02, w * 0.52, h * 0.66, 0.1, 0.95, 0.55);
+}
+
+/**
+ * Faces triangle a-b-c toward `toward` (flips the winding when needed), so
+ * hand-built panels never end up inside-out.
+ */
+function facedTri(geo: GeoBuilder, a: V3, b: V3, c: V3, toward: V3): void {
+  const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+  if (n.dot(toward) >= 0) geo.tri(a, b, c);
+  else geo.tri(a, c, b);
+}
+
+/**
+ * Stone wall panel (current frame: x across, y up, thickness along z centred
+ * on `z`) pierced by a round opening of radius `r` centred at (0, `cy`):
+ * four blocks round the hole's bounding square, quarter-circle fillets in its
+ * corners and a reveal lining the opening, all one solid surface.
+ */
+function piercedPanel(geo: GeoBuilder, w: number, h: number, z: number, thickness: number, cy: number, r: number, segments: number): void {
+  const t = thickness;
+  geo.box(0, 0, z, w, cy - r, t, { top: false });
+  geo.box(0, cy + r, z, w, h - cy - r, t, { bottom: false });
+  const sideW = w / 2 - r;
+  geo.box(-r - sideW / 2, cy - r, z, sideW, 2 * r, t, { top: false, bottom: false });
+  geo.box(r + sideW / 2, cy - r, z, sideW, 2 * r, t, { top: false, bottom: false });
+  const zf = z + t / 2;
+  const zb = z - t / 2;
+  const quarter = Math.max(2, Math.round(segments / 4));
+  for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]] as const) {
+    const start = Math.atan2(sy, sx) - Math.PI / 4;
+    for (let k = 0; k < quarter; k++) {
+      const a0 = start + (k / quarter) * (Math.PI / 2);
+      const a1 = start + ((k + 1) / quarter) * (Math.PI / 2);
+      const p0 = [r * Math.cos(a0), cy + r * Math.sin(a0)] as const;
+      const p1 = [r * Math.cos(a1), cy + r * Math.sin(a1)] as const;
+      const corner = [sx * r, cy + sy * r] as const;
+      facedTri(geo, v3(corner[0], corner[1], zf), v3(p0[0], p0[1], zf), v3(p1[0], p1[1], zf), v3(0, 0, 1));
+      facedTri(geo, v3(corner[0], corner[1], zb), v3(p0[0], p0[1], zb), v3(p1[0], p1[1], zb), v3(0, 0, -1));
+      // Reveal: faces the opening's axis.
+      const inward = v3(-(p0[0] + p1[0]) / 2, cy - (p0[1] + p1[1]) / 2, 0);
+      facedTri(geo, v3(p0[0], p0[1], zf), v3(p1[0], p1[1], zf), v3(p1[0], p1[1], zb), inward);
+      facedTri(geo, v3(p0[0], p0[1], zf), v3(p1[0], p1[1], zb), v3(p0[0], p0[1], zb), inward);
+    }
+  }
+}
+
+/**
+ * Bulb outline of a round-headed arch (current frame, in the plane z = `z`):
+ * up one jamb from `yFoot`, over the semicircle springing at `ySpring`, and
+ * down the other.
+ */
+function archOutline(cx: number, z: number, radius: number, yFoot: number, ySpring: number): V3[] {
+  const points: V3[] = [v3(cx - radius, yFoot, z)];
+  for (let i = 0; i <= 10; i++) {
+    const a = Math.PI - (i / 10) * Math.PI;
+    points.push(v3(cx + radius * Math.cos(a), ySpring + radius * Math.sin(a), z));
+  }
+  points.push(v3(cx + radius, yFoot, z));
+  return points;
 }
 
 // =============================================================================
@@ -1732,6 +1975,606 @@ function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, num
   }
 }
 
+// -----------------------------------------------------------------------------
+// Downtown, Broadway and The Forks
+// -----------------------------------------------------------------------------
+
+/**
+ * Winnipeg Electric Railway Chambers (1913): cream terracotta Chicago-school
+ * office block on Notre Dame, built by the streetcar company as a showcase
+ * for its power: thousands of bare bulbs outline its piers, arcade arches and
+ * cornice on both street fronts (Notre Dame +Z, Albert Street -X).
+ */
+function buildElectricRailwayChambers(kit: Kit): void {
+  const { geo, bulbs, signs } = kit;
+  const W = 26.4;
+  const D = 32.4;
+  const front = D / 2;
+  const baseTop = 9.4;
+  const friezeTop = 10.6;
+  const shaftTop = 35.6;
+  const crownTop = 41.4;
+  const top = 44.8;
+  const fb = W / 5;
+  const sb = D / 6;
+  const terra = 0xe8dfc8;
+  const terraShade = 0xd4c8ac;
+  // Its own bulbs wash the terracotta street fronts warm.
+  const glow = 0.22;
+  // The two street fronts carry the terracotta; the lane walls are plain buff brick.
+  const lane = (y0: number, y1: number, seed: number): Surface => ({ color: C.brickTan, style: S.Rect, bay: 3.0, storey: 3.6, y0, y1, seed, lit: 0.3 });
+  // Base: a two-storey arcade, one tall arch per bay.
+  const arcade: Surface = { color: terraShade, style: S.BigArch, bay: fb, storey: 9, y0: 0.4, y1: baseTop - 0.4, seed: 91, lit: 0.85, flood: glow };
+  geo.use(arcade).box(0, 0, 0, W, baseTop, D, { sides: { nx: { ...arcade, bay: sb }, px: lane(0.4, baseTop, 92), nz: lane(0.4, baseTop, 93) } });
+  geo.use({ color: terra, flood: glow }).box(0, baseTop, 0, W + 0.6, friezeTop - baseTop, D + 0.6);
+  // Shaft: seven storeys, paired windows between the piers.
+  const shaft: Surface = { color: terra, style: S.Rect, bay: fb / 2, storey: (shaftTop - friezeTop) / 7, y0: friezeTop, y1: shaftTop, seed: 94, lit: 0.34, flood: glow };
+  geo.use(shaft).box(0, friezeTop, 0, W, shaftTop - friezeTop, D, {
+    top: false,
+    sides: { nx: { ...shaft, bay: sb / 2 }, px: lane(friezeTop, shaftTop, 95), nz: lane(friezeTop, shaftTop, 96) },
+  });
+  // Crown: two storeys of arched windows, then the deep cornice and parapet.
+  const crown: Surface = { color: terra, style: S.Arch, bay: fb / 2, storey: (crownTop - shaftTop) / 2, y0: shaftTop, y1: crownTop, seed: 97, lit: 0.4, flood: glow };
+  geo.use({ color: terraShade, flood: glow }).box(0, shaftTop, 0, W + 0.5, 0.45, D + 0.5);
+  geo.use(crown).box(0, shaftTop + 0.45, 0, W + 0.3, crownTop - shaftTop - 0.45, D + 0.3, {
+    top: false,
+    sides: { nx: { ...crown, bay: sb / 2 }, px: lane(shaftTop, crownTop, 98), nz: lane(shaftTop, crownTop, 99) },
+  });
+  geo.use({ color: terraShade, flood: glow }).box(0, crownTop, 0, W + 1.4, 0.6, D + 1.4);
+  geo.use({ color: 0xcfc2a4, flood: glow }).box(0, crownTop + 0.6, 0, W + 2.8, 0.9, D + 2.8);
+  geo.use({ color: terra, flood: glow }).box(0, crownTop + 1.5, 0, W + 0.2, top - crownTop - 1.5, D + 0.2);
+  geo.use({ color: terra, flood: glow }).box(0, top, front - 0.5, 9, 1.3, 0.8);
+  // Piers (proud terracotta) between bays on both street fronts; corner piers wrap.
+  const pierH = shaftTop - friezeTop;
+  geo.use({ color: terra, flood: glow });
+  for (let i = 1; i < 5; i++) geo.box(-W / 2 + i * fb, friezeTop, front + 0.25, 0.9, pierH, 0.5);
+  for (let i = 1; i < 6; i++) geo.box(-W / 2 - 0.25, friezeTop, -D / 2 + i * sb, 0.5, pierH, 0.9);
+  const corners: [number, number][] = [[-W / 2, front], [W / 2, front], [-W / 2, -D / 2]];
+  for (const [x, z] of corners) geo.box(x, friezeTop, z, 1.4, pierH, 1.4);
+  // Name in the frieze, lit entrance in the middle arch, a wreath in its head.
+  signs.quad(v3(0, (baseTop + friezeTop) / 2, front + 0.33), W - 3.4, 0.86, 0, 'erc', 0.95);
+  geo.lamp(0, 0, front + 0.04, 3.2, 4.4, 0.1, 1.1, 1.05);
+  wreath(kit, v3(0, 7.3, front + 0.3), 0, 0.85);
+
+  // ---- The bulb outline.
+  const warm = MARQUEE;
+  const size = 0.15;
+  const zf = front + 0.58;
+  const xs = -W / 2 - 0.58;
+  for (let i = 1; i < 5; i++) {
+    const x = -W / 2 + i * fb;
+    bulbs.line([v3(x, friezeTop + 0.2, zf), v3(x, shaftTop, zf)], 0.85, warm, { size });
+  }
+  for (let i = 1; i < 6; i++) {
+    const z = -D / 2 + i * sb;
+    bulbs.line([v3(xs, friezeTop + 0.2, z), v3(xs, shaftTop, z)], 0.85, warm, { size });
+  }
+  for (const [x, z] of corners) {
+    const ox = x + Math.sign(x) * 0.78;
+    const oz = z + Math.sign(z) * 0.78;
+    bulbs.line([v3(ox, friezeTop + 0.2, oz), v3(ox, crownTop, oz)], 0.85, warm, { size });
+  }
+  // Horizontals round the two street fronts: frieze, under the cornice, parapet.
+  const band = (y: number, out: number): V3[] => [v3(W / 2 + out, y, front + out), v3(-W / 2 - out, y, front + out), v3(-W / 2 - out, y, -D / 2 - out)];
+  bulbs.line(band(friezeTop + 0.08, 0.4), 0.85, warm, { size });
+  bulbs.line(band(crownTop + 0.5, 0.82), 0.85, warm, { size });
+  bulbs.line(band(top + 0.12, 0.2), 0.85, warm, { size });
+  // Arcade arches: matches the BigArch window drawn by the shader (half-width 0.31 bay).
+  const springY = (bay: number): number => baseTop - 0.4 - 0.3 - bay * 0.31;
+  for (let i = 0; i < 5; i++) {
+    const r = fb * 0.31 + 0.55;
+    bulbs.line(archOutline(-W / 2 + (i + 0.5) * fb, front + 0.08, r, 0.9, springY(fb)), 0.7, warm, { size });
+  }
+  kit.xf.with(placeMatrix(-W / 2, 0, 0, -Math.PI / 2), () => {
+    for (let i = 0; i < 6; i++) {
+      const r = sb * 0.31 + 0.55;
+      bulbs.line(archOutline(D / 2 - (i + 0.5) * sb, 0.08, r, 0.9, springY(sb)), 0.7, warm, { size });
+    }
+  });
+  collider(kit, 0, 0, W / 2 + 0.7, D / 2 + 0.7, top + 1.3);
+}
+
+/** Model-frame footprint of the Confederation Building (OSM way 102913009); its curved front follows Main Street. */
+const CONFEDERATION_RING: readonly [number, number][] = [
+  [-11.6, 8], [-14.1, 13.4], [-5.2, 17.8], [0, 19.1], [3.5, 19.1], [14.1, 16.9], [14.1, -9.3], [4.8, -9],
+  [9.3, -19.1], [1.7, -17.9], [-0.9, -12.4], [-2.5, -13.1],
+];
+
+/**
+ * Confederation Life Building (1912): ten storeys of white terracotta whose
+ * front bows round the bend in Main Street; a dark granite base, an arched
+ * attic and a deep cornice that follows the curve.
+ */
+function buildConfederationBuilding(kit: Kit): void {
+  const { geo, bulbs } = kit;
+  const ring = CONFEDERATION_RING;
+  const terra = 0xe9e1cf;
+  geo.use({ color: 0x8c8172, style: S.Rect, bay: 3.2, storey: 3.8, y0: 0.4, y1: 7.6, seed: 111, lit: 0.62 }).prism(ring, 0, 7.6, { top: false });
+  geo.use({ color: 0xd0c4a8 }).prism(offsetRing(ring, 0.35), 7.6, 8.3);
+  geo.use({ color: terra, style: S.Rect, bay: 2.3, storey: 3.4, y0: 8.3, y1: 35.5, seed: 112, lit: 0.32 }).prism(ring, 8.3, 35.5, { top: false });
+  geo.use({ color: 0xd0c4a8 }).prism(offsetRing(ring, 0.25), 35.5, 35.9);
+  geo.use({ color: terra, style: S.Arch, bay: 2.3, storey: 3.4, y0: 35.9, y1: 39.3, seed: 113, lit: 0.4 }).prism(ring, 35.9, 39.3, { top: false });
+  geo.use({ color: 0xc9bc9e }).prism(offsetRing(ring, 0.55), 39.3, 39.9);
+  geo.use({ color: 0xd6cab0 }).prism(offsetRing(ring, 1.3), 39.9, 40.9);
+  geo.use({ color: terra }).prism(ring, 40.9, 42.8);
+  // Entrance on the curve's straight middle: lit doors under a bronze canopy.
+  geo.lamp(1.75, 0, 19.15, 3.2, 3.8, 0.1, 1.05, 1.0);
+  geo.use({ color: C.bronze }).box(1.75, 4.1, 20.0, 5.4, 0.4, 1.8);
+  geo.use({ color: C.doorGlow, style: S.Lamp, bay: 0.8 }).box(1.75, 4.04, 20.0, 5.0, 0.07, 1.5);
+  wreath(kit, v3(1.75, 6.0, 19.35), 0, 0.85);
+  // Festive: lights along the cornice round the curve, swag over the canopy.
+  const lip = offsetRing(ring, 1.45);
+  const curve = [1, 2, 3, 4, 5].map((i) => v3(lip[i][0], 40.0, lip[i][1]));
+  bulbs.line(curve, 1.0, FESTIVE, { size: 0.22 });
+  const sill = offsetRing(ring, 0.5);
+  bulbs.line([1, 2, 3, 4, 5].map((i) => v3(sill[i][0], 8.35, sill[i][1])), 1.1, WARM_GOLD, { size: 0.2 });
+  garland(kit, v3(-1.0, 4.6, 20.95), v3(4.5, 4.6, 20.95), 0.6, 0.18);
+  collider(kit, 0, 4.9, 14.3, 14.4, 42.8);
+  collider(kit, 5.3, -14, 4.2, 5.2, 42.8);
+}
+
+/** Podium footprint of the Hotel Fort Garry (OSM way 32530241): bays and entrance on Broadway, ballroom apse behind. */
+const FORT_GARRY_RING: readonly [number, number][] = [
+  [-29.3, -16.9], [-29.3, 16.2], [-26.5, 16.2], [-25.6, 17], [-23.3, 17], [-22.6, 16.2], [-16.8, 17], [-16.2, 16.3],
+  [-13.1, 16.3], [-13.1, 15.7], [-5.5, 15.7], [-5.5, 24.4], [4.6, 24.4], [4.6, 15.7], [12.9, 15.6], [12.9, 16.4],
+  [16.2, 16.4], [17, 17.2], [19.3, 17.2], [19.9, 16.4], [23.1, 16.4], [23.8, 17.2], [29.3, 16.4], [29.2, -16.5],
+  [15.7, -16.7], [15.7, -18.6], [14.5, -19.6], [12.8, -19.6], [11.9, -16.7], [6.5, -16.7], [6, -20.1], [4, -23],
+  [0.8, -24.3], [-4.2, -23.9], [-5.6, -23.1], [-8.1, -18.7], [-8.1, -16.8], [-17, -16.8],
+];
+
+/**
+ * Hotel Fort Garry (1913): the railway château on Broadway. Pale limestone
+ * walls, a steep green copper roof crowded with stone-gabled dormers, tall
+ * chimneys, and the red neon name on the roof.
+ */
+function buildHotelFortGarry(kit: Kit): void {
+  const { geo, bulbs, signs } = kit;
+  const stone = 0xdcd3bf;
+  const stoneShade = 0xc8bea6;
+  const copper = 0x3f9c86;
+  const W = 58.4;
+  const z0 = -16.7;
+  const z1 = 16.2;
+  const D = z1 - z0;
+  const cz = (z0 + z1) / 2;
+  const podium = 8.6;
+  const eave = 36;
+  const deck = 47.2;
+  const inset = 5.0;
+  const flood = 0.3;
+  // Two-storey podium on the real footprint: lobby and dining-room windows.
+  geo.use({ color: stoneShade, style: S.Rect, bay: 3.3, storey: 4.1, y0: 0.4, y1: podium - 0.2, seed: 101, lit: 0.72, flood }).prism(FORT_GARRY_RING, 0, podium);
+  geo.use({ color: 0xbdb299, flood }).prism(offsetRing(FORT_GARRY_RING, 0.3), podium, podium + 0.5);
+  // Eight storeys of rooms, a string course, then a top storey of arched windows.
+  const attic = eave - 4.0;
+  const rooms = (seed: number, y0: number, y1: number, style: number = S.Rect): Surface => ({ color: stone, style, bay: 2.7, storey: (attic - podium - 0.5) / 8, y0, y1, seed, lit: 0.4, flood });
+  geo.use(rooms(102, podium + 0.5, attic)).box(0, podium + 0.5, cz, W, attic - podium - 0.5, D, { top: false, bottom: false });
+  geo.use({ ...rooms(105, attic + 0.4, eave - 0.8, S.Arch), storey: eave - attic - 1.0 }).box(0, attic + 0.4, cz, W, eave - attic - 0.4, D, { top: false, bottom: false });
+  // Slightly proud end bays break up the long front, as on the real building.
+  for (const sx of [-1, 1]) {
+    geo.use(rooms(103 + sx, podium + 0.5, attic)).box(sx * (W / 2 - 4.6), podium + 0.5, cz, 9.2, attic - podium - 0.5, D + 1.2, { top: false, bottom: false });
+    geo.use({ ...rooms(106 + sx, attic + 0.4, eave - 0.8, S.Arch), storey: eave - attic - 1.0 }).box(sx * (W / 2 - 4.6), attic + 0.4, cz, 9.2, eave - attic - 0.4, D + 1.2, { top: false, bottom: false });
+  }
+  geo.use({ color: stoneShade, flood }).box(0, attic, cz, W + 1.6, 0.4, D + 2.0);
+  geo.use({ color: stoneShade, flood }).box(0, eave - 0.8, cz, W + 1.6, 0.8, D + 2.6);
+  // Steep copper roof, truncated to a deck, then chimneys.
+  geo.use({ color: copper, style: S.NoSnow, flood: 0.3 });
+  roof(geo, 0, cz, W + 0.8, D + 1.8, eave, deck - eave, inset, inset);
+  geo.use({ color: 0xbfb49b, flood });
+  for (const [x, z] of [[-W / 2 + 8, cz + 4], [-W / 2 + 8, cz - 4], [W / 2 - 8, cz + 4], [W / 2 - 8, cz - 4], [-6, cz - 6], [6, cz - 6]] as const) {
+    geo.box(x, deck - 1, z, 1.7, 5.4, 1.2);
+    geo.box(x, deck + 4.4, z, 2.1, 0.4, 1.6);
+  }
+  // Dormers: a lower row of stone wall dormers through the eave, smaller ones above.
+  const slope = (deck - eave) / inset;
+  const row = (count: number, span: number, y: number, w: number, h: number, faceOffset: number): void => {
+    for (let i = 0; i < count; i++) {
+      const x = -span / 2 + (i + 0.5) * (span / count);
+      dormer(kit, x, y, z1 + 0.9 - faceOffset, w, h, 3.2, stone, copper, flood);
+      kit.xf.with(placeMatrix(0, 0, cz * 2, Math.PI), () => dormer(kit, x, y, z1 + 0.9 - faceOffset, w, h, 3.2, stone, copper, flood));
+    }
+  };
+  row(kit.high ? 11 : 7, W - 14, eave - 0.6, 2.3, 3.4, 0);
+  row(kit.high ? 7 : 5, W - 20, eave + 5.4, 1.6, 2.3, 5.4 / slope - 0.15);
+  for (const sx of [-1, 1]) {
+    kit.xf.with(placeMatrix(0, 0, cz, sx * (Math.PI / 2)), () => {
+      for (const z of [-7, 0, 7]) dormer(kit, z, eave - 0.6, W / 2 + 0.4, 2.3, 3.4, 3.2, stone, copper, flood);
+    });
+  }
+  // The red neon name on a steel frame along the front of the deck.
+  const signZ = z1 + 0.9 - inset - 0.4;
+  geo.use({ color: C.iron, style: S.NoSnow });
+  for (const x of [-11, -4, 4, 11]) geo.rod(v3(x, deck, signZ - 0.7), v3(x, deck + 4.6, signZ - 0.7), 0.1, 4);
+  geo.box(0, deck + 1.9, signZ - 0.45, 25, 2.6, 0.3);
+  signs.quad(v3(0, deck + 3.2, signZ - 0.25), 24, 2.4, 0, 'fortGarry', 1.9);
+  // Broadway entrance: lit doors, a canopy with a glowing soffit, wreath and swags.
+  geo.lamp(-0.45, 0, 24.45, 4.4, 3.8, 0.1, 1.1, 1.0);
+  geo.use({ color: C.bronzeDark }).box(-0.45, 4.3, 26.0, 9.6, 0.5, 3.4);
+  geo.use({ color: C.doorGlow, style: S.Lamp, bay: 0.85 }).box(-0.45, 4.22, 26.0, 9.2, 0.08, 3.0);
+  geo.use({ color: C.iron });
+  for (const x of [-4.8, 3.9]) geo.rod(v3(x, 4.8, 27.6), v3(x, 7.6, 24.45), 0.07, 4);
+  wreath(kit, v3(-0.45, 6.6, 24.6), 0, 1.0);
+  garland(kit, v3(-5.4, 8.3, 24.7), v3(4.5, 8.3, 24.7), 0.9, 0.2);
+  bulbs.line(rectLoop(0, cz, W + 2.0, D + 3.0, eave + 0.05), 1.3, FESTIVE, { size: 0.24 });
+  bulbs.line([v3(-5.6, 4.85, 27.75), v3(4.7, 4.85, 27.75)], 0.6, WARM_GOLD, { size: 0.18 });
+  collider(kit, 0, cz, W / 2 + 0.6, D / 2 + 1.0, deck + 5);
+  collider(kit, -0.45, 21, 5.4, 6.8, podium);
+  collider(kit, -1, -20.5, 7.6, 4.0, podium);
+}
+
+/**
+ * Model-frame footprint of the Manitoba Legislative Building (OSM way
+ * 26378283), H-shaped, with the portico bay cut back to the front wall: the
+ * portico is built separately so its columns stand in front of it.
+ */
+const LEGISLATURE_RING: readonly [number, number][] = [
+  [-15.5, 48.6], [-50.9, 48.3], [-50.9, 45.7], [-52.4, 45.7], [-52.3, 29.7], [-51.3, 29.7], [-51.3, 27.3], [-23.7, 27.5],
+  [-23.6, 5.6], [-24.8, 5.6], [-24.8, 7], [-33, 6.9], [-32.9, -9.4], [-24.7, -9.4], [-24.7, -8.6], [-23.6, -8.5],
+  [-23.4, -30], [-50.9, -30.2], [-50.9, -32.8], [-52.6, -32.8], [-52.5, -48.6], [-51.3, -48.5], [-51.3, -51.1], [-15.6, -50.8],
+  [-15.6, -53.5], [-10.6, -53.5], [-10.5, -63.7], [11.2, -63.5], [11.2, -53.5], [16.1, -53.5], [16, -50.9], [51.5, -50.7],
+  [51.5, -48.4], [52.6, -48.4], [52.6, -32.2], [51.5, -32.2], [51.5, -29.7], [23.9, -29.8], [24.1, -7.9], [25.2, -7.9],
+  [25.2, -9.3], [33.3, -9.1], [33.1, 7.1], [25.1, 7], [24, 6.2], [23.9, 27.6], [51.4, 27.9], [51.4, 30.4],
+  [52.6, 30.4], [52.5, 46.1], [51.4, 46], [51.4, 48.7], [16, 48.2],
+];
+
+/**
+ * The Golden Boy (1919): gilded runner on one foot, torch raised in his right
+ * hand, a sheaf of wheat under his left arm, leaning into his stride. Built
+ * at `base` facing +Z, softly glowing (he is floodlit every night).
+ */
+function goldenBoy(kit: Kit, base: V3): void {
+  const { geo, bulbs } = kit;
+  const seg = kit.high ? 8 : 6;
+  geo.use({ color: 0xe5b04a, style: S.Lamp, bay: 0.6 });
+  // Leaning into his stride and turned a little, so the kicked-back leg reads from the street.
+  const pose = new THREE.Matrix4().makeRotationY(0.45).multiply(new THREE.Matrix4().makeRotationX(0.14)).setPosition(base.x, base.y, base.z);
+  kit.xf.with(pose, () => {
+    geo.rod(v3(0.2, 0, 0.05), v3(0.22, 2.3, 0), 0.21, seg); // standing leg
+    geo.rod(v3(-0.22, 2.25, 0), v3(-0.32, 1.4, -0.6), 0.2, seg); // thigh of the kicked-back leg
+    geo.rod(v3(-0.32, 1.4, -0.6), v3(-0.34, 1.65, -1.45), 0.16, seg); // shin
+    geo.box(0, 2.1, 0, 0.84, 1.8, 0.52, { taper: 1.3 }); // torso
+    geo.rod(v3(0, 3.85, 0), v3(0, 4.1, 0.02), 0.14, seg); // neck
+    const head: [number, number][] = [];
+    for (let i = 0; i <= 6; i++) {
+      const a = -Math.PI / 2 + (i / 6) * Math.PI;
+      head.push([Math.max(0.03, 0.35 * Math.cos(a)), 4.36 + 0.37 * Math.sin(a)]);
+    }
+    geo.lathe(0, 0.04, head, seg);
+    // Right arm up with the torch; left arm cradling the wheat.
+    geo.rod(v3(-0.55, 3.75, 0), v3(-0.72, 4.95, 0.22), 0.14, seg);
+    geo.rod(v3(-0.72, 4.95, 0.22), v3(-0.74, 5.95, 0.34), 0.12, seg);
+    geo.cylinder(-0.75, 5.85, 0.36, 0.08, 0.17, 0.75, seg);
+    geo.rod(v3(0.56, 3.75, 0), v3(0.74, 2.95, 0.3), 0.14, seg);
+    geo.rod(v3(0.74, 2.95, 0.3), v3(0.42, 2.7, 0.62), 0.12, seg);
+    geo.cylinder(0.6, 2.05, 0.62, 0.12, 0.42, 1.55, seg, { top: true });
+    bulbs.add(v3(-0.75, 6.85, 0.37), BULB_GOLD, 0.42);
+  });
+}
+
+/**
+ * Manitoba Legislative Building (1920): Tyndall-stone neoclassical H with a
+ * six-column Ionic portico on Broadway's axis, a colonnaded drum and dome,
+ * and the Golden Boy on top (~74 m).
+ */
+function buildManitobaLegislature(kit: Kit): void {
+  const { geo, bulbs } = kit;
+  const ring = LEGISLATURE_RING;
+  const seg = kit.high ? 32 : 20;
+  const columnStone = 0xe4d8ba;
+  const trim = 0xc9b891;
+  const flood = 0.3;
+  // Floodlit rusticated base, two tall storeys, cornice and parapet.
+  geo.use({ color: C.tyndallShade, style: S.Stone, seed: 0.4, lit: 0.35 }).prism(ring, 0, 3.4, { top: false });
+  geo.use({ color: C.tyndall, style: S.Rect, bay: 3.6, storey: 5.0, y0: 3.4, y1: 18.4, seed: 121, lit: 0.42, flood }).prism(ring, 3.4, 18.8, { top: false });
+  geo.use({ color: trim, flood }).prism(offsetRing(ring, 0.6), 18.8, 19.6);
+  geo.use({ color: C.tyndall, flood }).prism(ring, 19.6, 21.2);
+
+  // ---- Portico: podium and steps, six Ionic columns, entablature, pediment.
+  geo.use({ color: C.tyndallShade, style: S.Stone, seed: 0.5, lit: 0.3 }).box(0, 0, 56, 34, 3.4, 15.4, { bottom: false });
+  for (let k = 0; k < 6; k++) {
+    const depth = 1.05 * (6 - k);
+    geo.use({ color: 0xcdbd98 }).box(0, 0, 63.7 + depth / 2, 25 - k * 0.06, 0.57 * (k + 1), depth, { bottom: false });
+  }
+  geo.use({ color: C.tyndall, flood });
+  for (const sx of [-1, 1]) geo.box(sx * 15.8, 3.4, 55.6, 2.4, 13.8, 14.6, { bottom: false });
+  geo.lamp(0, 3.4, 48.62, 4.2, 6.6, 0.1, 1.0, 0.9);
+  for (const x of [-7.6, 7.6]) geo.lamp(x, 4.4, 48.62, 2.2, 5.0, 0.1, 0.75, 0.8);
+  const columns = [-12.9, -7.75, -2.6, 2.6, 7.75, 12.9];
+  for (const x of columns) column(kit, x, 3.4, 61.6, 13.8, 0.75, columnStone, flood);
+  geo.use({ color: 0xd2c29c, flood }).box(0, 17.2, 55.5, 34, 2.2, 15.4);
+  geo.use({ color: trim, flood }).box(0, 19.4, 55.6, 35, 0.6, 16.4);
+  geo.use({ color: C.tyndall, flood });
+  kit.xf.with(placeMatrix(0, 0, 55.6, Math.PI / 2), () => roof(geo, 0, 0, 16.4, 35, 20.0, 6.2, 0, 17.5));
+  wreath(kit, v3(0, 22.1, 64.0), 0, 1.4);
+
+  // ---- Dome: square attic, colonnaded drum, dome, lantern, Golden Boy.
+  geo.use({ color: C.tyndall, style: S.Rect, bay: 3.2, storey: 3.4, y0: 21.6, y1: 26.6, seed: 122, lit: 0.5, flood }).box(0, 19.6, 0, 26, 7.6, 26);
+  geo.use({ color: trim, flood }).box(0, 27.2, 0, 27.6, 0.8, 27.6);
+  geo.use({ color: C.tyndallShade, flood }).cylinder(0, 28.0, 0, 11.0, 11.0, 1.6, seg, { top: true });
+  geo.use({ color: C.tyndall, style: S.BigArch, bay: (2 * Math.PI * 9.2) / 16, storey: 10, y0: 29.6, y1: 39.6, seed: 123, lit: 0.85, flood });
+  geo.cylinder(0, 29.6, 0, 9.2, 9.2, 10.4, seg);
+  for (let i = 0; i < 16; i++) {
+    const a = ((i + 0.5) / 16) * Math.PI * 2;
+    column(kit, 10.2 * Math.sin(a), 29.6, 10.2 * Math.cos(a), 10.4, 0.42, columnStone, flood);
+  }
+  geo.use({ color: 0xd2c29c, flood }).cylinder(0, 40.0, 0, 10.9, 10.9, 1.4, seg, { top: true, bottom: true });
+  geo.use({ color: C.tyndall, style: S.Rect, bay: 2.4, storey: 2.8, y0: 41.6, y1: 44.4, seed: 124, lit: 0.6, flood }).cylinder(0, 41.4, 0, 9.4, 9.4, 3.2, seg);
+  const domeProfile: [number, number][] = [];
+  for (let i = 0; i <= 8; i++) {
+    const a = (i / 8) * (Math.PI / 2);
+    domeProfile.push([Math.max(0.05, 9.5 * Math.cos(a)), 44.6 + 13 * Math.sin(a)]);
+  }
+  geo.use({ color: 0x86a497, flood: 0.5 }).lathe(0, 0, domeProfile, seg);
+  geo.use({ color: C.tyndall, style: S.BigArch, bay: (2 * Math.PI * 2.6) / 8, storey: 4, y0: 57.6, y1: 61.6, seed: 125, lit: 1 });
+  geo.cylinder(0, 57.4, 0, 2.6, 2.6, 4.6, 12);
+  geo.use({ color: trim, flood }).cylinder(0, 62.0, 0, 3.0, 3.0, 0.5, 12, { top: true, bottom: true });
+  geo.use({ color: 0x86a497, flood: 0.5 }).lathe(0, 0, [[2.8, 62.5], [2.3, 63.6], [1.3, 64.6], [0.6, 65.2], [0.5, 65.9]], 12);
+  geo.use({ color: C.gold, style: S.Lamp, bay: 0.4 }).cylinder(0, 65.9, 0, 0.75, 0.6, 0.8, 10, { top: true });
+  goldenBoy(kit, v3(0, 66.7, 0));
+
+  // ---- Festive: lights along the front cornice and pediment, rings round the dome.
+  bulbs.line([v3(-51.6, 19.7, 49.4), v3(-16.6, 19.7, 49.4)], 1.2, FESTIVE, { size: 0.24 });
+  bulbs.line([v3(16.6, 19.7, 49.4), v3(51.6, 19.7, 49.4)], 1.2, FESTIVE, { size: 0.24 });
+  bulbs.line([v3(-17.6, 20.15, 64.1), v3(0, 26.35, 64.1), v3(17.6, 20.15, 64.1)], 0.9, WARM_GOLD, { size: 0.22 });
+  const circle = (r: number, y: number, n: number): V3[] =>
+    Array.from({ length: n + 1 }, (_, i) => v3(r * Math.sin((i / n) * Math.PI * 2), y, r * Math.cos((i / n) * Math.PI * 2)));
+  bulbs.line(circle(11.1, 41.5, 48), 1.1, FESTIVE, { size: 0.26 });
+  bulbs.line(circle(3.15, 62.55, 16), 0.7, WARM_GOLD, { size: 0.2 });
+  for (let i = 0; i < columns.length - 1; i++) {
+    garland(kit, v3(columns[i] + 0.9, 16.4, 62.5), v3(columns[i + 1] - 0.9, 16.4, 62.5), 0.8, 0.18);
+  }
+  collider(kit, 0, 38, 52.6, 11, 21.2);
+  collider(kit, 0, -40.2, 52.6, 11.2, 21.2);
+  collider(kit, 0, -1, 24.1, 29.5, 21.2);
+  collider(kit, 0, -1, 33.3, 8.3, 21.2);
+  collider(kit, 0.3, -57.5, 11, 6.5, 21.2);
+  collider(kit, 0, 59.2, 17.5, 10.8, 26.2);
+  collider(kit, 0, 0, 11.2, 11.2, 66);
+}
+
+/** Model-frame footprint of The Forks Market (OSM way 27073048): two old stables joined by a glazed court, a front range on the plaza. */
+const FORKS_RING: readonly [number, number][] = [
+  [40.8, -39.3], [40.6, 26], [45.1, 26], [45.1, 37.1], [28.9, 37.1], [28.9, 32.4], [20.5, 32.4], [20.5, 37.2],
+  [9.8, 37.1], [9.9, 39.7], [-2.8, 39.7], [-2.8, 38.6], [-13.4, 38.6], [-13.4, 33.3], [-22, 33.3], [-22, 38.1],
+  [-38.3, 38], [-38.3, 32.2], [-43.3, 32.1], [-44.7, 30.9], [-45.1, 29.1], [-43.5, 26.9], [-34, 26.7], [-33.9, -12.6],
+  [-3, -12.4], [-3.3, -13.9], [0.5, -14.7], [1.1, -12.3], [8.2, -14.4], [7.8, -39.7],
+];
+
+/** The lookout tower is square to the compass, not to the market: its yaw in the market's frame. */
+const FORKS_TOWER_YAW = -Math.atan2(0.897, 0.443);
+/** Model-frame footprint of the glass entrance pavilion at the tower's foot (OSM, 6 m). */
+const FORKS_PAVILION_RING: readonly [number, number][] = [
+  [7.1, 44], [10.4, 51.2], [-0.6, 56.4], [-6.8, 43.3], [-2.1, 41.1], [-2.8, 39.7], [1, 39.7], [3.9, 45.6],
+];
+
+/**
+ * The Forks Market (1909–12 railway stables, a market since 1989): two long
+ * brick stables under shallow gables, joined by a warm glass-roofed court and
+ * a front range on the plaza; in front, the teal steel-and-glass lookout
+ * tower (a star on its cap) and the white tent cone of The Canopy.
+ */
+function buildForksMarket(kit: Kit): void {
+  const { geo, bulbs, signs } = kit;
+  const brick = 0x8e4733;
+  const dark = 0x5e2c20;
+  const canopy = 0x2f5a46;
+  const teal = 0x3f8f86;
+  // Ground storey on the real footprint: shopfront arches, mostly lit.
+  geo.use({ color: brick, style: S.Arch, bay: 3.6, storey: 5.2, y0: 0.3, y1: 5.2, seed: 131, lit: 0.72 }).prism(FORKS_RING, 0, 5.2);
+  // Upper storeys of the two stables and the front range, under shallow (10°) gables.
+  const upper = (seed: number, h: number): Surface => ({ color: brick, style: S.Arch, bay: 3.0, storey: h, y0: 5.2, y1: 5.2 + h, seed, lit: 0.42 });
+  geo.use(upper(132, 5.4)).box(24.3, 5.2, -5.8, 32.6, 5.4, 66.4, { top: false });
+  geo.use({ color: dark }).box(24.3, 10.6, -5.8, 33.4, 0.5, 67.2);
+  geo.use(upper(133, 5.4)).box(-18.45, 5.2, 12.2, 30.9, 5.4, 49.2, { top: false });
+  geo.use({ color: dark }).box(-18.45, 10.6, 12.2, 31.7, 0.5, 50.0);
+  geo.use(upper(134, 4.0)).box(3.4, 5.2, 32.1, 83, 4.0, 10.4, { top: false });
+  geo.use({ color: dark }).box(3.4, 9.2, 32.1, 83.8, 0.45, 11.2);
+  geo.use({ color: brick });
+  kit.xf.with(placeMatrix(24.3, 0, -5.8, Math.PI / 2), () => roof(geo, 0, 0, 67.2, 33.4, 11.1, 2.9, 0, 16.7));
+  kit.xf.with(placeMatrix(-18.45, 0, 12.2, Math.PI / 2), () => roof(geo, 0, 0, 50.0, 31.7, 11.1, 2.8, 0, 15.85));
+  roof(geo, 3.4, 32.1, 83.8, 11.2, 9.65, 1.0, 0, 5.6);
+  // The glazed court between the stables: a warm-glowing glass gable.
+  const glass: Surface = { color: 0xffc98a, style: S.Glow, bay: 1.6, storey: 1.3, seed: 135, lit: 0.55 };
+  geo.use(glass).box(2.5, 5.2, -12.3, 11, 4.2, 0.3, { top: false, bottom: false });
+  geo.use(glass);
+  kit.xf.with(placeMatrix(2.5, 0, 7.25, Math.PI / 2), () => roof(geo, 0, 0, 39.3, 11.4, 9.4, 4.0, 0, 5.7));
+  // Front: green steel canopies with lit soffits either side of the tower, market boards, lights.
+  const front = 37.3;
+  for (const [a, b] of [[-36.6, -7.2], [10.8, 43.4]] as const) {
+    geo.use({ color: canopy }).box((a + b) / 2, 3.9, front + 1.3, b - a, 0.4, 2.6);
+    geo.use({ color: C.doorGlow, style: S.Lamp, bay: 0.8 }).box((a + b) / 2, 3.83, front + 1.3, b - a - 0.6, 0.07, 2.2);
+    garland(kit, v3(a + 0.6, 4.3, front + 2.7), v3(b - 0.6, 4.3, front + 2.7), 1.2, 0.2, FESTIVE, 1.1);
+  }
+  for (const x of [-17.5, 24]) signs.quad(v3(x, 7.2, front + 0.06), 15.5, 1.65, 0, 'forks', 1.0);
+  bulbs.line([v3(-38.4, 9.75, front + 0.65), v3(44.9, 9.75, front + 0.65)], 1.2, WARM_GOLD, { size: 0.22 });
+  bulbs.line(rectLoop(24.3, -5.8, 33.7, 67.5, 11.15), 1.4, FESTIVE, { size: 0.22 });
+  bulbs.line(rectLoop(-18.45, 12.2, 32.0, 50.3, 11.15), 1.4, FESTIVE, { size: 0.22 });
+
+  // ---- Glass pavilion and the teal lookout tower (OSM: 18.3 m, glass, pyramid roof).
+  geo.use({ color: 0x9ec9c4, style: S.CurtainLight, bay: 2.2, storey: 3.0, y0: 0, y1: 6, seed: 137, lit: 0.85 }).prism(FORKS_PAVILION_RING, 0, 6);
+  geo.use({ color: teal }).prism(offsetRing(FORKS_PAVILION_RING, 0.3), 6, 6.4);
+  kit.xf.with(placeMatrix(5.45, 0, 41.25, FORKS_TOWER_YAW), () => {
+    const half = 3.3;
+    geo.use({ color: 0x9ec9c4, style: S.CurtainLight, bay: 1.65, storey: 3.5, y0: 0, y1: 14, seed: 138, lit: 0.8 });
+    geo.box(0, 0, 0, half * 2 - 0.4, 14, half * 2 - 0.4, { top: false });
+    geo.use({ color: teal });
+    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) geo.box(sx * half, 0, sz * half, 0.5, 18.3, 0.5);
+    for (const y of [3.5, 7, 10.5, 14]) geo.box(0, y - 0.2, 0, half * 2 + 0.3, 0.4, half * 2 + 0.3);
+    // Open lookout deck: railings, then the teal glass pyramid with a star.
+    geo.use({ color: C.iron, style: S.NoSnow });
+    for (const s of [-1, 1]) {
+      geo.box(s * (half + 0.05), 14.2, 0, 0.08, 1.1, half * 2);
+      geo.box(0, 14.2, s * (half + 0.05), half * 2, 1.1, 0.08);
+    }
+    geo.use({ color: teal }).box(0, 18.3, 0, half * 2 + 1.2, 0.4, half * 2 + 1.2);
+    geo.use({ color: 0x5fb3a6, style: S.Glow, bay: 1.2, storey: 1.0, seed: 139, lit: 0.35 });
+    geo.cylinder(0, 18.7, 0, (half + 0.6) * Math.SQRT2, 0.05, 4.2, 4, { theta0: Math.PI / 4, smooth: false });
+    geo.use({ color: C.iron }).rod(v3(0, 22.8, 0), v3(0, 24.6, 0), 0.08, 4);
+    bulbs.add(v3(0, 25.1, 0), BULB_GOLD, 0.75);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      bulbs.line([v3(sx * (half + 0.6), 18.8, sz * (half + 0.6)), v3(0, 22.8, 0)], 0.8, FESTIVE, { size: 0.2 });
+    }
+    wreath(kit, v3(0, 12.2, half + 0.1), 0, 1.0);
+  });
+
+  // ---- The Canopy: a white tent cone on a ring of green columns, strung like a tree.
+  const ccx = 18.25;
+  const ccz = 69.5;
+  const cSeg = kit.high ? 16 : 10;
+  geo.use({ color: 0x3d7a5a });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    geo.cylinder(ccx + 12.2 * Math.sin(a), 0, ccz + 12.2 * Math.cos(a), 0.38, 0.32, 5.3, 6);
+    collider(kit, ccx + 12.2 * Math.sin(a), ccz + 12.2 * Math.cos(a), 0.45, 0.45, 5.3);
+  }
+  geo.use({ color: C.white, style: S.NoSnow }).cylinder(ccx, 5.2, ccz, 13.2, 0.7, 5.8, cSeg, { bottom: true });
+  geo.use({ color: C.iron }).rod(v3(ccx, 10.9, ccz), v3(ccx, 13.0, ccz), 0.12, 5);
+  bulbs.add(v3(ccx, 13.4, ccz), BULB_GOLD, 0.45);
+  for (let i = 0; i < (kit.high ? 12 : 8); i++) {
+    const a = (i / (kit.high ? 12 : 8)) * Math.PI * 2;
+    bulbs.line([v3(ccx + 0.9 * Math.sin(a), 11.05, ccz + 0.9 * Math.cos(a)), v3(ccx + 13.35 * Math.sin(a), 5.25, ccz + 13.35 * Math.cos(a))], 1.2, FESTIVE, { size: 0.22, offset: i });
+  }
+
+  collider(kit, 24.3, -6.6, 16.6, 33.2, 14);
+  collider(kit, -18.45, 12.2, 15.6, 25, 14);
+  collider(kit, 3.4, 32.1, 41.8, 5.4, 10.7);
+  collider(kit, 2.5, 7.25, 5.8, 19.8, 13.4);
+  collider(kit, 1.8, 48, 7, 6.5, 6.4, 0.45);
+  collider(kit, 5.45, 41.25, 3.6, 3.6, 22.8, FORKS_TOWER_YAW);
+}
+
+/** Model-frame footprint of the Johnston Terminal (OSM way 96899285), stair towers on the Forks Market Road side. */
+const JOHNSTON_RING: readonly [number, number][] = [
+  [-26.1, 14.4], [-13.9, 14.5], [-13.9, 19.8], [-8.8, 19.7], [-8.8, 14.4], [10.8, 14.4], [10.7, 19.7], [15.6, 19.8],
+  [15.7, 14.5], [40.6, 14.5], [41.1, -17], [10.9, -17.2], [10.8, -15.3], [7.7, -15.5], [7.8, -17.5], [1.2, -19.8],
+  [-1.1, -19.6], [-5.3, -17.7], [-5.5, -15.3], [-8.4, -15.3], [-8.4, -17], [-41.1, -17.2], [-41, 12.9], [-34.5, 12.6],
+];
+
+/**
+ * Johnston Terminal (1928 railway cold-storage warehouse, now shops): four
+ * storeys of brick with its name painted big across the top, two stair
+ * towers and loading-dock canopies.
+ */
+function buildJohnstonTerminal(kit: Kit): void {
+  const { geo, bulbs, signs } = kit;
+  const ring = JOHNSTON_RING;
+  const brick = 0x8c4a35;
+  geo.use({ color: 0x74402f, style: S.Rect, bay: 3.4, storey: 4.4, y0: 0.3, y1: 4.4, seed: 141, lit: 0.66 }).prism(ring, 0, 4.4, { top: false });
+  geo.use({ color: 0xb59a74 }).prism(offsetRing(ring, 0.25), 4.4, 4.9);
+  geo.use({ color: brick, style: S.Rect, bay: 2.9, storey: 3.1, y0: 4.9, y1: 14.2, seed: 142, lit: 0.38 }).prism(ring, 4.9, 14.2, { top: false });
+  geo.use({ color: 0x5e2c20 }).prism(offsetRing(ring, 0.45), 14.2, 14.8);
+  geo.use({ color: brick }).prism(ring, 14.8, 15.9);
+  // Stair towers rise a storey above the parapet.
+  geo.use({ color: brick, style: S.Rect, bay: 2.5, storey: 2.6, y0: 15.9, y1: 18.5, seed: 143, lit: 0.6 });
+  for (const [x, w] of [[-11.35, 5.3], [13.15, 5.1]] as const) {
+    geo.box(x, 15.9, 17.1, w, 2.6, 5.5);
+    geo.use({ color: 0x5e2c20 }).box(x, 18.5, 17.1, w + 0.6, 0.4, 6.1);
+    geo.use({ color: brick, style: S.Rect, bay: 2.5, storey: 2.6, y0: 15.9, y1: 18.5, seed: 144, lit: 0.6 });
+  }
+  // Painted name across the top storey, front and east end.
+  signs.quad(v3(1, 12.4, 14.47), 18.6, 2.2, 0, 'johnston', 0.85);
+  signs.quad(v3(41.0, 12.4, -1.3), 22, 2.4, Math.PI / 2, 'johnston', 0.85);
+  // Loading-dock canopies with lit soffits; lights and wreaths.
+  for (const [x, w] of [[-27.5, 26], [28.2, 24.6]] as const) {
+    geo.use({ color: C.iron }).box(x, 3.9, 15.7, w, 0.35, 2.5);
+    geo.use({ color: C.doorGlow, style: S.Lamp, bay: 0.8 }).box(x, 3.84, 15.7, w - 0.5, 0.07, 2.1);
+    garland(kit, v3(x - w / 2 + 0.5, 4.3, 17.0), v3(x + w / 2 - 0.5, 4.3, 17.0), 1.0, 0.2, FESTIVE, 1.1);
+  }
+  for (const x of [-11.35, 13.15]) wreath(kit, v3(x, 13.0, 19.95), 0, 1.0);
+  for (const [a, b] of [[-41.3, -14.1], [-8.6, 10.6], [15.8, 40.8]] as const) {
+    bulbs.line([v3(a, 16.0, 14.75), v3(b, 16.0, 14.75)], 1.2, FESTIVE, { size: 0.22 });
+  }
+  collider(kit, 0, -1.3, 41.2, 16.1, 15.9);
+  collider(kit, -11.35, 17.1, 2.8, 2.9, 18.9);
+  collider(kit, 13.15, 17.1, 2.7, 2.9, 18.9);
+  collider(kit, 0.5, -17.8, 6.2, 2.2, 14.2);
+}
+
+/** Model-frame footprint of the 1972 cathedral behind the old façade (OSM way 98266108 east of the ruined nave). */
+const ST_BONIFACE_CHURCH_RING: readonly [number, number][] = [
+  [14.2, -20.7], [20.6, -20.7], [20.7, -10.2], [16, -10.2], [16, 2.3], [24.8, 11], [13.5, 11.1], [-13, 11.3],
+  [-24.8, 11.4], [-16, 2.4], [-16, -9.8], [-21.9, -9.8], [-22, -20.4], [-14.2, -20.4], [-14.2, -22.6], [-12.5, -22.6],
+  [-12.6, -30.8], [-14.5, -30.8], [-14.6, -39], [-3.6, -39], [-3.6, -44.6], [-2.1, -44.6], [-2.1, -46], [2.3, -46],
+  [2.3, -44.6], [3.6, -44.6], [3.6, -39.4], [14.1, -39.5], [14.2, -30.3], [12.9, -30.3], [12.9, -22.9], [14.1, -22.9],
+];
+
+/** Romanesque portal (current frame, facing +Z at z = `face`): lit doors under stepped half-round archivolts. */
+function portal(kit: Kit, x: number, face: number, halfWidth: number, springY: number, rings: number): void {
+  const { geo } = kit;
+  const seg = kit.high ? 12 : 8;
+  geo.use({ color: C.doorGlow, style: S.Lamp, bay: 0.9 });
+  geo.box(x, 0, face + 0.03, halfWidth * 2, springY, 0.1, { top: false, bottom: false });
+  geo.cylinderZ(x, springY, face - 0.02, halfWidth, 0.1, seg * 2);
+  geo.use({ color: C.tyndallWarm });
+  for (let i = 0; i < rings; i++) {
+    const r = halfWidth + 0.35 + i * 0.55;
+    const z = face + 0.25 + i * 0.12;
+    geo.geometry(new THREE.TorusGeometry(r, 0.24, 5, seg, Math.PI), placeMatrix(x, springY, z));
+    for (const sx of [-1, 1]) geo.box(x + sx * r, 0, z, 0.48, springY, 0.48);
+  }
+}
+
+/**
+ * Saint-Boniface Cathedral: the 1906 Tyndall-stone façade that survived the
+ * 1968 fire, its rose window now an open ring of sky between the burnt-off
+ * towers, the roofless nave walls behind it, and Étienne Gaboury's 1972
+ * cathedral built inside the old walls.
+ */
+function buildStBonifaceCathedral(kit: Kit): void {
+  const { geo, bulbs } = kit;
+  const seg = kit.high ? 32 : 20;
+  const stone: Surface = { color: C.tyndall, style: S.Stone, seed: 0.9, lit: 0.4 };
+  // The 1972 cathedral: low stone walls, tall lit slit windows, snowy gable roof.
+  geo.use({ color: C.tyndallWarm, style: S.Rect, bay: 2.4, storey: 8.4, y0: 0.4, y1: 8.4, seed: 151, lit: 0.6 }).prism(ST_BONIFACE_CHURCH_RING, 0, 8.4);
+  geo.use({ color: 0x5b4636 });
+  kit.xf.with(placeMatrix(0, 0, -14, Math.PI / 2), () => roof(geo, 0, 0, 50.5, 26.4, 8.4, 4.2, 0, 13.2));
+  // Roofless nave walls of the old cathedral, empty arches, broken tops.
+  for (const sx of [-1, 1]) {
+    geo.use({ color: C.tyndallShade, style: S.Arch, bay: 4.2, storey: 7.6, y0: 0.6, y1: 8.2, seed: 152 + sx, lit: 0 });
+    geo.box(sx * 13.3, 0, 25.2, 1.2, 9.2, 28, { top: false });
+    geo.use({ color: C.tyndallShade });
+    for (let i = 0; i < 6; i++) {
+      const h = 0.6 + ((i * 7 + (sx > 0 ? 3 : 0)) % 5) * 0.45;
+      geo.box(sx * 13.3, 9.2, 12.8 + i * 4.8, 1.2, h, 2.6);
+    }
+  }
+  // Towers, burnt down to their belfry stage: floodlit stone, dark belfry arches.
+  const belfry: Surface = { color: C.tyndall, style: S.Arch, bay: 2.3, storey: 7.0, y0: 17.6, y1: 24.6, seed: 154, lit: 0 };
+  for (const [x, w] of [[-10.6, 7.0], [11.15, 7.3]] as const) {
+    geo.use(stone).box(x, 0, 42.6, w, 17.4, 6.8, { top: false });
+    geo.use(belfry).box(x, 17.4, 42.6, w, 9.6, 6.8, { top: false, sides: { nz: stone } });
+    geo.use({ color: C.tyndallWarm }).box(x, 27, 42.6, w + 0.6, 0.6, 7.4);
+    geo.use({ color: C.tyndall });
+    for (const [mx, mz] of [[-1, 1], [1, 1], [1, -1], [-1, -1]] as const) geo.box(x + mx * (w / 2 - 0.5), 27.6, 42.6 + mz * 2.9, 1.0, 1.1, 1.0);
+    for (const sx of [-1, 1]) geo.use(stone).box(x + sx * (w / 2 + 0.3), 0, 45.9, 1.0, 14, 1.0);
+    portal(kit, x, 46.0, 1.25, 3.4, 2);
+  }
+  // Centre: the gable wall pierced by the open rose window.
+  const cx = 0.15;
+  geo.use(stone);
+  kit.xf.with(placeMatrix(cx, 0, 44.6, 0), () => piercedPanel(geo, 14.6, 24, 0, 2.0, 17.4, 4.4, seg));
+  geo.use({ color: C.tyndall });
+  kit.xf.with(placeMatrix(cx, 0, 44.6, Math.PI / 2), () => roof(geo, 0, 0, 2.0, 15.2, 24, 7.2, 0, 7.6));
+  geo.use({ color: C.tyndallWarm });
+  geo.geometry(new THREE.TorusGeometry(4.75, 0.4, 6, seg), placeMatrix(cx, 17.4, 45.62));
+  portal(kit, cx, 45.6, 1.9, 4.6, 3);
+  // Festive: a ring of gold bulbs round the rose window, lights on the gable and towers.
+  const rose: V3[] = Array.from({ length: 41 }, (_, i) => {
+    const a = (i / 40) * Math.PI * 2;
+    return v3(cx + 5.45 * Math.cos(a), 17.4 + 5.45 * Math.sin(a), 46.0);
+  });
+  bulbs.line(rose, 0.75, WARM_GOLD, { size: 0.22 });
+  bulbs.line([v3(cx - 7.7, 24.1, 45.75), v3(cx, 31.35, 45.75), v3(cx + 7.7, 24.1, 45.75)], 0.9, FESTIVE, { size: 0.22 });
+  for (const [x, w] of [[-10.6, 7.0], [11.15, 7.3]] as const) bulbs.line(rectLoop(x, 42.6, w + 0.9, 7.7, 27.65), 1.0, FESTIVE, { size: 0.2 });
+  garland(kit, v3(cx - 3.0, 9.6, 46.2), v3(cx + 3.3, 9.6, 46.2), 0.9, 0.2);
+  wreath(kit, v3(cx, 27.6, 45.75), 0, 1.15);
+  collider(kit, 0, 42.6, 14.8, 3.6, 31);
+  collider(kit, -13.3, 25.2, 0.8, 14, 10.5);
+  collider(kit, 13.3, 25.2, 0.8, 14, 10.5);
+  collider(kit, 0, -17.4, 16.2, 28.6, 12.6);
+  collider(kit, 0, 6.8, 24.8, 4.6, 8.4);
+}
+
 // =============================================================================
 // Materials
 // =============================================================================
@@ -1742,6 +2585,7 @@ varying vec2 vLmUv;
 varying vec4 vLmWin;
 varying vec4 vLmWin2;
 varying vec3 vLmNormal;
+varying float vLmFlood;
 uniform vec3 uLmSnow;
 uniform vec3 uLmGlass;
 uniform vec3 uLmInk;
@@ -1885,6 +2729,13 @@ vec3 lmGlow = vec3(0.0);
   if (style != 4.0 && style != 9.0 && style != 10.0 && vLmNormal.y > 0.62) outCol = uLmSnow;
   // Contact grime at the foot of walls.
   if (v < 0.55 && abs(vLmNormal.y) < 0.5 && style != 10.0) outCol *= 0.8;
+  // Floodlit landmarks: warm uplight over the surface, strongest low down,
+  // weaker on snow (which would otherwise flare white).
+  if (vLmFlood > 0.0 && style != 4.0 && style != 10.0) {
+    float fall = 1.0 - 0.5 * clamp(v / 50.0, 0.0, 1.0);
+    float facing = vLmNormal.y > 0.62 ? 0.3 : 1.0;
+    lmGlow += mix(uLmLit, outCol, 0.6) * vLmFlood * fall * facing;
+  }
   diffuseColor.rgb = outCol;
 }
 `;
@@ -1917,10 +2768,12 @@ function createLandmarkMaterial(): THREE.MeshToonMaterial {
         attribute vec2 aLmUv;
         attribute vec4 aLmWin;
         attribute vec4 aLmWin2;
+        attribute float aLmFlood;
         varying vec2 vLmUv;
         varying vec4 vLmWin;
         varying vec4 vLmWin2;
-        varying vec3 vLmNormal;`,
+        varying vec3 vLmNormal;
+        varying float vLmFlood;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -1928,6 +2781,7 @@ function createLandmarkMaterial(): THREE.MeshToonMaterial {
         vLmUv = aLmUv;
         vLmWin = aLmWin;
         vLmWin2 = aLmWin2;
+        vLmFlood = aLmFlood;
         vLmNormal = normalize(mat3(modelMatrix) * normal);`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -1935,7 +2789,7 @@ function createLandmarkMaterial(): THREE.MeshToonMaterial {
       .replace('#include <color_fragment>', `#include <color_fragment>\n${LANDMARK_FRAGMENT_BODY}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += lmGlow;');
   };
-  material.customProgramCacheKey = () => 'landmark-toon-v1';
+  material.customProgramCacheKey = () => 'landmark-toon-v2';
   return material;
 }
 
@@ -2031,6 +2885,52 @@ function createSignTexture(): THREE.CanvasTexture | null {
     fitFont(ctx, text, serif, 78, r.w - 50, 'bold');
     ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2 + 3);
   }
+  // Rooftop neon: red tubes on a dark frame, painted with their own halo.
+  {
+    const r = SIGN_REGIONS.fortGarry;
+    ctx.fillStyle = '#1b1216';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    fitFont(ctx, 'HOTEL  FORT  GARRY', display, 80, r.w - 70, 'bold');
+    ctx.shadowColor = '#ff3b2a';
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = '#ff5a48';
+    ctx.fillText('HOTEL  FORT  GARRY', r.x + r.w / 2, r.y + r.h / 2 + 4);
+    ctx.shadowBlur = 0;
+    // Hot core of each tube.
+    ctx.strokeStyle = '#ffd6c8';
+    ctx.lineWidth = 2;
+    ctx.strokeText('HOTEL  FORT  GARRY', r.x + r.w / 2, r.y + r.h / 2 + 4);
+  }
+  // Painted market board: cream on bottle green, gold border.
+  {
+    const r = SIGN_REGIONS.forks;
+    ctx.fillStyle = '#23402f';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = '#d9b46a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(r.x + 6, r.y + 6, r.w - 12, r.h - 12);
+    ctx.fillStyle = '#f3e6c4';
+    fitFont(ctx, 'THE  FORKS  MARKET', display, 76, r.w - 70, 'bold');
+    ctx.fillText('THE  FORKS  MARKET', r.x + r.w / 2, r.y + r.h / 2 + 4);
+  }
+  // Terracotta frieze with bronze letters.
+  {
+    const r = SIGN_REGIONS.erc;
+    ctx.fillStyle = '#e4d6b6';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = '#4a3424';
+    fitFont(ctx, 'ELECTRIC  RAILWAY  CHAMBERS', serif, 70, r.w - 50, 'bold');
+    ctx.fillText('ELECTRIC  RAILWAY  CHAMBERS', r.x + r.w / 2, r.y + r.h / 2 + 3);
+  }
+  // Freshly painted parapet name: white block letters on brick.
+  {
+    const r = SIGN_REGIONS.johnston;
+    ctx.fillStyle = '#7a3a2a';
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = '#efe6d2';
+    fitFont(ctx, 'JOHNSTON  TERMINAL', display, 80, r.w - 60, 'bold');
+    ctx.fillText('JOHNSTON  TERMINAL', r.x + r.w / 2, r.y + r.h / 2 + 4);
+  }
   // Vertical blade: stacked letters.
   {
     const r = SIGN_REGIONS.blade;
@@ -2095,6 +2995,13 @@ export function buildLandmarks(map: GameMap, options: LandmarkOptions = {}): Lan
     'richardson-building': buildRichardson,
     'bank-of-montreal': buildBankOfMontreal,
     'union-station': buildUnionStation,
+    'electric-railway-chambers': buildElectricRailwayChambers,
+    'confederation-building': buildConfederationBuilding,
+    'hotel-fort-garry': buildHotelFortGarry,
+    'manitoba-legislature': buildManitobaLegislature,
+    'forks-market': buildForksMarket,
+    'johnston-terminal': buildJohnstonTerminal,
+    'st-boniface-cathedral': buildStBonifaceCathedral,
   };
 
   for (const placement of placements) {
