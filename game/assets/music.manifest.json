@@ -180,6 +180,36 @@
       "sourceId": "613825",
       "license": "Pixabay Content License",
       "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "kornevmusic-nutcracker-christmas",
+      "file": "kornevmusic-nutcracker-christmas-445694.mp3",
+      "title": "Nutcracker Christmas",
+      "artist": "Kornevmusic",
+      "source": "Pixabay",
+      "sourceId": "445694",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "kornevmusic-urbanic-christmas-nutcracker",
+      "file": "kornevmusic-urbanic-christmas-nutcracker-432475.mp3",
+      "title": "Urbanic Christmas Nutcracker",
+      "artist": "Kornevmusic",
+      "source": "Pixabay",
+      "sourceId": "432475",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
+    },
+    {
+      "id": "white_records-the-nutcracker-dance-of-the-sugar-plum-fairy-electro-house-version",
+      "file": "white_records-the-nutcracker-dance-of-the-sugar-plum-fairy-electro-house-version-173832.mp3",
+      "title": "Dance of the Sugar Plum Fairy (Electro House)",
+      "artist": "White Records",
+      "source": "Pixabay",
+      "sourceId": "173832",
+      "license": "Pixabay Content License",
+      "licenseUrl": "https://pixabay.com/service/license-summary/"
     }
   ]
 }
