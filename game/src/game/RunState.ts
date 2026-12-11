@@ -42,7 +42,7 @@ export interface DeliveryResult {
 
 /** Tunables for a shift; DESIGN.md "Open tunables" live here. */
 export interface RunTuning {
-  /** Shift length in seconds (DESIGN: ~2–3 min). */
+  /** Shift length in seconds (default 5 min). */
   shiftSeconds: number;
   /** Base points per correct delivery. */
   basePoints: number;
@@ -73,7 +73,7 @@ export interface RunTuning {
 }
 
 export const DEFAULT_RUN_TUNING: RunTuning = {
-  shiftSeconds: 150, // 2.5 min — middle of DESIGN's 2–3 min shift
+  shiftSeconds: 300, // 5 min shift
   basePoints: 100,
   coalPointsMultiplier: 1.5,
   comboStep: 0.25, // x1, x1.25, x1.5 … per streak step
