@@ -19,7 +19,19 @@ import type { RiggedModel } from '../world/PropKit';
  *
  * The same entity walks the Old Market Square mall Santa (another rig with
  * a walk clip; see {@link YetiOptions.stride}).
+ *
+ * Strolling: {@link Yeti.stroll} switches a yeti from its loop to pacing a
+ * straight stretch of sidewalk back and forth (the street wanderers, which
+ * StreetDressing moves to new sidewalks near the sleigh as it drives on).
  */
+
+/** A straight stretch a strolling yeti paces back and forth (m). */
+export interface YetiStroll {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+}
 
 /** A closed circular walking path on the ground. */
 export interface YetiPath {
@@ -74,6 +86,11 @@ export class Yeti {
   /** Seconds left in a bump reaction (0 = walking). */
   private bumpTime = 0;
   private bumpDirection = 1;
+  /** Sidewalk stretch being paced (null: walking the loop), distance along it (m) and direction (±1). */
+  private line: YetiStroll | null = null;
+  private lineLength = 0;
+  private along = 0;
+  private heading = 1;
 
   /**
    * @param model - Loaded rigged yeti; the entity takes ownership of its scene.
@@ -110,7 +127,9 @@ export class Yeti {
    * @param viewerZ - Sleigh position z (m).
    */
   update(delta: number, viewerX: number, viewerZ: number): void {
-    const near = Math.hypot(viewerX - this.path.x, viewerZ - this.path.z) < this.options.viewDistance;
+    const homeX = this.line ? this.object.position.x : this.path.x;
+    const homeZ = this.line ? this.object.position.z : this.path.z;
+    const near = Math.hypot(viewerX - homeX, viewerZ - homeZ) < this.options.viewDistance;
     this.object.visible = near;
     if (!near || delta <= 0) return;
     if (this.bumpTime > 0) {
@@ -123,9 +142,35 @@ export class Yeti {
       this.mixer.update(delta * 2.5); // flailing legs
       return;
     }
-    this.angle += (this.speed / this.path.radius) * delta;
+    if (this.line) {
+      // Pace the stretch; turn round at either end.
+      this.along += this.heading * this.speed * delta;
+      if (this.along >= this.lineLength || this.along <= 0) {
+        this.along = Math.min(this.lineLength, Math.max(0, this.along));
+        this.heading = -this.heading;
+      }
+    } else {
+      this.angle += (this.speed / this.path.radius) * delta;
+    }
     this.place();
     this.mixer.update(delta);
+  }
+
+  /**
+   * Starts pacing a sidewalk stretch from a point along it (replacing the
+   * loop or a previous stretch).
+   *
+   * @param line - The stretch (its ends must be walkable).
+   * @param start - Share of the way along it to start (0..1).
+   * @param heading - Initial direction: 1 toward b, -1 toward a.
+   */
+  stroll(line: YetiStroll, start: number, heading: 1 | -1): void {
+    this.line = line;
+    this.lineLength = Math.max(1e-3, Math.hypot(line.bx - line.ax, line.bz - line.az));
+    this.along = Math.min(1, Math.max(0, start)) * this.lineLength;
+    this.heading = heading;
+    this.bumpTime = 0;
+    this.place();
   }
 
   /** Current ground position x/z (m). */
@@ -169,8 +214,15 @@ export class Yeti {
     this.mixer.uncacheRoot(this.mixer.getRoot());
   }
 
-  /** Puts the yeti on the loop at the current angle, facing along it. */
+  /** Puts the yeti on its stretch or loop, facing the way it walks. */
   private place(): void {
+    if (this.line) {
+      const { ax, az, bx, bz } = this.line;
+      const s = this.along / this.lineLength;
+      this.object.position.set(ax + (bx - ax) * s, 0, az + (bz - az) * s);
+      this.object.rotation.y = Math.atan2((bx - ax) * this.heading, (bz - az) * this.heading);
+      return;
+    }
     const { x, z, radius } = this.path;
     this.object.position.set(x + Math.cos(this.angle) * radius, 0, z + Math.sin(this.angle) * radius);
     // Tangent of increasing angle: d/dθ (cos θ, sin θ) = (-sin θ, cos θ);

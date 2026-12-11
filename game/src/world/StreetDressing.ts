@@ -4,7 +4,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import type { CollisionBody } from '../entities/Sleigh';
 import { disposeObject3D } from '../utils/dispose';
 import type { GameMap, RoadSegment } from './MapData';
-import { DEFAULT_YETI_OPTIONS, Yeti, type YetiPath } from '../entities/Yeti';
+import { DEFAULT_YETI_OPTIONS, Yeti, type YetiPath, type YetiStroll } from '../entities/Yeti';
 import { BreakableProps, type BreakableKind, type BreakableLayer, type BreakStyle } from './BreakableProps';
 import type { HouseCollider, HouseSite } from './HouseSites';
 import { landmarkPlacements } from './Landmarks';
@@ -455,6 +455,33 @@ const YETI_COUNT = 4;
 const YETI_SPACING = 220;
 /** Yetis riding snowmobiles round the streets (see YetiRiders). */
 const RIDER_COUNT = 5;
+/**
+ * Street wanderers (playtest: "random yetis walking around"): a pool of
+ * yetis that pace sidewalk stretches near the sleigh. One left more than the
+ * recycle distance (m) behind moves to a free stretch in the ring (m) round
+ * the sleigh, at least the gap (m) from the others, so a few are always
+ * about while only the pool's rigs ever animate. Mobile gets half.
+ */
+const WANDERER_COUNT = 4;
+const WANDER_RING_MIN = 45;
+const WANDER_RING_MAX = 130;
+const WANDER_RECYCLE = 170;
+const WANDER_GAP = 40;
+/** Seconds between re-placement checks. */
+const WANDER_CHECK_SECONDS = 0.5;
+/**
+ * Sidewalk stretches the wanderers pace: one per station (m) per side on
+ * streets of these classes within the radius (m) of spawn, the stretch
+ * length (m), its offset outside the kerb (m), and the clearance from
+ * junctions (m). Every sample along it must be off the road and clear of
+ * buildings, water, lamps and parked vehicles.
+ */
+const STROLL_CLASSES = new Set(['residential', 'unclassified', 'tertiary', 'secondary', 'primary']);
+const STROLL_STATION = 50;
+const STROLL_RADIUS = 2200;
+const STROLL_LENGTH = 24;
+const STROLL_KERB_GAP = 2.4;
+const STROLL_JUNCTION_GAP = 10;
 
 // ---- More of everything (playtest round 5: "more trees, homes, sign posts…") --
 
@@ -622,7 +649,9 @@ export interface DressingStats {
   nutcrackers: number;
   fishingKits: number;
   iceBlocks: number;
-  /** Of those, the kerbside stacks, and the rinks (The Forks, river, parks). */
+  /** Sidewalk stretches for the street-wandering yetis. */
+  strolls: number;
+  /** Of the ice blocks, the kerbside stacks, and the rinks (The Forks, river, parks). */
   roadIceBlocks: number;
   rinks: number;
   /** Snow-crusted hex ice patches on the rivers round The Forks. */
@@ -686,6 +715,8 @@ export interface DressingLandmarks {
   roadIce: LandmarkSpot | null;
   /** Live snowmobile rider positions (updated every frame; QA captures read it). */
   riders: LandmarkSpot[];
+  /** Live street-wandering yeti positions (updated every frame; empty until placed: x = z = 0). */
+  wanderers: LandmarkSpot[];
 }
 
 /** One frame's collision outcome from {@link StreetDressing.collide}. */
@@ -740,6 +771,12 @@ export class StreetDressing {
   private readonly lampLights: THREE.PointLight[] = [];
   /** Park yetis (one SkinnedMesh each, cloned rig). */
   private readonly yetis: Yeti[] = [];
+  /** The street wanderers (also in {@link yetis}, for bumps and resets), their stretch index (-1 none) and the sidewalk stretches. */
+  private readonly wanderers: Yeti[] = [];
+  private readonly wanderStroll: number[] = [];
+  private readonly strolls: readonly YetiStroll[];
+  private wanderCheck = 0;
+  private wanderPick = 0;
   /** The workshop Santa strolling round the Old Market Square tree (scenery: not solid, not breakable). */
   private readonly mallSanta: Yeti;
   /** Yetis riding snowmobiles round the streets. */
@@ -942,6 +979,18 @@ export class StreetDressing {
     );
     this.mallSanta.object.name = 'MallSanta';
     this.group.add(this.mallSanta.object);
+    // Street wanderers: placed on sidewalks near the sleigh by updateWanderers().
+    this.strolls = plan.strolls;
+    const wandererCount = plan.strolls.length > 0 ? Math.max(1, Math.round(WANDERER_COUNT * Math.min(1, this.viewScale))) : 0;
+    for (let i = 0; i < wandererCount; i++) {
+      const yeti = new Yeti({ scene: cloneSkinned(kit.yeti.scene), animations: kit.yeti.animations }, { x: 0, z: 0, radius: 1, phase: 0 }, yetiOptions);
+      yeti.object.name = 'StreetYeti';
+      yeti.object.visible = false;
+      this.wanderers.push(yeti);
+      this.wanderStroll.push(-1);
+      this.yetis.push(yeti);
+      this.group.add(yeti.object);
+    }
     this.riders = new YetiRiders(map, kit.riderYeti, models.snowmobile, {
       ...DEFAULT_YETI_RIDER_OPTIONS,
       count: RIDER_COUNT,
@@ -1024,6 +1073,7 @@ export class StreetDressing {
       iceBlocks: plan.iceBlocks.length,
       roadIceBlocks: plan.iceBlocks.length - plan.roadIceStart,
       rinks: plan.rinks.length,
+      strolls: plan.strolls.length,
       icePatches: plan.icePatches.length,
       hayBales: plan.hayBales.length,
       snowmobiles: plan.snowmobiles.length,
@@ -1065,7 +1115,43 @@ export class StreetDressing {
       icePatch: spot(plan.icePatches[0]),
       stars: plan.stars.map((star) => ({ x: star.x, z: star.z, yaw: star.yaw })),
       riders: Array.from({ length: RIDER_COUNT }, () => ({ x: 0, z: 0, yaw: 0 })),
+      wanderers: this.wanderers.map(() => ({ x: 0, z: 0, yaw: 0 })),
     };
+  }
+
+  /**
+   * Keeps the street wanderers near the sleigh: any without a stretch, or
+   * left more than WANDER_RECYCLE m away, moves to a free sidewalk stretch
+   * in the ring round the sleigh (scanning from a rolling offset so they
+   * turn up in different places), clear of the other wanderers.
+   */
+  private updateWanderers(delta: number, x: number, z: number): void {
+    if (this.wanderers.length === 0) return;
+    this.wanderCheck -= delta;
+    if (this.wanderCheck > 0) return;
+    this.wanderCheck = WANDER_CHECK_SECONDS;
+    const n = this.strolls.length;
+    for (let w = 0; w < this.wanderers.length; w++) {
+      const yeti = this.wanderers[w];
+      if (this.wanderStroll[w] >= 0 && Math.hypot(yeti.x - x, yeti.z - z) <= WANDER_RECYCLE) continue;
+      this.wanderPick = (this.wanderPick + 7919) % n;
+      for (let k = 0; k < n; k++) {
+        const index = (this.wanderPick + k) % n;
+        const line = this.strolls[index];
+        const mx = (line.ax + line.bx) / 2;
+        const mz = (line.az + line.bz) / 2;
+        const distance = Math.hypot(mx - x, mz - z);
+        if (distance < WANDER_RING_MIN || distance > WANDER_RING_MAX || this.wanderStroll.includes(index)) continue;
+        let crowded = false;
+        for (let o = 0; o < this.wanderers.length && !crowded; o++) {
+          crowded = o !== w && this.wanderStroll[o] >= 0 && Math.hypot(this.wanderers[o].x - mx, this.wanderers[o].z - mz) < WANDER_GAP;
+        }
+        if (crowded) continue;
+        this.wanderStroll[w] = index;
+        yeti.stroll(line, hash01(index, this.wanderPick, 261), hash01(index, this.wanderPick, 262) < 0.5 ? 1 : -1);
+        break;
+      }
+    }
   }
 
   /**
@@ -1102,6 +1188,7 @@ export class StreetDressing {
 
     for (let i = 0; i < this.layers.length; i++) this.layers[i].update(x, z);
     this.updateLampLights(x, z);
+    this.updateWanderers(delta, x, z);
     for (let i = 0; i < this.yetis.length; i++) this.yetis[i].update(delta, x, z);
     this.mallSanta.update(delta, x, z);
     this.riders.update(delta, x, z);
@@ -1109,6 +1196,12 @@ export class StreetDressing {
     for (let i = 0; i < riders.length; i++) {
       riders[i].x = this.riders.positions[i * 2];
       riders[i].z = this.riders.positions[i * 2 + 1];
+    }
+    const wanderers = this.landmarks.wanderers;
+    for (let i = 0; i < wanderers.length; i++) {
+      wanderers[i].x = this.wanderers[i].x;
+      wanderers[i].z = this.wanderers[i].z;
+      wanderers[i].yaw = this.wanderers[i].object.rotation.y;
     }
     this.breakables.update(delta, x, z);
   }
@@ -2115,6 +2208,8 @@ interface DressingPlan {
   realSnowmen: Placement[];
   snowmobiles: Placement[];
   plows: Placement[];
+  /** Sidewalk stretches the street-wandering yetis pace. */
+  strolls: YetiStroll[];
   /** The yetis' walking loops in parks. */
   yetiPaths: YetiPath[];
   /** Lamp indices whose lamp top anchors a festoon: bolted down (solid), never knocked over. */
@@ -2987,6 +3082,32 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     });
   });
 
+  // ---- Sidewalk stretches for the street-wandering yetis ------------------------
+  const strolls: YetiStroll[] = [];
+  map.roads.forEach((road, roadId) => {
+    if (!STROLL_CLASSES.has(road.class)) return;
+    walkRoad(road, STROLL_STATION / 2, STROLL_STATION, (x, z, tx, tz, station) => {
+      if (fromSpawn(x, z) > STROLL_RADIUS) return;
+      const side = hash01(roadId, station, 263) < 0.5 ? 1 : -1;
+      const nx = -tz * side;
+      const nz = tx * side;
+      const offset = road.width / 2 + STROLL_KERB_GAP;
+      const half = STROLL_LENGTH / 2;
+      const line = { ax: x + nx * offset - tx * half, az: z + nz * offset - tz * half, bx: x + nx * offset + tx * half, bz: z + nz * offset + tz * half };
+      for (let k = 0; k <= 4; k++) {
+        const px = line.ax + ((line.bx - line.ax) * k) / 4;
+        const pz = line.az + ((line.bz - line.az) * k) / 4;
+        if (roadIndex.surfaceDistance(px, pz) < 1 || buildings.blocked(px, pz, 1) || water.blocked(px, pz, 1)) return;
+        if (intersections.hasWithin(px, pz, STROLL_JUNCTION_GAP) || lampPoints.hasWithin(px, pz, 1.5) || parkedPoints.hasWithin(px, pz, 4) || inReserved(px, pz, 2)) return;
+        if (homes.hasWithin(px, pz, 5)) return; // not through a cottage's front yard
+        // Nor through the street furniture: trees and stars (pinePoints), drifts, signposts and mailboxes.
+        if (pinePoints.hasWithin(px, pz, 2.5) || driftPoints.hasWithin(px, pz, 2.5)) return;
+        if ([...signposts, ...mailboxes].some((prop) => Math.abs(prop.x - px) < 2 && Math.abs(prop.z - pz) < 2)) return;
+      }
+      strolls.push(line);
+    });
+  });
+
   // ---- Cottages (converted lots + infill homes) and their yards ----------------
   // Small per-house jitter so rows of cottages don't read as copies: a few
   // degrees of yaw and up to 5 % smaller (never larger than the fitted lot).
@@ -3118,6 +3239,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     snowmobiles,
     plows,
     yetiPaths,
+    strolls,
     anchorLamps,
     colliders,
   };
