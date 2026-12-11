@@ -215,6 +215,52 @@ body {
   }
 }
 
+/* Clock tags: where a delivery's seconds went (+6s green, −3s red, +15s gold
+   for a perfect streak). Hud spawns one per change; it pops in just under the
+   bauble, rises over its lower edge and fades (fade only with reduced motion).
+   Positioned in .hud-tl, whose height is the clock's: a sibling of the badge,
+   so neither the streak pulse nor the urgent pulse scales them, and z-index
+   lifts them over the Spirit meter and pursuit badge on phones. */
+.clock-tags {
+  position: absolute;
+  top: calc(100% - 8px);
+  left: -6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.clock-tag {
+  padding: 1px 6px;
+  border: 2px solid var(--ink);
+  border-radius: 5px;
+  background: var(--holly);
+  box-shadow: 2px 2px 0 var(--ink);
+  color: var(--cream);
+  font-size: 0.9rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  /* "+6s", not the HUD's uppercase "+6S". */
+  text-transform: none;
+  white-space: nowrap;
+  text-shadow: 1px 1px 0 var(--ink);
+  opacity: 0;
+}
+
+.clock-tag[data-kind='loss'] {
+  background: var(--ribbon);
+}
+
+.clock-tag[data-kind='streak'] {
+  padding: 2px 8px;
+  background: var(--gold-bright);
+  color: var(--ink);
+  font-size: 1.1rem;
+  text-shadow: none;
+}
+
 .list-plate {
   display: flex;
   align-items: center;
@@ -574,6 +620,20 @@ kbd {
   font-size: 2.2rem;
 }
 
+/* Perfect streak: the biggest gold banner, with the delivery's points as a
+   smaller cream second line. */
+#stunt-banked[data-kind='streak'] {
+  color: var(--gold-bright);
+  font-size: 2.5rem;
+  text-align: center;
+}
+
+.banner-detail {
+  display: block;
+  font-size: 0.5em;
+  color: var(--cream);
+}
+
 /* ===== Now-playing credit: a small inked card that slides in, then fades ===== */
 #now-playing {
   position: absolute;
@@ -899,6 +959,38 @@ kbd {
   .clock-badge {
     width: 52px;
     height: 52px;
+  }
+
+  /* Overlap the smaller clock more, the Spirit meter below it less. */
+  .clock-tags {
+    top: calc(100% - 12px);
+  }
+
+  .clock-tag {
+    font-size: 0.8rem;
+  }
+
+  .clock-tag[data-kind='streak'] {
+    font-size: 0.95rem;
+  }
+
+  /* "Perfect streak! +15s" must fit a 375 px phone on one line. */
+  #stunt-banked[data-kind='streak'] {
+    font-size: 1.9rem;
+  }
+
+  .banner-detail {
+    font-size: 0.6em;
+  }
+}
+
+/* Portrait phones: the Spirit meter, street name and minimap fill the band
+   under the top bar (to ~222 px), where the banner sat hidden behind them;
+   drop it just below. Landscape phones keep the default spot, in the clear
+   centre column. */
+@media (max-width: 520px) {
+  #stunt-banked {
+    top: max(236px, calc(env(safe-area-inset-top) + 224px));
   }
 
   /* Phone top bar: clock + compact list on the left, score on the right,

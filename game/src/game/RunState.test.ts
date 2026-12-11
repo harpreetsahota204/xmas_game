@@ -38,6 +38,33 @@ describe('RunState outcome matrix', () => {
   });
 });
 
+describe('RunState perfect streak', () => {
+  it('adds the streak bonus on the 3rd and 6th correct delivery in a row', () => {
+    const run = new RunState(10);
+    const results = Array.from({ length: 6 }, (_, i) => run.deliver(i % 2 ? 'coal' : 'gift', i % 2 ? 'naughty' : 'nice', 0));
+    expect(results.map((r) => r.streakBonus)).toEqual([0, 0, 15, 0, 0, 15]);
+    expect(results.map((r) => r.timeDelta)).toEqual([6, 6, 21, 6, 6, 21]);
+    expect(run.timeLeft).toBe(150 + 6 * 6 + 2 * 15);
+  });
+
+  it('restarts the count after a mistake', () => {
+    const run = new RunState(10);
+    run.deliver('gift', 'nice', 0);
+    run.deliver('gift', 'nice', 0);
+    expect(run.deliver('coal', 'nice', 0)).toMatchObject({ streakBonus: 0, timeDelta: -3 });
+    // 2 correct + 1 wrong + 1 correct is not a streak of three.
+    expect(run.deliver('gift', 'nice', 0).streakBonus).toBe(0);
+    run.deliver('gift', 'nice', 0);
+    expect(run.deliver('gift', 'nice', 0).streakBonus).toBe(15);
+  });
+
+  it('follows the streak tunables', () => {
+    const run = new RunState(10, { streakLength: 2, streakBonusSeconds: 10 });
+    run.deliver('gift', 'nice', 0);
+    expect(run.deliver('gift', 'nice', 0)).toMatchObject({ streakBonus: 10, timeDelta: 16 });
+  });
+});
+
 describe('RunState shift', () => {
   it('ends when the clock runs out', () => {
     const run = new RunState(10);
