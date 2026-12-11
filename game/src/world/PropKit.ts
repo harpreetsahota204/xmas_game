@@ -352,9 +352,29 @@ const MAX_GLOW_VALUE = 3;
  * (materials named `*bulb*`): the source emissive is a plain 0..1 colour,
  * under the bloom threshold, so they read as painted dots. Each bulb keeps
  * its hue, normalized so its brightest channel is BULB_GLOW_PEAK (linear)
- * and the selective bloom gives it a small coloured glow.
+ * and the selective bloom gives it a coloured glow; a bulb is only a few cm
+ * across, so it takes this much energy for the halo to read from the road
+ * (playtest: 3 was still too faint).
  */
-const BULB_GLOW_PEAK = 3;
+const BULB_GLOW_PEAK = 6;
+/**
+ * Emissive strength of the fairy lights painted into textures (see
+ * TEXTURE_BULB_IDS). Lower than BULB_GLOW_PEAK: each painted dot is
+ * already larger than a modelled bulb, and a tree carries hundreds.
+ */
+const TEXTURE_BULB_GLOW = 3;
+/**
+ * Modelled bulbs are drawn this much larger (each about its own centre): at
+ * a few cm they covered a pixel or two from the road, too little for the
+ * bloom to spread (playtest: house lights still too faint).
+ */
+const BULB_SWELL = 1.8;
+/**
+ * Brightness kept per mip level of a bulb emissive map. Plain averaging
+ * quarters an isolated dot's value per level, so a tree's lights died out a
+ * few metres away (playtest: "too dim at range"); tripling keeps 3/4 per level.
+ */
+const BULB_MIP_GAIN = 3;
 /**
  * Soft warm light inside the ice star's ice (linear emissive added to its
  * textured body), on top of its own lantern glow (playtest: soft and warm).
@@ -616,10 +636,6 @@ function createWindowGlowMaterial(): THREE.MeshBasicMaterial {
 }
 
 /**
- * Swaps the cottage's textured parts and gable proxy onto wall-tint
- * materials, and its glow parts onto the window-glow material.
- */
-/**
  * Per-vertex 1 on the house body, 0 on small detached pieces. The texture
  * test for "wall" is "green", and the little pines flanking the porch are
  * green too (playtest: they were repainted beige/red/yellow with the walls).
@@ -630,6 +646,31 @@ function createWindowGlowMaterial(): THREE.MeshBasicMaterial {
 const BODY_PIECE_SHARE = 0.35;
 
 function houseBodyMask(geometry: THREE.BufferGeometry): Float32Array {
+  const { pieceOf, bounds } = geometryPieces(geometry);
+  const all = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const box of bounds.values()) {
+    for (let k = 0; k < 3; k++) {
+      all[k] = Math.min(all[k], box[k]);
+      all[k + 3] = Math.max(all[k + 3], box[k + 3]);
+    }
+  }
+  const minHeight = (all[4] - all[1]) * BODY_PIECE_SHARE;
+  const minSpan = Math.min(all[3] - all[0], all[5] - all[2]) * BODY_PIECE_SHARE;
+  const body = new Map<number, number>();
+  for (const [root, box] of bounds) {
+    const isBody = box[4] - box[1] >= minHeight || Math.max(box[3] - box[0], box[5] - box[2]) >= minSpan;
+    body.set(root, isBody ? 1 : 0);
+  }
+  return Float32Array.from(pieceOf, (root) => body.get(root) ?? 1);
+}
+
+/**
+ * Splits a geometry into its connected pieces: vertices joined by triangles,
+ * with vertices split at UV / normal seams welded by position (1 mm).
+ *
+ * @returns Each vertex's piece id and each piece's bounds (min x, y, z, max x, y, z).
+ */
+function geometryPieces(geometry: THREE.BufferGeometry): { pieceOf: Int32Array; bounds: Map<number, number[]> } {
   const position = geometry.getAttribute('position');
   const count = position.count;
   const parent = Int32Array.from({ length: count }, (_, i) => i);
@@ -659,31 +700,36 @@ function houseBodyMask(geometry: THREE.BufferGeometry): Float32Array {
     union(a, index ? index.getX(t + 1) : t + 1);
     union(a, index ? index.getX(t + 2) : t + 2);
   }
-  // Bounds per piece (min x, y, z, max x, y, z) and of the whole model.
+  const pieceOf = new Int32Array(count);
   const bounds = new Map<number, number[]>();
-  const all = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (let i = 0; i < count; i++) {
     const root = find(i);
+    pieceOf[i] = root;
     let box = bounds.get(root);
     if (!box) bounds.set(root, (box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]));
     for (let k = 0; k < 3; k++) {
       const v = position.getComponent(i, k);
       box[k] = Math.min(box[k], v);
       box[k + 3] = Math.max(box[k + 3], v);
-      all[k] = Math.min(all[k], v);
-      all[k + 3] = Math.max(all[k + 3], v);
     }
   }
-  const minHeight = (all[4] - all[1]) * BODY_PIECE_SHARE;
-  const minSpan = Math.min(all[3] - all[0], all[5] - all[2]) * BODY_PIECE_SHARE;
-  const body = new Map<number, number>();
-  for (const [root, box] of bounds) {
-    const isBody = box[4] - box[1] >= minHeight || Math.max(box[3] - box[0], box[5] - box[2]) >= minSpan;
-    body.set(root, isBody ? 1 : 0);
+  return { pieceOf, bounds };
+}
+
+/** Scales every bulb of a bulb geometry by BULB_SWELL about its own centre (see BULB_SWELL). */
+function swellBulbs(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { pieceOf, bounds } = geometryPieces(geometry);
+  // A copy: the stripped geometry shares its attributes with the baked mesh.
+  const position = geometry.getAttribute('position').clone();
+  geometry.setAttribute('position', position);
+  for (let i = 0; i < position.count; i++) {
+    const box = bounds.get(pieceOf[i]) as number[];
+    for (let k = 0; k < 3; k++) {
+      const centre = (box[k] + box[k + 3]) / 2;
+      position.setComponent(i, k, centre + (position.getComponent(i, k) - centre) * BULB_SWELL);
+    }
   }
-  const mask = new Float32Array(count);
-  for (let i = 0; i < count; i++) mask[i] = body.get(find(i)) ?? 1;
-  return mask;
+  return geometry;
 }
 
 /** Adds a uniform emissive to a prop's textured parts (toonify keeps it). */
@@ -696,8 +742,8 @@ function withInnerGlow(model: PropModel, glow: THREE.Color): void {
 /**
  * Lights the fairy-light bulbs painted into a prop's texture: each textured
  * part gets an emissive map holding only the bulb dots (their hue at full
- * value; everything else black) at BULB_GLOW_PEAK, matching the modelled
- * bulbs on the cottages. The texture is unchanged; toonify keeps the map.
+ * value; everything else black) at TEXTURE_BULB_GLOW. The texture is
+ * unchanged; toonify keeps the map.
  */
 function withTextureBulbs(model: PropModel): void {
   for (const part of [...model.parts, ...(model.lod ?? [])]) {
@@ -707,7 +753,7 @@ function withTextureBulbs(model: PropModel): void {
     if (!emissiveMap) continue;
     material.emissiveMap = emissiveMap;
     material.emissive.setRGB(1, 1, 1);
-    material.emissiveIntensity = BULB_GLOW_PEAK;
+    material.emissiveIntensity = TEXTURE_BULB_GLOW;
   }
 }
 
@@ -794,11 +840,50 @@ function bulbEmissiveMap(map: THREE.Texture): THREE.DataTexture | null {
   texture.wrapT = map.wrapT;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
+  texture.mipmaps = bulbMipmaps(glow, width, height);
+  texture.generateMipmaps = false;
   texture.needsUpdate = true;
   return texture;
 }
 
+/**
+ * Full mip chain of a bulb emissive map (RGBA8, level 0 = `base`): each
+ * level is the 2×2 box average times BULB_MIP_GAIN, so the lights stay
+ * visible on distant trees instead of fading into the dark texels round them.
+ */
+function bulbMipmaps(base: Uint8Array, width: number, height: number): THREE.CompressedTextureMipmap[] {
+  const levels: { data: Uint8Array; width: number; height: number }[] = [{ data: base, width, height }];
+  let previous = levels[0];
+  while (previous.width > 1 || previous.height > 1) {
+    const w = Math.max(1, previous.width >> 1);
+    const h = Math.max(1, previous.height >> 1);
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.min(x * 2, previous.width - 1);
+        const x1 = Math.min(x * 2 + 1, previous.width - 1);
+        const y0 = Math.min(y * 2, previous.height - 1);
+        const y1 = Math.min(y * 2 + 1, previous.height - 1);
+        for (let c = 0; c < 4; c++) {
+          const sum =
+            previous.data[(y0 * previous.width + x0) * 4 + c] +
+            previous.data[(y0 * previous.width + x1) * 4 + c] +
+            previous.data[(y1 * previous.width + x0) * 4 + c] +
+            previous.data[(y1 * previous.width + x1) * 4 + c];
+          data[(y * w + x) * 4 + c] = Math.min(255, Math.round((sum / 4) * BULB_MIP_GAIN));
+        }
+      }
+    }
+    previous = { data, width: w, height: h };
+    levels.push(previous);
+  }
+  return levels;
+}
+
+/**
+ * Swaps the cottage's textured parts and gable proxy onto wall-tint
+ * materials, and its glow parts onto the window-glow material.
+ */
 function withWallTint(model: PropModel): PropModel {
   const windowGlow = createWindowGlowMaterial();
   const swap = (parts: readonly PropPart[]): PropPart[] =>
@@ -1087,8 +1172,10 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
       list.push(geometry);
       texturedGroups.set(material, list);
     } else if (isWindow || isEmissive(material)) {
-      const glow = isLamp ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : /bulb/i.test(material.name) ? bulbColor(material) : emissiveColor(material);
-      const glowGeometry = withVertexColor(stripToPositionNormal(geometry), glow);
+      const isBulb = /bulb/i.test(material.name);
+      const glow = isLamp ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : isBulb ? bulbColor(material) : emissiveColor(material);
+      const stripped = stripToPositionNormal(geometry);
+      const glowGeometry = withVertexColor(isBulb ? swellBulbs(stripped) : stripped, glow);
       if (tagWindows) {
         const flags = new Float32Array(glowGeometry.getAttribute('position').count).fill(isWindow ? 1 : 0);
         glowGeometry.setAttribute('aWindow', new THREE.BufferAttribute(flags, 1));
