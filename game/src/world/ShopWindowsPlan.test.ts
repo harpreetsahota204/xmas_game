@@ -4,7 +4,7 @@ import { facadeLayout } from './BuildingLightsPlan';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { ringDistance } from './MapSpatial';
-import { bayPaneSpans, imHash, isOneStoreyShop, pickWindowId, planShopWindows, SHOP_LIT_RATIO } from './ShopWindowsPlan';
+import { bayPaneSpans, imHash, hasStorefront, pickWindowId, planShopWindows, SHOP_LIT_RATIO } from './ShopWindowsPlan';
 import { buildingSeed, buildingSeed2, buildingStyle } from './WorldBuilder';
 
 const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
@@ -54,19 +54,19 @@ describe('pickWindowId', () => {
 });
 
 describe('planShopWindows', () => {
-  it('finds shop windows on hundreds of one-storey blocks', () => {
+  it('finds shop windows on hundreds of storefront blocks', () => {
     expect(panes.length).toBeGreaterThan(1000);
     expect(new Set(panes.map((pane) => pane.id[0])).size).toBeGreaterThan(200);
   });
 
-  it('only glazes one-storey shop blocks, never landmarks', () => {
+  it('only glazes storefront blocks, never landmarks', () => {
     for (const building of new Set(panes.map((pane) => pane.id[0]))) {
       expect(skip.has(building)).toBe(false);
       const record = map.buildings[building];
       const seed = buildingSeed(building);
       const style = buildingStyle(record, buildingSeed2(seed));
       const layout = facadeLayout(record.height, seed, style);
-      expect(isOneStoreyShop(style, layout.groundHeight, layout.upperFloors)).toBe(true);
+      expect(hasStorefront(style, layout.groundHeight)).toBe(true);
     }
   });
 
