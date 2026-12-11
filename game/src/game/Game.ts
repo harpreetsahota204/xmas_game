@@ -28,6 +28,7 @@ import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { BuildingLights } from '../world/BuildingLights';
+import { ShopWindows } from '../world/ShopWindows';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
 import { createChaseWorld } from './ChaseObstacles';
@@ -158,6 +159,7 @@ export class Game {
   private readonly dressing: StreetDressing;
   /** Christmas bulb strings and wreaths on the buildings' street fronts. */
   private readonly buildingLights: BuildingLights;
+  private readonly shopWindows: ShopWindows;
 
   // ---- M2 delivery loop ----------------------------------------------------
   private readonly map: GameMap;
@@ -287,6 +289,10 @@ export class Game {
     // Building lights and wreaths (bulbs are Points, which take no ink).
     this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.buildingLights.group);
+    // Interior-mapped shop windows on the one-storey shop blocks (PBR, kept out of toon and ink).
+    this.shopWindows = new ShopWindows(map, VIEW_SCALE, this.world.houseSites);
+    this.scene.add(this.shopWindows.mesh);
+    this.pipeline.setEdgeExcluded(this.shopWindows.mesh, true);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;
@@ -399,6 +405,7 @@ export class Game {
         this.chaseCamera.snapTo(this.sleigh.position, this.sleigh.heading);
         this.dressing.update(this.sleigh.position);
         this.buildingLights.update(this.sleigh.position);
+        this.shopWindows.update(this.sleigh.position);
       };
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
       // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
@@ -472,6 +479,7 @@ export class Game {
     disposeObject3D(this.world.group);
     this.dressing.dispose();
     this.buildingLights.dispose();
+    this.shopWindows.dispose();
     this.kids.dispose();
     this.badSantaRig.dispose();
     this.route.dispose();
@@ -558,6 +566,7 @@ export class Game {
     // Near-detail LOD swaps + warm lamp lights follow the sleigh; the yeti walks.
     this.dressing.update(this.sleigh.position, animDelta);
     this.buildingLights.update(this.sleigh.position, animDelta);
+    this.shopWindows.update(this.sleigh.position);
     this.kids.update(animDelta, this.sleigh.position.x, this.sleigh.position.z);
     this.updateBadSanta(delta);
     this.world.groundDressing.update(this.sleigh.position);

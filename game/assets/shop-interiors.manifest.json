@@ -1,0 +1,5 @@
+{
+  "$comment": "Back atlas for the interior-mapped shop windows (src/world/ShopWindows.ts, three-fenestra). Baked in-engine (no image generation): scripts/bake-shop-interiors.mjs renders the sixteen authored rooms of src/tools/shopBake/rooms.ts through the game's toon materials and cartoon-noir pipeline into assets/.cache/shops/sheet.png (gitignored), then scripts/build-shop-atlas.mjs packs public/textures/shops/shop-interiors-{2048,1024}.webp. Cells are read row by row from the top left, framed to three-fenestra's room box (back wall at 66% of the cell).",
+  "grid": [4, 4],
+  "cellInset": 0
+}
