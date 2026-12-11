@@ -30,8 +30,10 @@ export interface DeliveryResult {
   correct: boolean;
   /** Points added to the score (0 for mistakes). */
   points: number;
-  /** Seconds added to the clock (negative = time lost). */
+  /** Seconds added to the clock (negative = time lost); includes {@link streakBonus}. */
   timeDelta: number;
+  /** Of `timeDelta`, the seconds a perfect streak earned (0 when this delivery didn't complete one). */
+  streakBonus: number;
   /** Change to apply to the Christmas Spirit meter (-1..1 of the full bar). */
   spiritDelta: number;
   /** Combo count after this delivery (0 = broken). */
@@ -54,6 +56,10 @@ export interface RunTuning {
   spiritMultiplierMax: number;
   /** Seconds added for a correct delivery. */
   timeBonusSeconds: number;
+  /** Correct deliveries in a row that complete a perfect streak (every multiple pays). */
+  streakLength: number;
+  /** Extra seconds for each completed perfect streak, on top of the per-delivery bonus. */
+  streakBonusSeconds: number;
   /** Seconds lost for a wrong delivery (the "stumble"). */
   stumbleSeconds: number;
   /** Spirit gained for a correct delivery. */
@@ -74,6 +80,10 @@ export const DEFAULT_RUN_TUNING: RunTuning = {
   comboMax: 3,
   spiritMultiplierMax: 2,
   timeBonusSeconds: 6,
+  // User request (2026-12-11): three perfect deliveries in a row buy 15 s.
+  // Pays at combo 3, 6, 9 … so a long clean run keeps earning.
+  streakLength: 3,
+  streakBonusSeconds: 15,
   stumbleSeconds: 3,
   spiritGain: 0.18,
   spiritLossMinor: 0.1,
@@ -172,7 +182,7 @@ export class RunState {
       this.timeLeft = Math.max(0, this.timeLeft - t.stumbleSeconds);
       const spiritDelta = outcome === 'coal-nice' ? -t.spiritLossMajor : -t.spiritLossMinor;
       this.checkCleared();
-      return { outcome, correct, points: 0, timeDelta: -t.stumbleSeconds, spiritDelta, combo: 0 };
+      return { outcome, correct, points: 0, timeDelta: -t.stumbleSeconds, streakBonus: 0, spiritDelta, combo: 0 };
     }
 
     this.correct += 1;
@@ -182,9 +192,13 @@ export class RunState {
     const spiritMultiplier = 1 + (t.spiritMultiplierMax - 1) * clamp01(spirit);
     const points = Math.round(t.basePoints * itemMultiplier * this.comboMultiplier * spiritMultiplier);
     this.score += points;
-    this.timeLeft += t.timeBonusSeconds;
+    // The streak rides on the combo, so anything that breaks the combo (a
+    // wrong item, Bad Santa's catch) also restarts the count toward the bonus.
+    const streakBonus = this.combo % t.streakLength === 0 ? t.streakBonusSeconds : 0;
+    const timeDelta = t.timeBonusSeconds + streakBonus;
+    this.timeLeft += timeDelta;
     this.checkCleared();
-    return { outcome, correct, points, timeDelta: t.timeBonusSeconds, spiritDelta: t.spiritGain, combo: this.combo };
+    return { outcome, correct, points, timeDelta, streakBonus, spiritDelta: t.spiritGain, combo: this.combo };
   }
 
   /**
