@@ -32,6 +32,7 @@ import { ShopWindows } from '../world/ShopWindows';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
 import { createChaseWorld } from './ChaseObstacles';
+import { boundaryWalls, installEdgeHaze, worldBounds } from '../render/EdgeHaze';
 import { RunState, type Household, type ThrowItem } from './RunState';
 
 declare global {
@@ -273,6 +274,10 @@ export class Game {
 
     // World: static Winnipeg geometry + lights + ramp pads.
     // Small OSM houses become instanced cottages fitted to their lots.
+    // The world ends at the OSM extract's box: walls there, and haze fading
+    // everything near and past it (patched into the fog chunks before any compile).
+    const bounds = worldBounds(map);
+    installEdgeHaze(bounds);
     this.world = buildWorld(map, props.houseFrame, { viewScale: VIEW_SCALE });
     this.scene.add(this.world.group);
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
@@ -335,6 +340,7 @@ export class Game {
     this.physics.addStaticBoxes(this.world.landmarks.colliders);
     // Solid set pieces (market stalls/trees, stables, plows); small props are breakable instead.
     this.physics.addStaticBoxes(this.dressing.colliders);
+    this.physics.addStaticBoxes(boundaryWalls(bounds));
     // Bad Santa steers round the same solids (2D: footprints + boxes) and can't see through them.
     const chaseWorld = createChaseWorld(map, [
       ...this.world.houseSites.map((site) => site.collider),
