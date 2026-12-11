@@ -1074,7 +1074,8 @@ function garland(kit: Kit, a: V3, b: V3, sag: number, radius: number, palette: r
   const points = swag(a, b, sag, 8);
   kit.geo.use({ color: C.wreath, style: S.NoSnow });
   for (let i = 1; i < points.length; i++) kit.geo.rod(points[i - 1], points[i], radius, 5);
-  kit.bulbs.line(points, spacing, palette, { size: Math.max(0.16, radius * 0.7) });
+  // Bulbs must outsize the rod (a pentagon of inradius 0.8 r) or they vanish inside it.
+  kit.bulbs.line(points, spacing, palette, { size: Math.max(0.2, radius * 1.3) });
 }
 
 /** A closed rectangle of points at height y (current frame). */
