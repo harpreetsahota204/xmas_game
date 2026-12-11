@@ -15,7 +15,8 @@
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "lil-gui": "^0.21.0",
-    "three": "^0.184.0"
+    "three": "^0.184.0",
+    "three-fenestra": "^0.3.0"
   },
   "devDependencies": {
     "@gltf-transform/cli": "^4.5.1",
