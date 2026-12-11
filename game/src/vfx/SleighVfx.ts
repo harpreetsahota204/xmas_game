@@ -11,8 +11,8 @@ import { createSeededRandom } from '../utils/random';
  * | Runner spray | low arcing clumps kicked out behind both runners | blue shadow / snow white / — | continuous, ∝ speed × slide |
  * | Landing puff | flat radial ring of clumps + 3 billowing cloud balls | — | impact punch (0.05 s) → billow → settle |
  * | Wall burst | cone of clumps along the wall normal | — | punch → fall |
- * | Throw release | small comic starburst at Santa's hand + a puff of stars | gold / cream | anticipation flash (0.16 s) |
- * | Throw in flight | gold motes behind a gift, soot wisps behind coal | gold / soot | sustained trail, so the arc reads |
+ * | Throw release | small comic starburst at Santa's hand + a ring of stars (gift) or embers (coal) | gold / cream, soot / ember | anticipation flash (0.18 s) |
+ * | Throw in flight | gold motes behind a gift, dim sparks behind coal | gold / ember | sustained trail, so the arc reads |
  * | Gift delivered | comic starburst + ground shock ring + curled-ribbon / confetti fountain + rising stars, then falling glitter | ribbon red / holly green / gold | pop (0.3 s) → fountain → glitter settles (2.5 s) |
  * | Coal delivered | sooty starburst with ember core + soot shock ring + squat soot column + embers | soot / charcoal / ember | thump → rise → embers fall |
  * | Wrong delivery | small grey deflating poof | grey | poof → sag |
@@ -262,13 +262,15 @@ const BURST_EMBER = new THREE.Color(1.3, 0.38, 0.08);
 const GLITTER_GOLD = new THREE.Color(1.25, 0.92, 0.42);
 const GLITTER_PALE = new THREE.Color(1.15, 1.1, 1.0);
 const EMBER = new THREE.Color(1.25, 0.42, 0.1);
+/** Coal's in-flight sparks: under the bloom threshold, so the trail stays a line of sparks. */
+const EMBER_TRAIL = new THREE.Color(0.95, 0.34, 0.08);
 /** Shock ring colours (sRGB): kicked-up snow for gifts, soot for coal. */
 const RING_SNOW = 0xfff4e0;
 const RING_SOOT = 0x2b2522;
 /** Curled ribbon colours: the wrapping palette of the gift box (red, holly, gold). */
 const RIBBONS = [new THREE.Color(0xd22f2f), new THREE.Color(0x2f6b4a), new THREE.Color(0xe6b04a)];
 /** Starburst sizes (m, outer radius): the hand flash and the delivery impact. */
-const RELEASE_BURST_SIZE = 0.5;
+const RELEASE_BURST_SIZE = 0.36;
 const IMPACT_BURST_SIZE = 2.4;
 /** The impact burst is centred this far above the landing point (m), clear of kerbs and doorstep props. */
 const IMPACT_BURST_LIFT = 0.6;
@@ -359,7 +361,7 @@ export class SleighVfx {
   }
 
   /**
-   * Continuous effects (runner spray, glide stardust) and particle motion.
+   * Continuous effects (runner spray, glide stardust, throw trails) and particle motion.
    *
    * @param dt - Frame time (0 freezes for screenshots).
    * @param sleigh - Sleigh state this frame.
@@ -376,7 +378,7 @@ export class SleighVfx {
 
   /**
    * Throw release (anticipation): a small comic starburst at Santa's hand
-   * and a puff of stars (gift) or soot (coal) as the item leaves it.
+   * and a ring of stars (gift) or embers (coal) as the item leaves it.
    *
    * @param hand - Release point (world).
    * @param item - What was thrown.
@@ -390,7 +392,8 @@ export class SleighVfx {
       if (gift) {
         this.stars.spawn(hand.x, hand.y, hand.z, Math.cos(angle) * 1.6, 1 + this.random(), Math.sin(angle) * 1.6, 0.45, 0.12, GOLD, this.random);
       } else {
-        this.smoke.spawn(hand.x, hand.y, hand.z, Math.cos(angle) * 0.8, 0.6, Math.sin(angle) * 0.8, 0.5, 0.16, SOOT_LIGHT, this.random);
+        // Embers, not soot: billows this close to the camera read as big brown blobs.
+        this.glitter.spawn(hand.x, hand.y, hand.z, Math.cos(angle) * 1.8, 1 + this.random(), Math.sin(angle) * 1.8, 0.45, 0.06, EMBER, this.random);
       }
     }
   }
@@ -563,7 +566,7 @@ export class SleighVfx {
     this.bursts.spawn(scratchPosition.x, scratchPosition.y, scratchPosition.z, 0, 0, 0, life, size * 0.58, inner, this.random);
   }
 
-  /** Trails behind thrown items: gold motes behind gifts, soot wisps behind coal, so the arc reads. */
+  /** Trails behind thrown items: gold motes behind gifts, dim sparks behind coal, so the arc reads. */
   private emitThrowTrails(dt: number, thrown: VfxTrailSource): void {
     this.trailCarry += TRAIL_RATE * this.motionScale * dt;
     if (this.trailCarry < 1) return;
@@ -575,8 +578,10 @@ export class SleighVfx {
         const jz = (this.random() - 0.5) * 0.3;
         if (item === 'gift') {
           this.stars.spawn(position.x + jx, position.y, position.z + jz, 0, 0.3, 0, 0.55 + 0.2 * this.random(), 0.09 + 0.06 * this.random(), GOLD, this.random);
-        } else {
-          this.smoke.spawn(position.x + jx, position.y, position.z + jz, 0, 0.2, 0, 0.6, 0.14 + 0.06 * this.random(), this.random() < 0.5 ? SOOT : SOOT_LIGHT, this.random);
+        } else if (this.random() < 0.5) {
+          // Hot coal sheds a sparse line of dim sparks. Kept under the bloom threshold and away
+          // from soot billows: dense, either one clumps into a glowing ball or a string of blobs.
+          this.glitter.spawn(position.x + jx, position.y, position.z + jz, jx, -0.3, jz, 0.4 + 0.2 * this.random(), 0.04 + 0.03 * this.random(), EMBER_TRAIL, this.random);
         }
       }
     });
