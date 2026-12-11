@@ -45,9 +45,8 @@ import { createWreathFarGeometry, createWreathGeometry } from './WreathModel';
 // Tuning
 // =============================================================================
 
-/** Bulb pitch along a string (m): classic C9 strings are 30–60 cm. Mobile spaces them wider. */
-const BULB_SPACING = 0.5;
-const MOBILE_BULB_SPACING = 0.8;
+/** Mobile spaces bulbs this much wider than each string's pitch (fewer points, same strings). */
+const MOBILE_PITCH_SCALE = 1.6;
 /** Hanging bulbs sit this many radii below the wire (socket on the wire); clip-on bulbs stand above it. */
 const BULB_HANG = 0.85;
 /** Bulbs are drawn out to this distance (m, × viewScale): the fog is nearly opaque by 650 m. */
@@ -71,11 +70,15 @@ const HALO_STRENGTH = 0.65;
  * less than this in front of it, which at 0.6 m is never noticeable.
  */
 const SPRITE_PULL = 0.6;
-/** Halos fade out with distance (m), ahead of the fog's far end, and in near the camera (small halos, so later than StreetDressing's). */
+/**
+ * Halos fade out with distance (m), ahead of the fog's far end, and in away
+ * from the camera (as StreetDressing): up close a bulb's own glass and the
+ * bloom carry it, and a row of near halos merges into a blurry tube.
+ */
 const HALO_FADE_NEAR = 200;
 const HALO_FADE_FAR = 640;
-const HALO_NEAR_HIDE = 1;
-const HALO_NEAR_SHOW = 6;
+const HALO_NEAR_HIDE = 3;
+const HALO_NEAR_SHOW = 16;
 
 /**
  * Bulb colours (linear, > 1 so they bloom): StreetDressing's festoon palette
@@ -173,9 +176,9 @@ export class BuildingLights {
     const plan = planBuildingLights(map, { skip });
     this.wreaths = plan.wreaths;
 
-    const spacing = viewScale < 1 ? MOBILE_BULB_SPACING : BULB_SPACING;
+    const pitchScale = viewScale < 1 ? MOBILE_PITCH_SCALE : 1;
     this.bulbMaterial = createBulbMaterial(this.time, BULB_VIEW_DISTANCE * viewScale);
-    const bulbGeometry = buildBulbGeometry(plan.strands, plan.wreaths, spacing);
+    const bulbGeometry = buildBulbGeometry(plan.strands, plan.wreaths, pitchScale);
     this.bulbs = new THREE.Points(bulbGeometry, this.bulbMaterial);
     this.bulbs.name = 'BuildingBulbs';
     // Map-wide cloud: the vertex shader does the distance culling.
@@ -360,7 +363,7 @@ function wreathMatrix(wreath: WreathSpot, out: THREE.Matrix4): THREE.Matrix4 {
  * point cloud: `position`, `color` (linear HDR) and `aBulb` = (radius m,
  * twinkle phase 0..1, mode, tip-up flag).
  */
-function buildBulbGeometry(strands: readonly LightStrand[], wreaths: readonly WreathSpot[], spacing: number): THREE.BufferGeometry {
+function buildBulbGeometry(strands: readonly LightStrand[], wreaths: readonly WreathSpot[], pitchScale: number): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
   const bulbs: number[] = [];
@@ -371,7 +374,7 @@ function buildBulbGeometry(strands: readonly LightStrand[], wreaths: readonly Wr
     const hang = strand.size * BULB_HANG * (strand.tipUp ? 1 : -1);
     const mode = strand.chase ? MODE_CHASE : MODE_TWINKLE;
     let n = strand.phase;
-    strandBulbParams(strand, spacing).forEach((ts, span) => {
+    strandBulbParams(strand, pitchScale).forEach((ts, span) => {
       for (const t of ts) {
         strandPoint(strand, span, t, point);
         positions.push(point[0], point[1] + hang, point[2]);

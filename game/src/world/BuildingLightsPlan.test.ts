@@ -15,7 +15,7 @@ import {
 } from './BuildingLightsPlan';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
-import { pointInPolygon } from './MapSpatial';
+import { pointInPolygon, PolygonIndex } from './MapSpatial';
 
 const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
 
@@ -110,6 +110,7 @@ describe('strand sampling', () => {
     chase: false,
     size: 0.13,
     tipUp: false,
+    pitch: 0.5,
   };
 
   it('hangs scallops below the chord with the full sag at mid-span', () => {
@@ -120,7 +121,7 @@ describe('strand sampling', () => {
   });
 
   it('pitches bulbs evenly and never on a clip', () => {
-    const params = strandBulbParams(strand, 0.5);
+    const params = strandBulbParams(strand);
     expect(params).toHaveLength(2);
     for (const ts of params) {
       expect(ts.length).toBe(4);
@@ -151,21 +152,29 @@ describe('planBuildingLights', () => {
   });
 
   it('keeps everything outside building footprints, on plausible heights', () => {
-    const footprints = map.buildings.map((building) => building.footprint);
-    const inside = (x: number, z: number): boolean => footprints.some((ring) => pointInPolygon(x, z, ring));
-    for (const wreath of plan.wreaths.filter((_, i) => i % 7 === 0)) {
+    const footprints = new PolygonIndex(map.buildings.map((building) => building.footprint), 64, 0);
+    for (const wreath of plan.wreaths) {
       // A point just in front of the wreath is in the open.
-      expect(inside(wreath.x + Math.sin(wreath.yaw) * 0.3, wreath.z + Math.cos(wreath.yaw) * 0.3)).toBe(false);
+      expect(footprints.blocked(wreath.x + Math.sin(wreath.yaw) * 0.3, wreath.z + Math.cos(wreath.yaw) * 0.3, 0)).toBe(false);
       expect(wreath.y).toBeGreaterThan(wreath.radius);
       expect(wreath.radius).toBeGreaterThan(0.3);
       expect(wreath.radius).toBeLessThan(0.5);
     }
-    for (const strand of plan.strands.filter((_, i) => i % 5 === 0)) {
+    for (const strand of plan.strands) {
+      expect(strand.sags).toHaveLength(strand.anchors.length - 1);
       for (const [x, y, z] of strand.anchors) {
-        expect(inside(x, z)).toBe(false);
+        expect(footprints.blocked(x, z, 0)).toBe(false);
         expect(y).toBeGreaterThan(2.5);
       }
     }
+  });
+
+  it('mixes string kinds: shopfront swags, rooflines, eaves and window outlines', () => {
+    const pitches = new Set(plan.strands.map((strand) => strand.pitch));
+    expect(pitches.size).toBeGreaterThanOrEqual(3);
+    expect(plan.strands.some((strand) => strand.tipUp && strand.sags.every((sag) => sag === 0))).toBe(true);
+    expect(plan.strands.some((strand) => strand.chase)).toBe(true);
+    expect(new Set(plan.strands.map((strand) => strand.palette)).size).toBe(3);
   });
 
   it('never decorates skipped buildings', () => {

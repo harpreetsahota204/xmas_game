@@ -55,6 +55,13 @@ const TALL_BUILDING = 24;
 const ROOFLINE_MAX_HEIGHT = 60;
 /** Share of shopfront bulb strings that chase (marquee style) instead of twinkling. */
 const CHASE_SHARE = 0.2;
+/**
+ * Share of lit buildings (with upper floors, and no wreath row) that outline
+ * a storey's windows in bulbs, every window or every other bay.
+ */
+const WINDOW_FRAME_SHARE = 0.3;
+/** A roofline needs this much wall (m) above the shopfront string, or the two strings stack. */
+const ROOFLINE_MIN_ABOVE_SHOP = 2.5;
 
 /** Shop doors that get a wreath; shop windows (no door) that get one. */
 const DOOR_WREATH_SHARE = 0.75;
@@ -105,6 +112,18 @@ const EAVE_CLIP_SPACING = 1.0;
 const EAVE_SAG = 0.06;
 /** Strings stop this far (m) short of a run's corners. */
 const RUN_END_MARGIN = 0.2;
+/** Window-frame bulbs stand this far (m) outside the painted opening, clear of the sash frame. */
+const FRAME_MARGIN = 0.12;
+/**
+ * Bulb pitch (m) per string kind: C9 strings come at 30–60 cm; the eaves'
+ * clip-on bulbs a touch tighter, window outlines tighter still (mini C7s)
+ * so a 1 m opening still gets a clean rectangle of light.
+ */
+const STRING_PITCH = 0.5;
+const EAVE_PITCH = 0.45;
+const FRAME_PITCH = 0.3;
+/** Window-outline bulb radius (m): C7-sized, so the outline doesn't swamp the window. */
+const FRAME_BULB_SIZE = 0.09;
 /**
  * C9 bulb radius (m): StreetDressing's festoon bulbs (oversized vs a real
  * 3 cm C9 so they read at driving speed). Roofline bulbs grow with height so
@@ -142,6 +161,7 @@ const SALT = {
   litWreath: 0x51ac,
   roll: 0x51ad,
   houseWreath: 0x51ae,
+  windowFrames: 0x51af,
 } as const;
 
 // =============================================================================
@@ -167,6 +187,8 @@ export interface LightStrand {
   size: number;
   /** Bulbs stand up from gutter clips (true) or hang from the wire (false). */
   tipUp: boolean;
+  /** Bulb pitch along the string (m, before the mobile spacing scale). */
+  pitch: number;
 }
 
 /** One wreath on a façade. */
@@ -245,6 +267,8 @@ export interface FacadeLayout {
   /** Upper storeys and their (fitted) height. */
   upperFloors: number;
   storey: number;
+  /** Window-head dice: arch shape (warehouses) / arched top floor (commercial). */
+  archRoll: number;
   /** Ghost-sign dice (painted over the top storey of some warehouses). */
   ghostRoll: number;
   /** Awning dice: awning when < the façade tuning's awningFraction, else a sign board. */
@@ -265,7 +289,7 @@ export function facadeLayout(height: number, seed: number, style: FacadeStyle): 
   const s32 = f32(seed);
   const bH = f32(height);
   const roll = (k: number): number => facadeHash(f32(s32 * 1000), k);
-  const [r1, r2, r3, , r5, , r7, r8] = [1, 2, 3, 4, 5, 6, 7, 8].map(roll);
+  const [r1, r2, r3, r4, r5, , r7, r8] = [1, 2, 3, 4, 5, 6, 7, 8].map(roll);
   const isWare = style === FacadeStyle.Warehouse ? 1 : 0;
   const isComm = style === FacadeStyle.Commercial ? 1 : 0;
   const isHouse = style === FacadeStyle.House ? 1 : 0;
@@ -298,6 +322,7 @@ export function facadeLayout(height: number, seed: number, style: FacadeStyle): 
     groundHeight: groundH,
     upperFloors: nUp,
     storey,
+    archRoll: r4,
     ghostRoll: r5,
     awningRoll: r7,
   };
@@ -330,6 +355,27 @@ export function runCells(layout: FacadeLayout, runLength: number): RunCells {
   const winFrac = (isWare ? 0.64 : 0) + (isComm ? (group >= 1.5 ? 0.6 : 0.42) : 0) + (isHouse ? 0.28 : 0);
   const windowHalfWidth = THREE.MathUtils.clamp((width * winFrac - (group - 1) * mull) / (2 * group), 0.45, isHouse ? 0.6 : 0.85);
   return { count, width, group, windowHalfWidth, pitch: 2 * windowHalfWidth + mull };
+}
+
+/** Window sill and head heights (m above the storey's floor), as painted (shader: ys / yTop). */
+export function windowSpan(layout: FacadeLayout): [number, number] {
+  const house = layout.style === FacadeStyle.House;
+  return [layout.storey * (house ? 0.3 : 0.24), layout.storey * (house ? 0.76 : 0.84)];
+}
+
+/**
+ * Arch rise (m) of the windows on upper storey `floor` (shader: rise):
+ * warehouses 45 % segmental, 35 % round, 20 % flat; commercial blocks round
+ * their top floor 35 % of the time.
+ */
+export function windowArchRise(layout: FacadeLayout, cells: RunCells, floor: number): number {
+  const hw = cells.windowHalfWidth;
+  const r4 = layout.archRoll;
+  let rise = 0;
+  if (layout.style === FacadeStyle.Warehouse) rise = r4 < 0.45 ? 0.38 * hw : r4 < 0.8 ? hw : 0;
+  else if (layout.style === FacadeStyle.Commercial && floor >= layout.upperFloors - 1 && r4 <= 0.35) rise = hw;
+  const [sill, head] = windowSpan(layout);
+  return Math.min(rise, (head - sill) * 0.4);
 }
 
 /** Storefront glass top (m) for a shop storey of `groundHeight` (shader: gTop). */
@@ -501,10 +547,13 @@ function decorateBuilding(building: BuildingRecord, index: number, context: Plan
     lights &&
     style !== FacadeStyle.House &&
     layout.height <= ROOFLINE_MAX_HEIGHT &&
+    layout.height - layout.groundHeight >= ROOFLINE_MIN_ABOVE_SHOP &&
     hash01(index, 0, SALT.roofline) < (layout.height > TALL_BUILDING ? ROOFLINE_SHARE_TALL : ROOFLINE_SHARE_LOW);
   const eaves = lights && style === FacadeStyle.House;
   const windowRow = wreaths && style !== FacadeStyle.House && layout.upperFloors >= 1 && hash01(index, 0, SALT.windowRow) < WINDOW_ROW_SHARE;
   const rowEveryOther = hash01(index, 0, SALT.rowPattern) < 0.5;
+  const windowFrames =
+    lights && !windowRow && style !== FacadeStyle.House && layout.upperFloors >= 1 && hash01(index, 0, SALT.windowFrames) < WINDOW_FRAME_SHARE;
   const chase = hash01(index, 0, SALT.chase) < CHASE_SHARE;
 
   facadeRuns(building.footprint).forEach((run, runIndex) => {
@@ -518,11 +567,16 @@ function decorateBuilding(building: BuildingRecord, index: number, context: Plan
     if (roofline) {
       const y = layout.height - ROOF_DROP;
       const size = Math.min(BULB_SIZE_MAX, BULB_SIZE + Math.max(0, layout.height - 8) * BULB_SIZE_PER_METRE_UP);
-      plan.strands.push(...clipStrand(run, y, ROOF_CLIP_SPACING, ROOF_MAX_SAG, context, { palette: roofPalette, phase, chase: false, size, tipUp: false }));
+      plan.strands.push(...clipStrand(run, y, ROOF_CLIP_SPACING, ROOF_MAX_SAG, context, { palette: roofPalette, phase, chase: false, size, tipUp: false, pitch: STRING_PITCH }));
     }
     if (eaves) {
       const y = layout.height - layout.corniceDepth + 0.04;
-      plan.strands.push(...clipStrand(run, y, EAVE_CLIP_SPACING, EAVE_SAG, context, { palette, phase, chase: false, size: BULB_SIZE * 0.92, tipUp: true }));
+      const style: StrandStyle = { palette, phase, chase: false, size: BULB_SIZE * 0.92, tipUp: true, pitch: EAVE_PITCH };
+      plan.strands.push(...clipStrand(run, y, EAVE_CLIP_SPACING, EAVE_SAG, context, style));
+    }
+    if (windowFrames && cells.count > 0) {
+      const style: StrandStyle = { palette: roofPalette, phase, chase: false, size: FRAME_BULB_SIZE, tipUp: true, pitch: FRAME_PITCH };
+      plan.strands.push(...windowFrameStrands(run, cells, layout, rowEveryOther, context, style));
     }
     if (wreaths) {
       const spots: WreathSpot[] = [];
@@ -570,28 +624,32 @@ function facesStreet(run: FacadeRun, context: PlanContext): boolean {
   return facing >= FACING_MIN_SHARE * samples;
 }
 
-/** True if the spot `BLOCK_PROBE` m in front of the wall at `u` is inside a building. */
+/**
+ * True if the wall at `u` has a building in front of it: probed at the
+ * string's own stand-off (overlapping OSM footprints) and `BLOCK_PROBE` out
+ * (a neighbour built against the wall).
+ */
 function blockedAt(run: FacadeRun, u: number, context: PlanContext): boolean {
-  const [x, z] = runPoint(run, u, BLOCK_PROBE);
-  return context.buildings.blocked(x, z, 0);
+  for (const offset of [STRING_OFFSET, BLOCK_PROBE]) {
+    const [x, z] = runPoint(run, u, offset);
+    if (context.buildings.blocked(x, z, 0)) return true;
+  }
+  return false;
 }
 
 /** Style fields shared by every strand of one call. */
-type StrandStyle = Pick<LightStrand, 'palette' | 'phase' | 'chase' | 'size' | 'tipUp'>;
+type StrandStyle = Pick<LightStrand, 'palette' | 'phase' | 'chase' | 'size' | 'tipUp' | 'pitch'>;
 
 /**
- * Turns anchor positions along a run into strands, breaking the string at
- * anchors that sit against another building.
+ * Turns wall anchors `[u, y]` (m along the run, m above ground) into strands,
+ * breaking the string at anchors that sit against another building.
  *
- * @param us - Anchor positions (m along the run), ascending.
- * @param y - Anchor height (m).
  * @param sagFor - Sag (m) for a span of the given length.
  */
-function strandsFromAnchors(run: FacadeRun, us: number[], y: number, sagFor: (span: number) => number, context: PlanContext, style: StrandStyle): LightStrand[] {
+function strandsFromAnchors(run: FacadeRun, anchors: [number, number][], sagFor: (span: number) => number, context: PlanContext, style: StrandStyle): LightStrand[] {
   const strands: LightStrand[] = [];
   let current: LightStrand | null = null;
-  let lastU = 0;
-  for (const u of us) {
+  for (const [u, y] of anchors) {
     if (blockedAt(run, u, context)) {
       current = null;
       continue;
@@ -601,10 +659,10 @@ function strandsFromAnchors(run: FacadeRun, us: number[], y: number, sagFor: (sp
       current = { ...style, anchors: [], sags: [] };
       strands.push(current);
     } else {
-      current.sags.push(sagFor(u - lastU));
+      const [px, py, pz] = current.anchors[current.anchors.length - 1];
+      current.sags.push(sagFor(Math.hypot(x - px, y - py, z - pz)));
     }
     current.anchors.push([x, y, z]);
-    lastU = u;
   }
   return strands.filter((strand) => strand.anchors.length >= 2);
 }
@@ -621,7 +679,9 @@ function shopBandStrand(run: FacadeRun, cells: RunCells, layout: FacadeLayout, c
     us.push(THREE.MathUtils.clamp((k * cells.width) / split, RUN_END_MARGIN, run.length - RUN_END_MARGIN));
   }
   const sagFor = (span: number): number => Math.min(SHOP_MAX_SAG, SAG_PER_METRE * span);
-  return strandsFromAnchors(run, us, layout.groundHeight + SHOP_BAND_RAISE, sagFor, context, { palette, phase, chase, size: BULB_SIZE, tipUp: false });
+  const y = layout.groundHeight + SHOP_BAND_RAISE;
+  const style: StrandStyle = { palette, phase, chase, size: BULB_SIZE, tipUp: false, pitch: STRING_PITCH };
+  return strandsFromAnchors(run, us.map((u) => [u, y]), sagFor, context, style);
 }
 
 /**
@@ -638,7 +698,7 @@ function clipStrand(run: FacadeRun, y: number, spacing: number, maxSag: number, 
   for (let i = 1; i < run.along.length - 1; i++) us.add(run.along[i]);
   const sorted = [...us].sort((a, b) => a - b).filter((u, i, all) => i === 0 || u - all[i - 1] > 0.3);
   const sagFor = (span: number): number => Math.min(maxSag, SAG_PER_METRE * span);
-  return strandsFromAnchors(run, sorted, y, sagFor, context, style);
+  return strandsFromAnchors(run, sorted.map((u) => [u, y]), sagFor, context, style);
 }
 
 /** A wreath on the wall at `u`, `y`, unless another building stands there. */
@@ -680,9 +740,7 @@ function windowOffsets(cells: RunCells): number[] {
  * or every other bay), centred a little above the sash's meeting rail.
  */
 function windowRowWreaths(run: FacadeRun, cells: RunCells, layout: FacadeLayout, everyOther: boolean, context: PlanContext, out: WreathSpot[]): void {
-  const storey = layout.storey;
-  const sill = storey * 0.24;
-  const head = storey * 0.84;
+  const [sill, head] = windowSpan(layout);
   const y = layout.groundHeight + sill + (head - sill) * 0.56;
   const radius = THREE.MathUtils.clamp(cells.windowHalfWidth * 0.82, WINDOW_WREATH_MIN, WINDOW_WREATH_MAX);
   for (let cell = 0; cell < cells.count; cell++) {
@@ -694,10 +752,48 @@ function windowRowWreaths(run: FacadeRun, cells: RunCells, layout: FacadeLayout,
   }
 }
 
+/**
+ * Bulbs outlining the first upper storey's windows (every window, or every
+ * other bay): a taut rectangle just outside each painted opening, its head
+ * following the window's arch where it has one.
+ */
+function windowFrameStrands(run: FacadeRun, cells: RunCells, layout: FacadeLayout, everyOther: boolean, context: PlanContext, style: StrandStyle): LightStrand[] {
+  const [sill, head] = windowSpan(layout);
+  const bottom = layout.groundHeight + sill - FRAME_MARGIN;
+  const rise = windowArchRise(layout, cells, 0);
+  const spring = layout.groundHeight + head - rise;
+  const half = cells.windowHalfWidth + FRAME_MARGIN;
+  const strands: LightStrand[] = [];
+  for (let cell = 0; cell < cells.count; cell++) {
+    if (everyOther && cell % 2 === 1) continue;
+    for (const offset of windowOffsets(cells)) {
+      const u = (cell + 0.5) * cells.width + offset;
+      if (u - half < RUN_END_MARGIN || u + half > run.length - RUN_END_MARGIN) continue;
+      const anchors: [number, number][] = [[u - half, bottom], [u - half, spring]];
+      if (rise > 0.01) {
+        // Circular arch through both springing points with the painted rise (+ margin).
+        const r = rise + FRAME_MARGIN;
+        const radius = (half * half + r * r) / (2 * r);
+        const centre = spring + r - radius;
+        const sweep = Math.asin(Math.min(1, half / radius));
+        for (let k = 1; k < 6; k++) {
+          const angle = -sweep + (2 * sweep * k) / 6;
+          anchors.push([u + Math.sin(angle) * radius, centre + Math.cos(angle) * radius]);
+        }
+      } else {
+        anchors[1][1] += FRAME_MARGIN;
+      }
+      anchors.push([u + half, anchors[1][1]], [u + half, bottom], [u - half, bottom]);
+      strands.push(...strandsFromAnchors(run, anchors, () => 0, context, style));
+    }
+  }
+  return strands;
+}
+
 /** One wreath in a house's ground-floor window nearest the middle of the wall. */
 function houseWreath(run: FacadeRun, cells: RunCells, layout: FacadeLayout, context: PlanContext, out: WreathSpot[]): void {
-  const storey = layout.storey;
-  const y = storey * 0.3 + storey * (0.76 - 0.3) * 0.55;
+  const [sill, head] = windowSpan(layout);
+  const y = sill + (head - sill) * 0.55;
   const cell = Math.floor(cells.count / 2);
   const radius = THREE.MathUtils.clamp(cells.windowHalfWidth * 0.8, WINDOW_WREATH_MIN, 0.4);
   const spot = wreathAt(run, (cell + 0.5) * cells.width, y, radius, context);
@@ -722,10 +818,12 @@ export function strandPoint(strand: LightStrand, span: number, t: number, out: [
 }
 
 /**
- * Bulb parameters along a strand at roughly `spacing` metres: per span, the
- * `t` values of its bulbs (evenly pitched, none on the clips).
+ * Bulb parameters along a strand at roughly its pitch × `pitchScale`
+ * metres: per span, the `t` values of its bulbs (evenly pitched, none on
+ * the clips).
  */
-export function strandBulbParams(strand: LightStrand, spacing: number): number[][] {
+export function strandBulbParams(strand: LightStrand, pitchScale = 1): number[][] {
+  const spacing = strand.pitch * pitchScale;
   const params: number[][] = [];
   for (let span = 0; span < strand.sags.length; span++) {
     const [ax, ay, az] = strand.anchors[span];
