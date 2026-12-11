@@ -1,5 +1,9 @@
 {
-  "$comment": "Back atlas for the interior-mapped shop windows (src/world/ShopWindows.ts, three-fenestra). Baked in-engine (no image generation): scripts/bake-shop-interiors.mjs renders the sixteen authored rooms of src/tools/shopBake/rooms.ts through the game's toon materials and cartoon-noir pipeline into assets/.cache/shops/sheet.png (gitignored), then scripts/build-shop-atlas.mjs packs public/textures/shops/shop-interiors-{2048,1024}.webp. Cells are read row by row from the top left, framed to three-fenestra's room box (back wall at 66% of the cell).",
-  "grid": [4, 4],
-  "cellInset": 0
+  "$comment": "Back atlas for the interior-mapped shop windows (src/world/ShopWindows.ts, three-fenestra). Baked in-engine (no image generation): scripts/bake-shop-interiors.mjs renders the twenty authored rooms of src/tools/shopBake/rooms.ts (sixteen shops, then the Academy Optical clinic's four rooms, which only the clinic storefronts show) through the game's toon materials and cartoon-noir pipeline into assets/.cache/shops/sheet.png (gitignored), then scripts/build-shop-atlas.mjs packs the atlases below into public/textures/shops/<file>-{2048,1024}.webp. The clinic rooms get an atlas of their own, not reserved cells: three-fenestra's GPU hash can round across a cell boundary. Cells are read row by row from the top left, framed to three-fenestra's room box (back wall at 66% of the cell).",
+  "grid": [4, 5],
+  "cellInset": 0,
+  "atlases": [
+    { "file": "shop-interiors", "first": 0, "count": 16, "columns": 4 },
+    { "file": "optical-interiors", "first": 16, "count": 4, "columns": 4 }
+  ]
 }

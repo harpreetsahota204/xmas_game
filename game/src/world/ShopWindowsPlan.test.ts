@@ -56,11 +56,11 @@ describe('pickWindowId', () => {
 describe('planShopWindows', () => {
   it('finds shop windows on hundreds of storefront blocks', () => {
     expect(panes.length).toBeGreaterThan(1000);
-    expect(new Set(panes.map((pane) => pane.id[0])).size).toBeGreaterThan(200);
+    expect(new Set(panes.map((pane) => pane.building)).size).toBeGreaterThan(200);
   });
 
   it('only glazes storefront blocks, never landmarks', () => {
-    for (const building of new Set(panes.map((pane) => pane.id[0]))) {
+    for (const building of new Set(panes.map((pane) => pane.building))) {
       expect(skip.has(building)).toBe(false);
       const record = map.buildings[building];
       const seed = buildingSeed(building);
@@ -72,7 +72,7 @@ describe('planShopWindows', () => {
 
   it('lays every pane flat on its own wall, inside the storefront storey', () => {
     for (const pane of panes) {
-      const footprint = map.buildings[pane.id[0]].footprint;
+      const footprint = map.buildings[pane.building].footprint;
       // Both ends of the pane sit just off the wall, not floating or buried.
       const along = [Math.cos(pane.yaw), -Math.sin(pane.yaw)];
       for (const side of [-0.5, 0.5]) {
@@ -83,14 +83,14 @@ describe('planShopWindows', () => {
       expect(pane.width).toBeGreaterThanOrEqual(0.5);
       expect(pane.width).toBeLessThanOrEqual(3.2 + 1e-6);
       expect(pane.y - pane.height / 2).toBeCloseTo(0.55, 5);
-      expect(pane.y + pane.height / 2).toBeLessThan(map.buildings[pane.id[0]].height);
+      expect(pane.y + pane.height / 2).toBeLessThan(map.buildings[pane.building].height);
     }
   });
 
   it('never overlaps two panes', () => {
     const byWall = new Map<string, typeof panes>();
     for (const pane of panes) {
-      const key = `${pane.id[0]}:${pane.yaw.toFixed(3)}`;
+      const key = `${pane.building}:${pane.yaw.toFixed(3)}`;
       const list = byWall.get(key) ?? [];
       list.push(pane);
       byWall.set(key, list);
