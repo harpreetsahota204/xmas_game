@@ -265,6 +265,15 @@ export class Throwables {
     return this.landings;
   }
 
+  /**
+   * Visits each item still in the air (the VFX trail follows these).
+   *
+   * @param visit - Called with the item kind and its current centre (do not keep the vector).
+   */
+  forEachInFlight(visit: (item: ThrowItem, position: THREE.Vector3) => void): void {
+    for (const live of this.live) if (live.landedFor < 0) visit(live.item, live.mesh.position);
+  }
+
   /** Removes every live item (run reset). */
   clear(): void {
     for (const live of this.live) {
