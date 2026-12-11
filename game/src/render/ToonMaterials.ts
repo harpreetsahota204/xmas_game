@@ -98,12 +98,22 @@ export function capBrightness(material: THREE.Material, cap: number): void {
 }
 
 /**
+ * Marks a standard material that {@link toonifyScene} must leave alone: one
+ * whose look depends on PBR shading or its own shader patches (e.g. the
+ * interior-mapped shop windows, a MeshStandardMaterial subclass).
+ */
+export function keepStandardMaterial(material: THREE.MeshStandardMaterial): void {
+  material.userData.keepStandard = true;
+}
+
+/**
  * Replaces every `MeshStandardMaterial` under `root` with an equivalent
  * cel-shaded `MeshToonMaterial`.
  *
  * Shared materials stay shared (converted once, cached by uuid). Materials
- * that are already toon, shader-based (sky dome), or belong to points
- * (snow) are left alone. The replaced standard materials are disposed.
+ * that are already toon, shader-based (sky dome), belong to points (snow) or
+ * are marked with {@link keepStandardMaterial} are left alone. The replaced
+ * standard materials are disposed.
  *
  * @param root - Subtree to convert (usually the whole scene).
  */
@@ -114,7 +124,7 @@ export function toonifyScene(root: THREE.Object3D): void {
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     const swap = (material: THREE.Material): THREE.Material => {
-      if (!(material instanceof THREE.MeshStandardMaterial)) return material;
+      if (!(material instanceof THREE.MeshStandardMaterial) || material.userData.keepStandard) return material;
       const cached = converted.get(material.uuid);
       if (cached) return cached;
 
