@@ -60,16 +60,17 @@ const ROOM_DEPTH = 0.8;
 const BACK_SCALE = 0.66;
 
 /**
- * Interior light (linear multipliers on the pre-lit painting). Lit shops sit
- * warm and bright but keep their max channel under the bloom threshold
- * (1.05) for almost every pixel, so the room stays readable instead of
- * flaring; only the painting's lamp highlights tip over. 1930s shops are all
- * incandescent, so there is no cool tone. Closed shops keep a faint blue
+ * Interior light (linear multipliers on the pre-lit bake). The bake already
+ * carries its lamps' warmth, so lit shops only get a slight incandescent
+ * tint and a per-shop dimmer; the max channel stays under the bloom
+ * threshold (1.05) for almost every pixel, so the room stays readable
+ * instead of flaring and only the baked lamp cores tip over. 1930s shops are
+ * all incandescent, so there is no cool tone. Closed shops keep a faint blue
  * street-light read of their silhouettes.
  */
-const LIT_TONE = new THREE.Color(1.0, 0.86, 0.66);
-const LIT_BRIGHT_MIN = 0.82;
-const LIT_BRIGHT_RANGE = 0.22;
+const LIT_TONE = new THREE.Color(1.0, 0.94, 0.84);
+const LIT_BRIGHT_MIN = 0.72;
+const LIT_BRIGHT_RANGE = 0.2;
 const DARK_TONE = new THREE.Color(0.07, 0.08, 0.12);
 /** Plate-glass sheen at grazing angles (cool sky reflection), kept faint for the night. */
 const GLASS_FRESNEL = 0.22;
