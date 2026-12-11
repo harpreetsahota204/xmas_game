@@ -6,11 +6,12 @@ import { hash01, PointIndex, PolygonIndex, polygonArea, RoadSurfaceIndex } from 
  * Chooses which OSM buildings become real `elf-cottage` houses instead of
  * extruded blocks, and how each cottage sits on its lot.
  *
- * Used twice with the same inputs (so both agree, deterministically):
+ * Computed once by WorldBuilder and shared, so every consumer agrees:
  * WorldBuilder drops the chosen footprints from the merged building mesh,
- * StreetDressing instances a cottage on each, and the Game registers each
- * site's {@link HouseSite.collider} with Rapier so the sleigh still bounces
- * off the house.
+ * StreetDressing instances a cottage on each, DeliveryRoute picks delivery
+ * houses from them, and the Game registers each site's
+ * {@link HouseSite.collider} with Rapier so the sleigh still bounces off the
+ * house.
  *
  * Rules (real-world reasoning in the constants below):
  * - **Type**: explicit house tags (house, detached, bungalow, …), or the
@@ -319,8 +320,9 @@ export function findInfillSites(map: GameMap, frame: HouseModelFrame, existing: 
       for (; next <= travelled + length; next += INFILL_SPACING, station++) {
         const along = next - travelled;
         for (const side of [1, -1]) {
-          if (hash01(roadId, station * 2 + (side > 0 ? 0 : 1), 211) > INFILL_ACCEPT) continue;
-          const scale = INFILL_SCALE_MIN + hash01(roadId, station * 2 + (side > 0 ? 0 : 1), 212) * (INFILL_SCALE_MAX - INFILL_SCALE_MIN);
+          const slot = station * 2 + (side > 0 ? 0 : 1);
+          if (hash01(roadId, slot, 211) > INFILL_ACCEPT) continue;
+          const scale = INFILL_SCALE_MIN + hash01(roadId, slot, 212) * (INFILL_SCALE_MAX - INFILL_SCALE_MIN);
           const halfX = (frame.width / 2) * scale;
           const halfZ = (frame.depth / 2) * scale;
           // Away from the street: n = left normal × side; the front door faces back along -n.
@@ -374,9 +376,11 @@ function infillClear(
 ): boolean {
   const rightX = frontZ;
   const rightZ = -frontX;
+  const reachX = halfX + 0.5;
+  const reachZ = halfZ + 0.5;
   for (const [sx, sz] of INFILL_PROBES) {
-    const px = x + rightX * (halfX + 0.5) * sx + frontX * (halfZ + 0.5) * sz;
-    const pz = z + rightZ * (halfX + 0.5) * sx + frontZ * (halfZ + 0.5) * sz;
+    const px = x + rightX * reachX * sx + frontX * reachZ * sz;
+    const pz = z + rightZ * reachX * sx + frontZ * reachZ * sz;
     if (roads.surfaceDistance(px, pz) < INFILL_ROAD_GAP) return false;
     if (buildings.blocked(px, pz, INFILL_BUILDING_GAP)) return false;
     if (parks.blocked(px, pz, 0) || water.blocked(px, pz, INFILL_WATER_GAP)) return false;

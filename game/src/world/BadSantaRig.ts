@@ -32,8 +32,9 @@ const MAX_LEAN = 0.32;
 
 export class BadSantaRig {
   readonly group = new THREE.Group();
-  private readonly ownMaterials: THREE.Material[] = [];
-  private readonly ownGeometries: THREE.BufferGeometry[] = [];
+  /** The eyes are the only geometry/material this rig creates (and frees). */
+  private readonly eyeGeometry = new THREE.SphereGeometry(EYE_RADIUS, 8, 6);
+  private readonly eyeMaterial = new THREE.MeshBasicMaterial({ color: EYE_COLOR });
   private clock = 0;
   private lean = 0;
 
@@ -64,12 +65,8 @@ export class BadSantaRig {
       place(mesh, sledFrame, false);
     }
     // Eyes: two tiny unlit red spheres just in front of the face.
-    const eyeGeometry = new THREE.SphereGeometry(EYE_RADIUS, 8, 6);
-    const eyeMaterial = new THREE.MeshBasicMaterial({ color: EYE_COLOR });
-    this.ownGeometries.push(eyeGeometry);
-    this.ownMaterials.push(eyeMaterial);
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+      const eye = new THREE.Mesh(this.eyeGeometry, this.eyeMaterial);
       eye.name = 'bad-santa-eye';
       const at = faceSurface(santa, side * EYE_APART).applyMatrix4(riderFrame);
       place(eye, new THREE.Matrix4().makeTranslation(at.x, at.y, at.z), false);
@@ -100,8 +97,8 @@ export class BadSantaRig {
 
   /** Frees the eyes (the body and sled belong to the kit owner). */
   dispose(): void {
-    for (const geometry of this.ownGeometries) geometry.dispose();
-    for (const material of this.ownMaterials) material.dispose();
+    this.eyeGeometry.dispose();
+    this.eyeMaterial.dispose();
   }
 }
 

@@ -228,6 +228,9 @@ interface StaticEntry {
   bounds: THREE.Box3;
 }
 
+/** Air drag on thrown items (1/s); Throwables compensates for it when it aims. */
+export const DYNAMIC_BALL_LINEAR_DAMPING = 0.05;
+
 /**
  * Static collision world (Rapier) for sphere sweeps and push-out queries,
  * plus a fixed-step simulation of the thrown gifts/coal (dynamic balls).
@@ -235,9 +238,6 @@ interface StaticEntry {
  * Create with {@link PhysicsWorld.create}; feed it the merged building
  * geometry with {@link PhysicsWorld.addStaticMesh}.
  */
-/** Air drag on thrown items (1/s); Throwables compensates for it when it aims. */
-export const DYNAMIC_BALL_LINEAR_DAMPING = 0.05;
-
 export class PhysicsWorld {
   /** The Rapier world: owns the static colliders and (from M2) dynamic bodies. */
   private readonly world: RAPIER.World;

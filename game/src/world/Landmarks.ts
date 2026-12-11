@@ -1964,7 +1964,7 @@ function createBulbMaterial(time: { value: number }): THREE.MeshBasicMaterial {
   return material;
 }
 
-/** Fits `text` into `maxWidth` by shrinking the font size. */
+/** Fits `text` into `maxWidth` by shrinking the font size (`weight`: optional CSS font weight, e.g. 'bold'). */
 function fitFont(ctx: CanvasRenderingContext2D, text: string, family: string, size: number, maxWidth: number, weight = ''): void {
   let px = size;
   ctx.font = `${weight} ${px}px ${family}`;

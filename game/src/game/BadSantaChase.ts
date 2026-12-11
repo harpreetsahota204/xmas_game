@@ -149,7 +149,8 @@ export class BadSantaChase {
 
   /**
    * The sleigh touched down after `airtime` s in the air. Starts a chase
-   * (spawning 60–90 m behind it) when allowed.
+   * (spawning `spawnMin`–`spawnMax` m behind it, clear of obstacles) when
+   * allowed.
    *
    * @param heading - Sleigh heading (rad; forward = (sin h, -cos h)).
    * @returns True if a chase started.

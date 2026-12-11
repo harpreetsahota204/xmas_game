@@ -30,9 +30,10 @@ export interface DoorstepKidsOptions {
 }
 
 /** 10 slots (DeliveryRoute's default count); a 1.2 m kid is a few pixels past 150 m. */
+export const DEFAULT_DOORSTEP_KIDS_OPTIONS: DoorstepKidsOptions = { count: 10, viewDistance: 150 };
+
 /** Rest-pose bounding sphere padding for frustum culling (limbs swing out when running and hopping). */
 const BOUNDS_PAD = 1.6;
-export const DEFAULT_DOORSTEP_KIDS_OPTIONS: DoorstepKidsOptions = { count: 10, viewDistance: 150 };
 
 /** Sideways offset (m) from the doorstep target, so the kid stands beside the door, not in the landing spot. */
 const SIDE_OFFSET = 1.1;
@@ -191,6 +192,7 @@ export class DoorstepKids {
     }
   }
 
+  /** Switches a kid to `state`: restarts its clock, sets up the walk/run clips and puts it back on the doorstep. */
   private enter(kid: Kid, state: KidState): void {
     kid.state = state;
     kid.time = 0;
@@ -198,7 +200,7 @@ export class DoorstepKids {
     if (kid.walk) {
       kid.walk.enabled = !running;
       kid.walk.play();
-      kid.walk.paused = true; // held frame, posed explicitly in pose()
+      kid.walk.paused = true; // held mid-stride frame; pose() moves the root around it
       kid.walk.time = WAIT_POSE_TIME;
     }
     if (kid.run) {
@@ -212,6 +214,7 @@ export class DoorstepKids {
     kid.mixer.update(0);
   }
 
+  /** Moves a visible kid's root for its current state and advances its mixer. */
   private pose(kid: Kid, delta: number): void {
     const t = kid.time;
     const root = kid.root;
@@ -238,7 +241,7 @@ export class DoorstepKids {
           // Two hops facing the street.
           const h = (t - RUN_OUT_SECONDS - RUN_BACK_SECONDS) / HOP_SECONDS;
           hop = CELEBRATE_HOP * Math.abs(Math.sin(Math.PI * 2 * h));
-          if (kid.run && kid.run.enabled) {
+          if (kid.run?.enabled) {
             kid.run.stop();
             kid.run.enabled = false;
             if (kid.walk) kid.walk.enabled = true;

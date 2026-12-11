@@ -21,9 +21,6 @@ import { createSeededRandom } from '../utils/random';
 import { SleighVfx } from '../vfx/SleighVfx';
 import { DeliveryRoute, type DeliveryHouse } from '../world/DeliveryRoute';
 import { GUIDE_LIGHTS_ENABLED, GuideLights, MOBILE_GUIDE_LIGHTS_TUNING } from '../world/GuideLights';
-import { RunState, type ThrowItem } from './RunState';
-import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
-import { createChaseObstacles } from './ChaseObstacles';
 import { BadSantaRig } from '../world/BadSantaRig';
 import { DEFAULT_DOORSTEP_KIDS_OPTIONS, DoorstepKids } from '../world/DoorstepKids';
 import type { GameMap } from '../world/MapData';
@@ -31,11 +28,15 @@ import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
+import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
+import { createChaseObstacles } from './ChaseObstacles';
+import { RunState, type Household, type ThrowItem } from './RunState';
 
 declare global {
   interface Window {
     /** QA only: teleport the sleigh to (x, z) facing `heading` (rad, clockwise from north). */
     __THREE_GAME_TELEPORT__?: (x: number, z: number, heading: number) => void;
+    /** QA only: the shift's delivery list (targets, home boxes, delivered/locked flags). */
     __THREE_GAME_ROUTE__?: () => unknown;
     /** QA only: doorstep kids (see DoorstepKids.positions). */
     __THREE_GAME_KIDS__?: () => unknown;
@@ -80,17 +81,23 @@ const ANNOUNCE_COOLDOWN_SECONDS = 2;
 const BOUNCE_ANNOUNCE_SPEED = 9;
 /** Camera trauma per m/s of impact speed (a 25 m/s hit ≈ full shake). */
 const TRAUMA_PER_IMPACT_SPEED = 1 / 25;
+/** Mobile-tier multiplier on prop view distances and fog range. */
+const MOBILE_VIEW_SCALE = 0.55;
 /**
- * Mobile quality tier (touch-first or narrow screens): no moon shadows and a
- * 1.5 DPR cap. Every shadowed mesh is drawn up to 3x per frame (colour,
+ * Mobile quality tier (touch-first or narrow screens): no moon shadows, no
+ * bloom, shorter view distances and a 1.5 DPR cap. Every shadowed mesh is drawn up to 3x per frame (colour,
  * ink prepass, shadow map), so dropping shadows is the biggest triangle and
  * fill-rate lever for phones (canvas-inspector mobile budget: 300k tris).
  */
-/** Mobile-tier multiplier on prop view distances and fog range. */
-const MOBILE_VIEW_SCALE = 0.55;
 const MOBILE_TIER =
   window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(max-width: 760px)').matches;
+/** View-distance multiplier for this device (MOBILE_VIEW_SCALE on the mobile tier, else 1). */
+const VIEW_SCALE = MOBILE_TIER ? MOBILE_VIEW_SCALE : 1;
 
+/** The item a household should get: gifts for nice homes, coal for naughty ones. */
+function rightItemFor(household: Household): ThrowItem {
+  return household === 'nice' ? 'gift' : 'coal';
+}
 
 /**
  * Game shell: one delivery shift through real Winnipeg (M2).
@@ -98,16 +105,20 @@ const MOBILE_TIER =
  * Owns the scene, the update order, and the integration of: the world
  * (WorldBuilder + StreetDressing), the articulated vehicle (Sleigh),
  * static-world collision and thrown bodies (PhysicsWorld, Throwables),
- * the shift rules (RunState) and route (DeliveryRoute), stunts
- * (StuntTracker), VFX (SleighVfx), the chase camera, HUD + minimap,
- * audio, snowfall, and the deterministic test hooks the QA tooling uses.
+ * the shift rules (RunState) and route (DeliveryRoute + aim lock), the
+ * doorstep kids (DoorstepKids), Bad Santa's chase (BadSantaChase +
+ * BadSantaRig), stunts (StuntTracker), VFX (SleighVfx), the chase camera,
+ * HUD + minimap, audio, snowfall, and the deterministic test hooks the QA
+ * tooling uses.
  *
  * Flow: playing → (Esc) paused → playing; clock or cleared list → results
  * → (R / Enter / button) a new shift with a fresh seeded route.
  * Update order while playing: input intent → vehicle → throws → landing
- * tracking → wall collisions → ramp pads → stunts → physics step →
- * throw landings + run rules → moon follow → dressing → camera → snow,
- * VFX, beacons, minimap → audio → HUD → diagnostics → render.
+ * tracking (may summon Bad Santa) → wall collisions → prop hits → ramp
+ * pads → stunts → physics step → throw landings + run rules → moon follow
+ * → dressing → kids → Bad Santa → ground dressing → camera → snow, VFX,
+ * beacons, aim lock, guide lights, minimap → audio → HUD → diagnostics →
+ * render.
  */
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -238,18 +249,18 @@ export class Game {
 
     // World: static Winnipeg geometry + lights + ramp pads.
     // Small OSM houses become instanced cottages fitted to their lots.
-    this.world = buildWorld(map, props.houseFrame, { viewScale: MOBILE_TIER ? MOBILE_VIEW_SCALE : 1 });
+    this.world = buildWorld(map, props.houseFrame, { viewScale: VIEW_SCALE });
     this.scene.add(this.world.group);
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
     // Mobile pulls the fog in to match its shorter prop view distances, so
     // props fade into haze instead of popping.
-    this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, MOBILE_TIER ? FOG_FAR * MOBILE_VIEW_SCALE : FOG_FAR);
+    this.scene.fog = new THREE.Fog(FOG_COLOR, FOG_NEAR, FOG_FAR * VIEW_SCALE);
     this.spawn = map.meta.spawn;
     this.spawnHeading = map.meta.spawnHeading;
 
     // Street dressing: lamps, strung lights, drifts, park trees, set pieces.
     // Built before toonifyScene so its standard materials get cel-shaded.
-    this.dressing = new StreetDressing(map, props, MOBILE_TIER ? MOBILE_VIEW_SCALE : 1, this.world.houseSites);
+    this.dressing = new StreetDressing(map, props, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.dressing.group);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
@@ -259,7 +270,7 @@ export class Game {
     // Doorstep kids: one rig clone per route slot, all built now (cel-shaded with the scene below).
     this.kids = new DoorstepKids(props.kid, {
       count: this.route.houses.length,
-      viewDistance: DEFAULT_DOORSTEP_KIDS_OPTIONS.viewDistance * (MOBILE_TIER ? MOBILE_VIEW_SCALE : 1),
+      viewDistance: DEFAULT_DOORSTEP_KIDS_OPTIONS.viewDistance * VIEW_SCALE,
     });
     this.kids.setRoute(this.route.houses);
     this.scene.add(this.kids.group);
@@ -365,7 +376,7 @@ export class Game {
         this.dressing.update(this.sleigh.position);
       };
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
-      // QA: the shift's delivery list (doorstep targets, home boxes, delivered flags) for scripted throw tests.
+      // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
       window.__THREE_GAME_ROUTE__ = () =>
         this.route.houses.map((house) => ({
           household: house.household,
@@ -376,13 +387,12 @@ export class Game {
         }));
       // QA: the doorstep kids (position, facing, waiting/celebrating/happy/sad).
       window.__THREE_GAME_KIDS__ = () => this.kids.positions();
-      // QA: Bad Santa's state; `start` summons him (a 2 s landing, cooldown permitting).
+      // QA: Bad Santa's state; `start` summons him (a landing 0.5 s past minAirtime, cooldown permitting).
       window.__THREE_GAME_BAD_SANTA__ = (start?: boolean) => {
-        if (start && this.badSanta.onLanding(this.badSanta.tuning.minAirtime + 0.5, this.sleigh.position.x, this.sleigh.position.z, this.sleigh.heading)) {
-          this.onBadSantaStart();
-        }
-        this.badSantaRig.update(this.badSanta, 0);
         const chase = this.badSanta;
+        const { x, z } = this.sleigh.position;
+        if (start && chase.onLanding(chase.tuning.minAirtime + 0.5, x, z, this.sleigh.heading)) this.onBadSantaStart();
+        this.badSantaRig.update(chase, 0);
         return { phase: chase.phase, x: chase.x, z: chase.z, yaw: chase.yaw, speed: chase.speed, phaseTime: chase.phaseTime, cooldown: chase.cooldownLeft };
       };
       // QA stills: while paused for a screenshot, place the camera (eye → target) to frame a prop the sleigh would hide.
@@ -395,8 +405,9 @@ export class Game {
       window.__THREE_GAME_DELIVER__ = (index: number, correct: boolean) => {
         const house = this.route.houses[index];
         if (!house || house.delivered) return;
-        const right: ThrowItem = house.household === 'nice' ? 'gift' : 'coal';
-        this.resolveLanding(correct ? right : right === 'gift' ? 'coal' : 'gift', house, house.target);
+        const right = rightItemFor(house.household);
+        const wrong: ThrowItem = right === 'gift' ? 'coal' : 'gift';
+        this.resolveLanding(correct ? right : wrong, house, house.target);
       };
     }
     this.publishDiagnostics();
@@ -496,16 +507,16 @@ export class Game {
     for (const landing of this.throwables.update(delta)) this.resolveLanding(landing.item, landing.house, landing.point);
     if (this.run.tick(delta) || (this.run.finished && this.state === 'playing')) this.finishShift();
     this.updateMoonLight();
+    // Reduced motion freezes ambience so screenshot baselines stay stable.
+    const animDelta = this.reducedMotion ? 0 : delta;
     // Near-detail LOD swaps + warm lamp lights follow the sleigh; the yeti walks.
-    this.dressing.update(this.sleigh.position, this.reducedMotion ? 0 : delta);
-    this.kids.update(this.reducedMotion ? 0 : delta, this.sleigh.position.x, this.sleigh.position.z);
+    this.dressing.update(this.sleigh.position, animDelta);
+    this.kids.update(animDelta, this.sleigh.position.x, this.sleigh.position.z);
     this.updateBadSanta(delta);
     this.world.groundDressing.update(this.sleigh.position);
 
     this.chaseCamera.update(delta, this.sleigh.position, this.sleigh.heading, this.sleigh.speed);
 
-    // Reduced motion freezes ambience so screenshot baselines stay stable.
-    const animDelta = this.reducedMotion ? 0 : delta;
     this.snow.update(animDelta, this.sleigh.position, this.elapsed);
     this.vfx.update(animDelta, {
       position: this.sleigh.position,
@@ -623,7 +634,7 @@ export class Game {
     hud.comboMultiplier = this.run.comboMultiplier;
     hud.throwReady = this.throwables.ready;
     const locked = this.route.lockedHouse;
-    hud.throwLock = locked ? (locked.household === 'nice' ? 'gift' : 'coal') : null;
+    hud.throwLock = locked ? rightItemFor(locked.household) : null;
     hud.niceLeft = 0;
     hud.naughtyLeft = 0;
     let nearestDistance = Infinity;
@@ -656,7 +667,7 @@ export class Game {
     return hud;
   }
 
-  /** Feeds the minimap the sleigh pose and the undelivered houses. */
+  /** Feeds the minimap the sleigh pose, the undelivered houses and Bad Santa (while he is about). */
   private updateMinimap(delta: number): void {
     let count = 0;
     for (const house of this.route.houses) {
@@ -690,7 +701,8 @@ export class Game {
 
   /**
    * Applies one landed throw: scores it against the outcome matrix, moves
-   * Christmas Spirit, retires the beacon and plays the matching feedback.
+   * Christmas Spirit, retires the beacon, sets the doorstep kid reacting and
+   * plays the matching feedback.
    * Misses only get a quiet nudge (and respect the announcement cooldown).
    */
   private resolveLanding(item: ThrowItem, house: DeliveryHouse | null, point: THREE.Vector3): void {
@@ -719,7 +731,7 @@ export class Game {
     }
   }
 
-  /** Spawns a landing puff when the sleigh touches down, sized by airtime. */
+  /** Spawns a landing puff when the sleigh touches down, sized by airtime; a big landing may summon Bad Santa. */
   private trackLanding(): void {
     if (this.sleigh.isAirborne) {
       if (this.airStartedAt < 0) this.airStartedAt = this.elapsed;
@@ -929,7 +941,8 @@ export class Game {
 
   /**
    * Starts a new shift: fresh seeded route and rules, spawn, camera, clock,
-   * ramp cooldowns, stunts, VFX; closes pause/results.
+   * ramp cooldowns, stunts, VFX, knocked-over props, doorstep kids and Bad
+   * Santa (gone, cooldown cleared); closes pause/results.
    */
   private resetRun(): void {
     this.elapsed = 0;
@@ -957,7 +970,7 @@ export class Game {
     this.hud.hideResults();
     // Run the position-driven systems once now: screenshot/test states may
     // freeze the update loop before its first frame, and these decide what
-    // is drawn (dressing chunk culling + LOD, minimap).
+    // is drawn (dressing chunk culling + LOD, kids, Bad Santa's rig, minimap).
     this.dressing.resetProps(); // knocked-over props stand again, yetis restart
     this.dressing.update(this.sleigh.position);
     this.kids.update(0, this.sleigh.position.x, this.sleigh.position.z);
