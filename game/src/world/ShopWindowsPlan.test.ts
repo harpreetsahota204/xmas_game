@@ -45,6 +45,18 @@ describe('pickWindowId', () => {
     }
   });
 
+  it('keeps to a cell range (the clinics\' row of a 4×5 atlas, or the shops\' rows), with the GPU agreeing', () => {
+    for (let bay = 0; bay < 200; bay++) {
+      const clinic = pickWindowId(42, bay, true, 20, [], [16, 20]);
+      expect(clinic.cell).toBeGreaterThanOrEqual(16);
+      expect(Math.floor(imHash(clinic.id, 0) * 20)).toBe(clinic.cell);
+      expect(imHash(clinic.id, 3.71)).toBeLessThan(SHOP_LIT_RATIO - 0.03);
+      const shop = pickWindowId(42, bay, bay % 2 === 0, 20, [], [0, 16]);
+      expect(shop.cell).toBeLessThan(16);
+      expect(Math.floor(imHash(shop.id, 0) * 20)).toBe(shop.cell);
+    }
+  });
+
   it('avoids the interiors of the neighbouring shops', () => {
     for (let bay = 0; bay < 100; bay++) {
       const avoid = [bay % 16, (bay + 5) % 16, (bay + 11) % 16];
