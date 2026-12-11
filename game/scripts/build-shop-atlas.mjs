@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+/**
+ * Packs the generated shop-interior sheet into the runtime back atlases for
+ * the interior-mapped shop windows (src/world/ShopWindows.ts).
+ *
+ * Reads `assets/shop-interiors.manifest.json` and the generated 4x4 sheet
+ * (default `assets/.cache/shops/sheet.png`, gitignored), then:
+ *
+ *   1. splits the sheet into equal cells and trims `cellInset` off every side
+ *      (drops the generator's black gutters and any ragged panel edge)
+ *   2. squares each cell (centre crop) and resizes it to the atlas cell size
+ *      less a 2 px edge-copied border, three-fenestra's insurance against
+ *      mipmap bleed between neighbouring rooms
+ *   3. writes `public/textures/shops/shop-interiors-2048.webp` (desktop,
+ *      512 px cells) and `-1024.webp` (mobile, 256 px cells)
+ *
+ * Uses sharp (installed with @gltf-transform/cli). Usage:
+ *   node scripts/build-shop-atlas.mjs [path/to/sheet.png]
+ */
+import { mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const manifest = JSON.parse(await readFile(path.join(root, 'assets', 'shop-interiors.manifest.json'), 'utf8'));
+const sheetPath = process.argv[2] ?? path.join(root, 'assets', '.cache', 'shops', 'sheet.png');
+const outDir = path.join(root, 'public', 'textures', 'shops');
+const [columns, rows] = manifest.grid;
+/** Edge-copied border (px) inside every cell. */
+const GUTTER = 2;
+/** Atlas sizes: desktop and mobile. */
+const SIZES = [2048, 1024];
+
+const sheet = sharp(sheetPath);
+const { width, height } = await sheet.metadata();
+const cellWidth = width / columns;
+const cellHeight = height / rows;
+
+/** Cell `index` (row-major) of the sheet as a square RGB buffer of `size` px, gutter included. */
+async function cell(index, size) {
+  const column = index % columns;
+  const row = Math.floor(index / columns);
+  const insetX = cellWidth * manifest.cellInset;
+  const insetY = cellHeight * manifest.cellInset;
+  const w = cellWidth - 2 * insetX;
+  const h = cellHeight - 2 * insetY;
+  const side = Math.floor(Math.min(w, h));
+  const left = Math.round(column * cellWidth + insetX + (w - side) / 2);
+  const top = Math.round(row * cellHeight + insetY + (h - side) / 2);
+  return sharp(sheetPath)
+    .extract({ left, top, width: side, height: side })
+    .resize(size - 2 * GUTTER, size - 2 * GUTTER, { kernel: 'lanczos3' })
+    .extend({ top: GUTTER, bottom: GUTTER, left: GUTTER, right: GUTTER, extendWith: 'copy' })
+    .removeAlpha()
+    .toBuffer();
+}
+
+await mkdir(outDir, { recursive: true });
+for (const size of SIZES) {
+  const cellSize = size / columns;
+  const tiles = [];
+  for (let index = 0; index < columns * rows; index++) {
+    tiles.push({ input: await cell(index, cellSize), left: (index % columns) * cellSize, top: Math.floor(index / columns) * cellSize });
+  }
+  const file = path.join(outDir, `shop-interiors-${size}.webp`);
+  await sharp({ create: { width: size, height: size, channels: 3, background: '#000' } })
+    .composite(tiles)
+    .webp({ quality: 86, effort: 6 })
+    .toFile(file);
+  console.log(`wrote ${path.relative(root, file)}`);
+}
