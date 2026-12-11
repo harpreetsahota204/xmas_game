@@ -1,0 +1,515 @@
+{
+  "$comment": "Source assets for the game, fetched and optimized by scripts/build-models.mjs. All sources are CC0 1.0: Grab3D (https://grab3d.com), except rudolph (Quaternius via Poly Pizza). Budgets are target triangle counts after simplification and the max texture edge in pixels.",
+  "models": [
+    {
+      "id": "sleigh",
+      "source": "https://grab3d.com/dl/sleigh/sleigh.glb",
+      "page": "https://grab3d.com/models/vehicles/sleigh/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 12000,
+      "textureSize": 1024
+    },
+    {
+      "id": "rudolph",
+      "source": "https://static.poly.pizza/a9c69fbc-bf7c-4585-9a49-a82e0be1ac6b.glb",
+      "page": "https://poly.pizza/m/tQdzbZ1Cmw",
+      "author": "Quaternius (Ultimate Animated Animal Pack: Stag)",
+      "license": "CC0-1.0",
+      "origin": "hand-modelled, rigged and animated",
+      "aiContent": false,
+      "keepAnimations": [
+        "Gallop",
+        "Gallop_Jump",
+        "Idle",
+        "Walk"
+      ],
+      "targetTriangles": 6000,
+      "textureSize": 512
+    },
+    {
+      "id": "santa",
+      "source": "https://grab3d.com/dl/santa-claus-rigged/santa-claus-rigged.glb",
+      "page": "https://grab3d.com/models/characters/santa-claus/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D + Meshy Auto-Rig, cleaned in Blender)",
+      "aiContent": true,
+      "targetTriangles": 20000,
+      "textureSize": 1024
+    },
+    {
+      "id": "gift",
+      "source": "https://grab3d.com/dl/gift-box/gift-box.glb",
+      "page": "https://grab3d.com/models/props/gift-box/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1500,
+      "textureSize": 512
+    },
+    {
+      "id": "coal",
+      "source": "https://grab3d.com/dl/coal-pile/coal-pile.glb",
+      "page": "https://grab3d.com/models/props/coal-pile/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1000,
+      "textureSize": 512
+    },
+    {
+      "id": "rink",
+      "source": "https://grab3d.com/dl/ice-skating-rink/ice-skating-rink.glb",
+      "page": "https://grab3d.com/models/sports/ice-skating-rink/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 15000,
+      "textureSize": 1024,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 2500,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "use": "Community rinks: The Forks lawn, the river ice and open parks"
+    },
+    {
+      "id": "kid",
+      "source": "https://grab3d.com/dl/kid-in-snowsuit-rigged/kid-in-snowsuit-rigged.glb",
+      "page": "https://grab3d.com/models/characters/kid-in-snowsuit/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted",
+      "aiContent": true,
+      "targetTriangles": 5000,
+      "textureSize": 1024,
+      "use": "A kid waiting on each delivery doorstep; celebrates when the gift lands (SkinnedMesh, walk/run clips)",
+      "simplifyError": 0.05,
+      "simplifyFlags": ["Permissive"]
+    },
+    {
+      "id": "workshop-santa",
+      "source": "https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb",
+      "page": "https://grab3d.com/dl/santa-claus-workshop-rigged/santa-claus-workshop-rigged.glb",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D + Meshy Auto-Rig)",
+      "aiContent": true,
+      "targetTriangles": 8000,
+      "textureSize": 1024,
+      "keepAnimations": ["walk"],
+      "simplifyError": 0.05,
+      "simplifyFlags": ["Permissive"],
+      "use": "Mall Santa strolling round the Old Market Square tree (SkinnedMesh, walk clip)"
+    },
+    {
+      "id": "hex-tile",
+      "source": "https://grab3d.com/dl/hex-tile-snow/hex-tile-snow.glb",
+      "page": "https://grab3d.com/dl/hex-tile-snow/hex-tile-snow.glb",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 300,
+      "textureSize": 512,
+      "simplifyError": 0.3,
+      "simplifyFlags": ["Permissive"],
+      "use": "Snow-crusted ice patches on the rivers round The Forks (instanced, flattened)"
+    },
+    {
+      "id": "lamp-post",
+      "source": "https://grab3d.com/dl/christmas-lamp-post/christmas-lamp-post.glb",
+      "page": "https://grab3d.com/models/city/christmas-lamp-post/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 3000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 700,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 512,
+      "use": "Street lamps (instanced)"
+    },
+    {
+      "id": "string-lights",
+      "source": "https://grab3d.com/dl/christmas-lights/christmas-lights.glb",
+      "page": "https://grab3d.com/models/furniture/christmas-lights/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 2000,
+      "textureSize": 512,
+      "use": "Lights strung across streets"
+    },
+    {
+      "id": "xmas-tree",
+      "source": "https://grab3d.com/dl/christmas-tree/christmas-tree.glb",
+      "page": "https://grab3d.com/models/nature/christmas-tree/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 6000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1200,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 512,
+      "use": "Decorated trees in squares"
+    },
+    {
+      "id": "pine",
+      "source": "https://grab3d.com/dl/snowy-pine-tree/snowy-pine-tree.glb",
+      "page": "https://grab3d.com/models/nature/snowy-pine-tree/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 4000,
+      "textureSize": 512,
+      "use": "Park and verge pines (instanced; lod1 is the mid ring a block away)",
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 900,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ]
+    },
+    {
+      "id": "snowman",
+      "source": "https://grab3d.com/dl/snowman/snowman.glb",
+      "page": "https://grab3d.com/models/props/snowman/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 4000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 800,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 512,
+      "use": "Yard and park dressing"
+    },
+    {
+      "id": "mailbox",
+      "source": "https://grab3d.com/dl/christmas-mailbox/christmas-mailbox.glb",
+      "page": "https://grab3d.com/models/props/christmas-mailbox/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 3000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 600,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 512,
+      "use": "Street furniture / possible delivery target"
+    },
+    {
+      "id": "market-stall",
+      "source": "https://grab3d.com/dl/christmas-market-stall/christmas-market-stall.glb",
+      "page": "https://grab3d.com/models/buildings/christmas-market-stall/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 8000,
+      "textureSize": 1024,
+      "use": "Old Market Square Christmas market"
+    },
+    {
+      "id": "snow-drift",
+      "source": "https://grab3d.com/dl/snow-drift/snow-drift.glb",
+      "page": "https://grab3d.com/models/nature/snow-drift/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 2000,
+      "textureSize": 512,
+      "use": "Bounceable obstacles and dressing"
+    },
+    {
+      "id": "snow-plow",
+      "source": "https://grab3d.com/dl/snow-plow/snow-plow.glb",
+      "page": "https://grab3d.com/models/vehicles/snow-plow/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 6000,
+      "textureSize": 1024,
+      "use": "Parked snow plows at residential kerbs (moving hazard later)"
+    },
+    {
+      "id": "ice-star",
+      "source": "https://grab3d.com/dl/ice-sculpture-star/ice-sculpture-star.glb",
+      "page": "https://grab3d.com/models/props/ice-sculpture-star/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 3000,
+      "textureSize": 512,
+      "use": "Landmark ice sculpture"
+    },
+    {
+      "id": "sack",
+      "source": "https://grab3d.com/dl/santa-sack-presents/santa-sack-presents.glb",
+      "page": "https://grab3d.com/models/props/santa-sack-presents/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted",
+      "aiContent": true,
+      "targetTriangles": 2000,
+      "textureSize": 512,
+      "use": "Gift sacks at the stables and market clusters (instanced, breakable: bursts into gifts)",
+      "simplifyError": 0.1,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "elf-cottage",
+      "source": "https://grab3d.com/dl/elf-cottage/elf-cottage.glb",
+      "page": "https://grab3d.com/models/buildings/elf-cottage/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 4000,
+      "textureSize": 1024,
+      "use": "Real houses: replaces small OSM house footprints (instanced, 3 LODs)",
+      "dropNodes": [
+        "elf-cottage_interior",
+        "elf-cottage_window_glow"
+      ],
+      "simplifyError": 0.06,
+      "simplifyKeepNodes": ["elf-cottage_window_glass"],
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1000,
+          "textureSize": 512,
+          "simplifyError": 0.3,
+          "dropNodes": [
+            "elf-cottage_bulbs_glow"
+          ],
+          "simplifyFlags": [
+            "Permissive",
+            "Prune"
+          ]
+        }
+      ],
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "igloo-house",
+      "source": "https://grab3d.com/dl/igloo-house/igloo-house.glb",
+      "page": "https://grab3d.com/models/buildings/igloo-house/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 3000,
+      "textureSize": 512,
+      "use": "Park igloos (instanced)",
+      "simplifyError": 0.06,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "reindeer-stable",
+      "source": "https://grab3d.com/dl/reindeer-stable/reindeer-stable.glb",
+      "page": "https://grab3d.com/models/buildings/reindeer-stable/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 7000,
+      "textureSize": 1024,
+      "use": "Santa's stable set piece at The Forks",
+      "simplifyError": 0.06,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "north-pole-signpost",
+      "source": "https://grab3d.com/dl/north-pole-signpost/north-pole-signpost.glb",
+      "page": "https://grab3d.com/models/props/north-pole-signpost/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 2500,
+      "textureSize": 512,
+      "use": "Landmark signpost at spawn",
+      "simplifyError": 0.02,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "ice-block",
+      "source": "https://grab3d.com/dl/ice-block/ice-block.glb",
+      "page": "https://grab3d.com/models/nature/ice-block/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 500,
+      "textureSize": 512,
+      "use": "Ice blocks on the frozen river (instanced)",
+      "simplifyError": 0.05,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "ice-fishing-hole-kit",
+      "source": "https://grab3d.com/dl/ice-fishing-hole-kit/ice-fishing-hole-kit.glb",
+      "page": "https://grab3d.com/models/sports/ice-fishing-hole-kit/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1500,
+      "textureSize": 512,
+      "use": "Ice-fishing spots on the frozen river (instanced)",
+      "simplifyError": 0.03,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "nutcracker",
+      "source": "https://grab3d.com/dl/realistic-nutcracker/realistic-nutcracker.glb",
+      "page": "https://grab3d.com/models/toys/realistic-nutcracker/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender)",
+      "aiContent": true,
+      "targetTriangles": 6000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1000,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 1024,
+      "use": "Giant nutcracker statues flanking the Old Market Square tree",
+      "simplifyError": 0.05
+    },
+    {
+      "id": "realistic-snowman",
+      "source": "https://grab3d.com/dl/realistic-snowman/realistic-snowman.glb",
+      "page": "https://grab3d.com/models/props/realistic-snowman/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender)",
+      "aiContent": true,
+      "targetTriangles": 5000,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 1400,
+          "textureSize": 256,
+          "simplifyError": 0.1
+        }
+      ],
+      "textureSize": 512,
+      "use": "Park snowmen (instanced)",
+      "simplifyError": 0.05
+    },
+    {
+      "id": "display-sleigh",
+      "source": "https://grab3d.com/dl/realistic-santa-sleigh/realistic-santa-sleigh.glb",
+      "page": "https://grab3d.com/models/vehicles/realistic-santa-sleigh/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender)",
+      "aiContent": true,
+      "targetTriangles": 10000,
+      "textureSize": 1024,
+      "use": "Display sleigh at the Forks stable",
+      "simplifyError": 0.05
+    },
+    {
+      "id": "snowmobile",
+      "source": "https://grab3d.com/dl/snowmobile/snowmobile.glb",
+      "page": "https://grab3d.com/models/vehicles/snowmobile/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 2500,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 600,
+          "textureSize": 256,
+          "simplifyError": 0.3,
+          "simplifyFlags": ["Permissive"]
+        }
+      ],
+      "textureSize": 512,
+      "use": "Parked snowmobiles at residential kerbs (instanced)",
+      "simplifyError": 0.06,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "hay-bale",
+      "source": "https://grab3d.com/dl/snowy-hay-bale/snowy-hay-bale.glb",
+      "page": "https://grab3d.com/models/props/snowy-hay-bale/",
+      "license": "CC0-1.0",
+      "origin": "procedural",
+      "aiContent": false,
+      "targetTriangles": 1500,
+      "textureSize": 512,
+      "use": "Hay bales at the Forks stable",
+      "simplifyError": 0.03,
+      "simplifyFlags": [
+        "Permissive"
+      ]
+    },
+    {
+      "id": "yeti",
+      "source": "https://grab3d.com/dl/yeti-rigged/yeti-rigged.glb",
+      "page": "https://grab3d.com/models/creatures/yeti/",
+      "license": "CC0-1.0",
+      "origin": "ai-assisted (Meshy image-to-3D, cleaned in Blender) + Meshy Auto-Rig (walk/run clips)",
+      "aiContent": true,
+      "targetTriangles": 10000,
+      "textureSize": 1024,
+      "use": "Yetis wandering the parks (SkinnedMesh, walk clip); lod1 is the yeti baked onto the snowmobile riders",
+      "simplifyError": 0.05,
+      "lods": [
+        {
+          "suffix": "lod1",
+          "targetTriangles": 4000,
+          "textureSize": 512,
+          "simplifyError": 0.2,
+          "simplifyFlags": ["Permissive"]
+        }
+      ]
+    }
+  ]
+}
