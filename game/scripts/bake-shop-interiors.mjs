@@ -3,13 +3,15 @@
  * Bakes the shop-window interiors and packs them into the runtime atlases.
  *
  * Drives the dev-only bake page (bake-shops.html, src/tools/bakeShopInteriors.ts)
- * in headless Chromium: renders each of the sixteen shops at 1024 px through
- * the game's own toon + cartoon-noir pipeline, saves the cells to
- * `assets/.cache/shops/cell-NN.png` (gitignored), composes them into the 4x4
+ * in headless Chromium: renders each of the twenty rooms (sixteen shops and
+ * the Academy Optical clinic's four) at 1024 px through the game's own toon +
+ * cartoon-noir pipeline, saves the cells to
+ * `assets/.cache/shops/cell-NN.png` (gitignored), composes them into the 4x5
  * `assets/.cache/shops/sheet.png`, then runs build-shop-atlas.mjs to write
  * `public/textures/shops/shop-interiors-{2048,1024}.webp`.
  *
- * Needs a dev server (`npm run dev`). Usage:
+ * Needs a dev server (`npm run dev`). The first run after editing a room can
+ * fail while Vite reloads the page; run it again. Usage:
  *   node scripts/bake-shop-interiors.mjs [http://127.0.0.1:5188/]
  */
 import { execFileSync } from 'node:child_process';
@@ -53,7 +55,7 @@ if (errors.length) {
 }
 
 const sheet = path.join(cacheDir, 'sheet.png');
-const side = CELL * COLUMNS;
-await sharp({ create: { width: side, height: side, channels: 3, background: '#000' } }).composite(tiles).png().toFile(sheet);
+const rows = Math.ceil(names.length / COLUMNS);
+await sharp({ create: { width: CELL * COLUMNS, height: CELL * rows, channels: 3, background: '#000' } }).composite(tiles).png().toFile(sheet);
 console.log(`wrote ${path.relative(root, sheet)}`);
 execFileSync(process.execPath, [path.join(root, 'scripts', 'build-shop-atlas.mjs'), sheet], { stdio: 'inherit' });

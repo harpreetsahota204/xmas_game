@@ -23,13 +23,16 @@ import {
   turned,
   wreath,
 } from './kit';
+import * as O from './optical';
 import * as P from './props';
 
 const { C } = P;
 
 /**
- * The sixteen shop interiors baked into the shop-window atlas, in atlas
- * order (row by row from the top left). Each recipe dresses the room box
+ * The shop interiors baked into the shop-window atlas, in atlas order (row
+ * by row from the top left): sixteen shops, then the Academy Optical
+ * clinic's four rooms (the atlas's fifth row, shown only behind the clinic
+ * storefronts; see world/OpticalClinicsPlan.ts). Each recipe dresses the room box
  * (kit.ts `ROOM`) so its trade reads at a glance through a window at chase-
  * cam distance: a hero fixture on the back wall, a signature colour, goods
  * on the side walls, warm pendant lamps and Christmas greenery.
@@ -659,7 +662,126 @@ export const SHOPS: ShopRecipe[] = [
       room.add(pendant(-1.0, -0.8, 0.5, 0xd86a7a, 1.6), pendant(1.0, -0.8, 0.5, 0xd86a7a, 1.6));
     },
   },
+  ...opticalRooms(),
 ];
+
+/**
+ * An Academy Optical exam room (from the user's exam-room design): the
+ * oxblood chair in profile facing a backlit Snellen chart on the side wall,
+ * the phoropter swung in front of the patient on its chrome arm, a walnut
+ * frame cabinet and credentials on the back wall, teal beadboard, terrazzo.
+ * `side` puts the chart on the right (1) or left (-1) wall.
+ */
+function examRoom(room: THREE.Group, side: 1 | -1, wainscot: string, back: 'cabinet' | 'window'): void {
+  room.add(O.clinicShell(wainscot));
+  // Chart on the side wall, chair facing it, phoropter in front of the patient's face.
+  const chartZ = -1.4;
+  room.add(onSide(side, chartZ, group(0, 1.58, 0, 0, O.snellenChart())));
+  const chairX = -side * 0.38;
+  const chair = O.examChair();
+  chair.position.set(chairX, 0, chartZ);
+  chair.rotation.y = (side * Math.PI) / 2;
+  room.add(chair);
+  // The patient's eyes sit ~0.15 m behind the seat centre (reclined back); the phoropter hangs just in front of them,
+  // drawn half as big again so it reads through the window (cartoon licence).
+  const foot = new THREE.Vector3(side * 0.45, 0, -2.08);
+  const head = new THREE.Vector3(chairX + side * 0.1, 1.45, chartZ);
+  room.add(group(foot.x, 0, foot.z, 0, O.phoropterStand(head.clone().sub(foot), (-side * Math.PI) / 2, 1.5)));
+  room.add(group(side * 0.82, 0, -0.75, 0.6, O.doctorStool()));
+  if (back === 'cabinet') {
+    room.add(group(-side * 0.72, 0, BACK, 0, O.frameCabinet(1.4, 1.85, 3, 5, 41)));
+    room.add(group(side * 0.55, 2.2, BACK + 0.02, 0, O.diploma()));
+    room.add(group(side * 1.1, 2.42, BACK + 0.03, 0, O.clinicClock(0.17)));
+    room.add(group(side * 1.05, 1.8, BACK + 0.02, 0, O.ishiharaPlate()));
+  } else {
+    // Night window with half-drawn venetian blinds, credentials either side.
+    const win = new THREE.Group();
+    win.add(box(1.5, 1.4, 0.04, mat(O.OPTICAL.trim), 0, 0, 0));
+    win.add(box(1.36, 1.26, 0.02, mat(0x1b2a4a, { glow: 0.25 }), 0, 0.07, 0.02));
+    win.add(mesh(new THREE.CircleGeometry(0.09, 16), mat(0xf4ecd0, { glow: 1.0 }), 0.35, 1.0, 0.035));
+    for (let k = 0; k < 9; k++) {
+      const slat = box(1.34, 0.02, 0.06, mat(0xd8d0bd), 0, 1.3 - k * 0.055, 0.06);
+      slat.rotation.x = 0.5;
+      win.add(slat);
+    }
+    win.add(box(1.4, 0.06, 0.08, mat(O.OPTICAL.trim), 0, 1.33, 0.05));
+    room.add(group(-side * 0.35, 1.12, BACK, 0, win));
+    room.add(group(side * 0.75, 2.25, BACK + 0.02, 0, O.diploma()));
+    room.add(group(-side * 1.2, 2.55, BACK + 0.03, 0, O.clinicClock(0.15)));
+    room.add(group(side * 1.1, 0, BACK + 0.35, 0, O.pottedPlant(23, 1.1)));
+    room.add(onSide(side === 1 ? -1 : 1, -1.0, O.frameCabinet(1.3, 1.85, 3, 4, 43)));
+  }
+  room.add(group(-side * 1.15, 0, -0.55, 0.3, O.pottedPlant(19, 0.9)));
+  room.add(wreath(-side * (W / 2 - 0.06), 2.3, -1.85, 0.2, (-side * Math.PI) / 2));
+  room.add(backWallGarland(H - 0.27, 3));
+  room.add(pendant(-0.7, -1.2, 0.5, O.OPTICAL.cream, 3.0), pendant(0.7, -1.2, 0.5, O.OPTICAL.cream, 3.0));
+}
+
+/** The clinic's four rooms: two exam rooms, the frame showroom and the dispensary. */
+function opticalRooms(): ShopRecipe[] {
+  return [
+    {
+      name: 'Academy Optical exam room',
+      build(room) {
+        examRoom(room, 1, '#2e4a45', 'cabinet');
+      },
+    },
+    {
+      // Frame showroom: walls of walnut cabinets full of frames, the name in gilt, a fitting table and mirror.
+      name: 'Academy Optical frame showroom',
+      build(room, ctx) {
+        room.add(O.clinicShell('#2e4a45'));
+        room.add(group(0, 0, BACK, 0, O.frameCabinet(2.5, 1.5, 3, 8, 51)));
+        room.add(group(0, 2.42, BACK + 0.02, 0, O.nameBoard(1.8, 0.34)));
+        room.add(onSide(-1, -1.35, O.frameCabinet(1.5, 1.85, 3, 5, 53)));
+        // Fitting table on the right wall: counter, oval mirror, the trade's spectacles over it.
+        room.add(onSide(1, -1.45, P.counter(1.2, 0.78, 0.5, O.OPTICAL.walnut, 0xe9e1cf)));
+        room.add(group(RIGHT - 0.03, 1.45, -1.45, -Math.PI / 2, P.mirror(0.6, 0.75, O.OPTICAL.brass, true)));
+        room.add(group(RIGHT - 0.05, 2.35, -1.45, -Math.PI / 2, O.displaySpectacles(0.16)));
+        room.add(group(RIGHT - 0.5, 0, -0.9, -Math.PI / 2 - 0.4, O.doctorStool()));
+        room.add(group(RIGHT - 0.3, 0.78, -1.85, -0.4, P.poinsettia(0.7)));
+        const tree = ctx.model('xmas-tree', 1.5);
+        tree.position.set(-1.05, 0, -0.45);
+        room.add(tree);
+        room.add(gifts(ctx, -0.75, -0.3, 3, 0.22));
+        room.add(rug(1.6, 1.0, -1.2, 0x2e4a45, O.OPTICAL.brass));
+        room.add(backWallGarland(H - 0.22, 2));
+        // Pendants forward and high, so they hang clear of the name board seen through the glass.
+        room.add(pendant(-0.75, -0.9, 0.4, O.OPTICAL.cream, 3.2), pendant(0.75, -0.9, 0.4, O.OPTICAL.cream, 3.2));
+      },
+    },
+    {
+      name: 'Academy Optical exam room 2',
+      build(room) {
+        examRoom(room, -1, '#2b4256', 'window');
+      },
+    },
+    {
+      // Dispensary: the reception counter with till and trial lenses, the name board over a frame wall.
+      name: 'Academy Optical dispensary',
+      build(room, ctx) {
+        room.add(O.clinicShell('#3a2f45'));
+        room.add(group(0, 2.12, BACK + 0.02, 0, O.nameBoard(2.3, 0.5)));
+        room.add(group(0, 0, BACK, 0, O.frameCabinet(2.4, 1.2, 2, 7, 61)));
+        room.add(group(0, 0, -1.55, 0, P.counter(1.8, 0.95, 0.5, O.OPTICAL.walnut, O.OPTICAL.cream)));
+        room.add(group(0.55, 0.95, -1.6, 0, P.cashRegister()));
+        room.add(group(-0.3, 0.95, -1.55, 0.2, O.displaySpectacles(0.12)));
+        room.add(group(-0.65, 0.95, -1.55, 0.4, P.poinsettia(0.6, 0xc42828, 4)));
+        room.add(onSide(-1, -1.3, O.frameCabinet(1.4, 1.85, 3, 5, 63)));
+        room.add(onSide(1, -1.85, O.trialLensCart()));
+        room.add(group(RIGHT - 0.03, 2.2, -0.9, -Math.PI / 2, O.clinicClock(0.17)));
+        room.add(group(RIGHT - 0.02, 1.75, -0.9, -Math.PI / 2, O.diploma()));
+        const tree = ctx.model('xmas-tree', 1.45);
+        tree.position.set(1.08, 0, -0.45);
+        room.add(tree);
+        room.add(gifts(ctx, 0.8, -0.35, 3, 0.2));
+        room.add(rug(1.8, 0.9, -0.75, 0x7e2424, O.OPTICAL.brass));
+        room.add(backWallGarland(H - 0.22, 3));
+        room.add(pendant(-0.8, -0.9, 0.4, O.OPTICAL.cream, 3.0), pendant(0.8, -0.9, 0.4, O.OPTICAL.cream, 3.0));
+      },
+    },
+  ];
+}
 
 /** A soft warm fill so the cel bands never fall to black in a corner (bounce light off plaster). */
 export function fill(): THREE.Object3D[] {

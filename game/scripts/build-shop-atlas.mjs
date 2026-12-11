@@ -3,7 +3,7 @@
  * Packs the baked shop-interior sheet into the runtime back atlases for the
  * interior-mapped shop windows (src/world/ShopWindows.ts).
  *
- * Reads `assets/shop-interiors.manifest.json` and the 4x4 sheet written by
+ * Reads `assets/shop-interiors.manifest.json` and the 4x5 sheet written by
  * bake-shop-interiors.mjs (default `assets/.cache/shops/sheet.png`,
  * gitignored), then:
  *
@@ -13,7 +13,8 @@
  *      less a 2 px edge-copied border, three-fenestra's insurance against
  *      mipmap bleed between neighbouring rooms
  *   3. writes `public/textures/shops/shop-interiors-2048.webp` (desktop,
- *      512 px cells) and `-1024.webp` (mobile, 256 px cells)
+ *      512 px cells, 2048 × 2560) and `-1024.webp` (mobile, 256 px cells,
+ *      1024 × 1280): files are named by width, cells stay square
  *
  * Uses sharp (installed with @gltf-transform/cli). Usage:
  *   node scripts/build-shop-atlas.mjs [path/to/sheet.png]
@@ -30,7 +31,7 @@ const outDir = path.join(root, 'public', 'textures', 'shops');
 const [columns, rows] = manifest.grid;
 /** Edge-copied border (px) inside every cell. */
 const GUTTER = 2;
-/** Atlas sizes: desktop and mobile. */
+/** Atlas widths: desktop and mobile. */
 const SIZES = [2048, 1024];
 
 const sheet = sharp(sheetPath);
@@ -65,7 +66,7 @@ for (const size of SIZES) {
     tiles.push({ input: await cell(index, cellSize), left: (index % columns) * cellSize, top: Math.floor(index / columns) * cellSize });
   }
   const file = path.join(outDir, `shop-interiors-${size}.webp`);
-  await sharp({ create: { width: size, height: size, channels: 3, background: '#000' } })
+  await sharp({ create: { width: size, height: cellSize * rows, channels: 3, background: '#000' } })
     .composite(tiles)
     .webp({ quality: 86, effort: 6 })
     .toFile(file);

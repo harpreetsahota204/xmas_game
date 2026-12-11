@@ -5,7 +5,8 @@ import type { HouseSite } from './HouseSites';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { cellKey } from './MapSpatial';
-import { planShopWindows, SHOP_LIT_RATIO, type ShopPane } from './ShopWindowsPlan';
+import { clinicBayKeys, planOpticalClinics, type OpticalClinic } from './OpticalClinicsPlan';
+import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from './ShopWindowsPlan';
 
 /**
  * Interior-mapped shop windows on every painted storefront: through each
@@ -32,11 +33,18 @@ import { planShopWindows, SHOP_LIT_RATIO, type ShopPane } from './ShopWindowsPla
 // Tuning
 // =============================================================================
 
-/** Atlas files under `public/`, desktop and mobile (4×4 cells of shop interiors). */
+/**
+ * Atlas files under `public/`, desktop and mobile (named by width): 4×5
+ * cells, the sixteen shop interiors in the top four rows and the Academy
+ * Optical clinic's four rooms in the bottom row.
+ */
 const ATLAS_URL = 'textures/shops/shop-interiors-2048.webp';
 const ATLAS_URL_MOBILE = 'textures/shops/shop-interiors-1024.webp';
 const ATLAS_COLUMNS = 4;
-const ATLAS_ROWS = 4;
+const ATLAS_ROWS = 5;
+/** Cells ordinary shops show, and the clinic rooms (`[first, end)`). */
+const SHOP_CELLS: [number, number] = [0, 16];
+const CLINIC_CELLS: [number, number] = [16, 20];
 
 /**
  * Panes are drawn within this distance of the sleigh (m, × viewScale). At
@@ -89,6 +97,8 @@ export class ShopWindows {
   /** The instanced panes; add to the scene (and keep it out of the ink pass). */
   readonly mesh: THREE.InstancedMesh;
   readonly stats: ShopWindowsStats;
+  /** The Academy Optical clinics whose glass shows the optical rooms (spawn clinic first). */
+  readonly clinics: readonly OpticalClinic[];
   private readonly panes: ShopPane[];
   private readonly grid = new Map<number, number[]>();
   private readonly material: InteriorMappingMaterial;
@@ -106,7 +116,13 @@ export class ShopWindows {
   constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[]) {
     const skip = landmarkSuppressedBuildings(map);
     for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
-    this.panes = planShopWindows(map, { skip, cells: ATLAS_COLUMNS * ATLAS_ROWS });
+    const storefronts = planStorefronts(map, skip);
+    this.clinics = planOpticalClinics(map, storefronts);
+    this.panes = planShopWindows(
+      map,
+      { cells: ATLAS_COLUMNS * ATLAS_ROWS, shopCells: SHOP_CELLS, clinicBays: clinicBayKeys(this.clinics), clinicCells: CLINIC_CELLS },
+      storefronts,
+    );
     this.radius = VIEW_RADIUS * viewScale;
     for (const [index, pane] of this.panes.entries()) {
       const key = cellKey(Math.floor(pane.x / GRID_CELL), Math.floor(pane.z / GRID_CELL));

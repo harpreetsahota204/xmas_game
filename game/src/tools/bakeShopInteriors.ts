@@ -10,8 +10,9 @@ import { fill, SHOPS, type RoomContext } from './shopBake/rooms';
 
 /**
  * Dev tool: bakes the shop-window interiors (the back atlas of
- * world/ShopWindows.ts) in the game's own look. Each of the sixteen shops in
- * shopBake/rooms.ts is built as a small room from authored props and the
+ * world/ShopWindows.ts) in the game's own look. Each of the twenty rooms in
+ * shopBake/rooms.ts (sixteen shops, then the Academy Optical clinic's four,
+ * whose props live in shopBake/optical.ts) is built as a small room from authored props and the
  * game's models, cel-shaded by `toonifyScene` and drawn through the real
  * CartoonNoirPipeline (ink and bloom; no grade, grain or vignette, which the
  * game applies to the windows itself or which would repeat in every one), from three-fenestra's pinhole camera so the
@@ -19,7 +20,7 @@ import { fill, SHOPS, type RoomContext } from './shopBake/rooms';
  *
  * Open http://127.0.0.1:5188/bake-shops.html?shop=3 to look at one shop;
  * `scripts/bake-shop-interiors.mjs` drives `window.__SHOP_BAKE__` to render
- * all sixteen and pack the atlas.
+ * all twenty and pack the atlas.
  */
 
 /** Models the recipes may ask for (public/models/<id>.glb). */
