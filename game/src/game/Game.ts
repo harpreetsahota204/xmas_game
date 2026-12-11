@@ -269,7 +269,7 @@ export class Game {
     this.scene.add(this.route.group);
     // Doorstep kids: one rig clone per route slot, all built now (cel-shaded with the scene below).
     this.kids = new DoorstepKids(props.kid, {
-      count: this.route.houses.length,
+      count: this.route.tuning.count,
       viewDistance: DEFAULT_DOORSTEP_KIDS_OPTIONS.viewDistance * VIEW_SCALE,
     });
     this.kids.setRoute(this.route.houses);
@@ -730,7 +730,9 @@ export class Game {
     this.nextAnnounceAt = this.elapsed + ANNOUNCE_COOLDOWN_SECONDS;
     if (result.correct) {
       this.vfx.delivery(point, item);
-      this.sfx.stunt(result.combo >= 3 ? 3 : 2);
+      // A perfect streak gets the fullest bell shake: the bonus must be heard, not just seen.
+      if (result.streakBonus > 0) this.sfx.best();
+      else this.sfx.stunt(result.combo >= 3 ? 3 : 2);
     } else {
       this.vfx.delivery(point, 'wrong');
       this.sfx.bounce(result.outcome === 'coal-nice' ? 0.8 : 0.4, false);

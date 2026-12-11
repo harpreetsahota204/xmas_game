@@ -53,7 +53,10 @@ export interface HouseLot {
 
 /** Selection and look tunables. */
 export interface DeliveryRouteTuning {
-  /** Houses per shift (DESIGN: 8–12). */
+  /**
+   * Houses per shift. 14 (user request, 2026-12-11: "more houses to deliver
+   * to"), up from DESIGN's original 8–12.
+   */
   count: number;
   /** Fraction of houses that are nice (rest naughty). */
   niceFraction: number;
@@ -70,7 +73,9 @@ export interface DeliveryRouteTuning {
 }
 
 export const DEFAULT_DELIVERY_ROUTE_TUNING: DeliveryRouteTuning = {
-  count: 10,
+  // 14 × 0.6 rounds to 8 nice / 6 naughty. The real map has ~375 homes inside
+  // the 600 m search radius, so 14 picks 60 m apart fit on every seed (tested).
+  count: 14,
   niceFraction: 0.6,
   searchRadius: 600,
   maxSetback: 12,
