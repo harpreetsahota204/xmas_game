@@ -347,6 +347,43 @@ const LAMP_GLASS_COLOR = new THREE.Color(0xffc062).multiplyScalar(1.3);
 
 /** Upper bound for glow vertex colours, so HDR emissive strengths don't blow out to white. */
 const MAX_GLOW_VALUE = 3;
+/**
+ * Christmas-light bulbs on the cottages, igloos, stables and market stalls
+ * (materials named `*bulb*`): the source emissive is a plain 0..1 colour,
+ * under the bloom threshold, so they read as painted dots. Each bulb keeps
+ * its hue, normalized so its brightest channel is BULB_GLOW_PEAK (linear)
+ * and the selective bloom gives it a small coloured glow.
+ */
+const BULB_GLOW_PEAK = 3;
+/**
+ * Soft warm light inside the ice star's ice (linear emissive added to its
+ * textured body), on top of its own lantern glow (playtest: soft and warm).
+ */
+const ICE_STAR_INNER_GLOW = new THREE.Color(0xffb060).multiplyScalar(0.22);
+/**
+ * Props whose fairy lights are painted into their texture (the tree's
+ * branches, the lamp post's wreath) rather than modelled as bulb meshes:
+ * {@link withTextureBulbs} finds the bulbs in the texture and lights them.
+ */
+const TEXTURE_BULB_IDS: readonly PropId[] = ['xmas-tree', 'lamp-post'];
+/**
+ * A bulb texel: bright (sRGB max channel), saturated, and not the green /
+ * teal of the foliage. Snow and grey stone fail the saturation test, bark
+ * and soot the brightness test.
+ */
+const BULB_TEXEL_MIN_VALUE = 0.55;
+const BULB_TEXEL_MIN_SATURATION = 0.2;
+const FOLIAGE_HUE_MIN = 80;
+const FOLIAGE_HUE_MAX = 200;
+/**
+ * A bulb is a small round dot of bulb texels (on the 512² atlases: 3..80
+ * texels, roughly square, filling at least ~half its box). Larger or
+ * stringy shapes are ornament rings, the trunk, the star or the ribbon.
+ */
+const BULB_DOT_MIN_TEXELS = 3;
+const BULB_DOT_MAX_TEXELS = 80;
+const BULB_DOT_MAX_ASPECT = 2.2;
+const BULB_DOT_MIN_FILL = 0.45;
 
 /** Size (px) of the downsampled texture used to colour proxies; 32² keeps the average of each region. */
 const TEXTURE_SAMPLE_SIZE = 32;
@@ -384,6 +421,8 @@ export async function loadPropKit(baseUrl: string): Promise<PropKit> {
     models[id] = flattenModel(id, loaded[index].scene, shared, lodIndex >= 0 ? lods[lodIndex].scene : null);
   });
   models['elf-cottage'] = withWallTint(models['elf-cottage']);
+  withInnerGlow(models['ice-star'], ICE_STAR_INNER_GLOW);
+  for (const id of TEXTURE_BULB_IDS) withTextureBulbs(models[id]);
   models['hex-tile'] = flattenY(models['hex-tile'], HEX_TILE_THICKNESS / models['hex-tile'].size.y);
   const cottage = models['elf-cottage'].size;
   return {
@@ -645,6 +684,119 @@ function houseBodyMask(geometry: THREE.BufferGeometry): Float32Array {
   const mask = new Float32Array(count);
   for (let i = 0; i < count; i++) mask[i] = body.get(find(i)) ?? 1;
   return mask;
+}
+
+/** Adds a uniform emissive to a prop's textured parts (toonify keeps it). */
+function withInnerGlow(model: PropModel, glow: THREE.Color): void {
+  for (const part of [...model.parts, ...(model.lod ?? [])]) {
+    if (part.kind === 'textured' && part.material instanceof THREE.MeshStandardMaterial) part.material.emissive.copy(glow);
+  }
+}
+
+/**
+ * Lights the fairy-light bulbs painted into a prop's texture: each textured
+ * part gets an emissive map holding only the bulb dots (their hue at full
+ * value; everything else black) at BULB_GLOW_PEAK, matching the modelled
+ * bulbs on the cottages. The texture is unchanged; toonify keeps the map.
+ */
+function withTextureBulbs(model: PropModel): void {
+  for (const part of [...model.parts, ...(model.lod ?? [])]) {
+    const material = part.material;
+    if (part.kind !== 'textured' || !(material instanceof THREE.MeshStandardMaterial) || !material.map) continue;
+    const emissiveMap = bulbEmissiveMap(material.map);
+    if (!emissiveMap) continue;
+    material.emissiveMap = emissiveMap;
+    material.emissive.setRGB(1, 1, 1);
+    material.emissiveIntensity = BULB_GLOW_PEAK;
+  }
+}
+
+/** The bulb dots of a texture (see {@link BULB_DOT_MAX_TEXELS}) as an sRGB emissive map, or null if it has none. */
+function bulbEmissiveMap(map: THREE.Texture): THREE.DataTexture | null {
+  const image = map.image as CanvasImageSource & { width: number; height: number };
+  const width = image.width;
+  const height = image.height;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, width, height).data;
+
+  const count = width * height;
+  const candidate = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const r = pixels[i * 4] / 255;
+    const g = pixels[i * 4 + 1] / 255;
+    const b = pixels[i * 4 + 2] / 255;
+    const max = Math.max(r, g, b);
+    const range = max - Math.min(r, g, b);
+    if (max < BULB_TEXEL_MIN_VALUE || range < BULB_TEXEL_MIN_SATURATION * max) continue;
+    const hue = max === r ? 60 * (((g - b) / range + 6) % 6) : max === g ? 60 * ((b - r) / range + 2) : 60 * ((r - g) / range + 4);
+    candidate[i] = hue > FOLIAGE_HUE_MIN && hue < FOLIAGE_HUE_MAX ? 0 : 1;
+  }
+
+  // Flood-fill each 4-connected blob of candidates; keep the small round ones.
+  const glow = new Uint8Array(count * 4);
+  const visited = new Uint8Array(count);
+  const blob: number[] = [];
+  const stack: number[] = [];
+  let dots = 0;
+  for (let seed = 0; seed < count; seed++) {
+    if (!candidate[seed] || visited[seed]) continue;
+    blob.length = 0;
+    stack.push(seed);
+    visited[seed] = 1;
+    let minX = width;
+    let maxX = 0;
+    let minY = height;
+    let maxY = 0;
+    while (stack.length > 0) {
+      const i = stack.pop() as number;
+      blob.push(i);
+      const x = i % width;
+      const y = (i - x) / width;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      const neighbours = [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y > 0 ? i - width : -1, y < height - 1 ? i + width : -1];
+      for (const n of neighbours) {
+        if (n >= 0 && candidate[n] && !visited[n]) {
+          visited[n] = 1;
+          stack.push(n);
+        }
+      }
+    }
+    const boxWidth = maxX - minX + 1;
+    const boxHeight = maxY - minY + 1;
+    const isDot =
+      blob.length >= BULB_DOT_MIN_TEXELS &&
+      blob.length <= BULB_DOT_MAX_TEXELS &&
+      Math.max(boxWidth, boxHeight) <= BULB_DOT_MAX_ASPECT * Math.min(boxWidth, boxHeight) &&
+      blob.length >= BULB_DOT_MIN_FILL * boxWidth * boxHeight;
+    if (!isDot) continue;
+    dots++;
+    for (const i of blob) {
+      // The bulb's hue at full value, so every colour blooms equally.
+      const peak = Math.max(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]);
+      for (let c = 0; c < 3; c++) glow[i * 4 + c] = Math.round((pixels[i * 4 + c] / peak) * 255);
+      glow[i * 4 + 3] = 255;
+    }
+  }
+  if (dots === 0) return null;
+
+  const texture = new THREE.DataTexture(glow, width, height);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.flipY = map.flipY;
+  texture.wrapS = map.wrapS;
+  texture.wrapT = map.wrapT;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 function withWallTint(model: PropModel): PropModel {
@@ -935,7 +1087,7 @@ function buildParts(id: PropId, baked: BakedMesh[], shared: SharedMaterials): { 
       list.push(geometry);
       texturedGroups.set(material, list);
     } else if (isWindow || isEmissive(material)) {
-      const glow = isLamp ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : emissiveColor(material);
+      const glow = isLamp ? LAMP_GLASS_COLOR : isWindow ? WINDOW_GLOW_COLOR : /bulb/i.test(material.name) ? bulbColor(material) : emissiveColor(material);
       const glowGeometry = withVertexColor(stripToPositionNormal(geometry), glow);
       if (tagWindows) {
         const flags = new Float32Array(glowGeometry.getAttribute('position').count).fill(isWindow ? 1 : 0);
@@ -1047,6 +1199,13 @@ function mergeOrSingle(geometries: THREE.BufferGeometry[], id: PropId): THREE.Bu
 function isEmissive(material: THREE.MeshStandardMaterial): boolean {
   const e = material.emissive;
   return Math.max(e.r, e.g, e.b) * material.emissiveIntensity > 0.05;
+}
+
+/** A bulb's glow: its emissive hue at BULB_GLOW_PEAK brightness. */
+function bulbColor(material: THREE.MeshStandardMaterial): THREE.Color {
+  const color = material.emissive.clone();
+  const peak = Math.max(color.r, color.g, color.b);
+  return peak > 0 ? color.multiplyScalar(BULB_GLOW_PEAK / peak) : color;
 }
 
 /** Linear emissive radiance of a material, capped so HDR strengths stay coloured. */

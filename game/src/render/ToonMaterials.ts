@@ -103,6 +103,7 @@ export function toonifyScene(root: THREE.Object3D): void {
         map: material.map,
         emissive: material.emissive,
         emissiveIntensity: material.emissiveIntensity,
+        emissiveMap: material.emissiveMap,
         vertexColors: material.vertexColors,
         side: material.side,
         transparent: material.transparent,
