@@ -42,3 +42,6 @@ artifacts/canvas-inspection/
 # redistribution; a public repo would expose the files). Rebuild locally with
 # node game/scripts/build-music.mjs from the raw files in /music/.
 game/public/music/*.mp3
+
+# macOS screenshots (personal, never committed)
+Screenshot *.png
