@@ -190,7 +190,6 @@ export class Hud {
     }
   }
 
-  /** Shows an alarm banner (Bad Santa's arrival and theft) in the loud delivery-sin style. */
   /**
    * Spirit knocked out: the meter jolts and flashes red and the amount
    * floats up off it ("-20%"), so the loss is felt, not just a shorter bar.
@@ -234,6 +233,7 @@ export class Hud {
     }
   }
 
+  /** Shows an alarm banner (Bad Santa's chase events) in the loud delivery-sin style. */
   showAlert(text: string): void {
     this.banner(text, 'delivery-sin');
   }
