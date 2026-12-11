@@ -153,6 +153,7 @@ export class Minimap {
     // Markers (rotated into view space; pinned to the rim if far).
     const sin = Math.sin(-heading);
     const cos = Math.cos(-heading);
+    this.drawCompass(radius, sin, cos);
     for (const marker of markers) {
       const dx = marker.x - x;
       const dz = marker.z - z;
@@ -344,6 +345,40 @@ export class Minimap {
     ctx.lineWidth = 2 * dpr;
     ctx.strokeStyle = threat ? '#2a0a08' : household === 'nice' ? '#ffffff' : '#d0352b';
     ctx.stroke();
+  }
+
+  /**
+   * N/E/S/W letters just inside the rim. The map is heading-up, so world north
+   * (-z) sits at view angle -heading; the other points follow at 90° steps.
+   * N is red and larger, like a compass needle; the rest are grey with a halo.
+   */
+  private drawCompass(radius: number, sin: number, cos: number): void {
+    const ctx = this.context;
+    const dpr = this.sizePx / (this.canvas.clientWidth || 180);
+    const inset = radius - 10 * dpr;
+    // View-space unit vectors of world north/east/south/west (same transform as markers).
+    const points: readonly [string, number, number][] = [
+      ['N', sin, -cos],
+      ['E', cos, sin],
+      ['S', -sin, cos],
+      ['W', -cos, -sin],
+    ];
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const [letter, ux, uy] of points) {
+      const north = letter === 'N';
+      const x = radius + ux * inset;
+      const y = radius + uy * inset;
+      ctx.font = `${north ? 800 : 700} ${(north ? 13 : 10) * dpr}px "Roboto", "Avenir Next", "Segoe UI", sans-serif`;
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = COLORS.labelHalo;
+      ctx.strokeText(letter, x, y);
+      ctx.fillStyle = north ? '#d0352b' : COLORS.label;
+      ctx.fillText(letter, x, y);
+    }
+    ctx.restore();
   }
 
   /** Google-style navigation chevron at the centre, pointing up (direction of travel). */
