@@ -4,7 +4,7 @@ import type { PropModel, RiderModel } from './PropKit';
 import { riderSeatFrames } from './YetiRiders';
 
 /**
- * Draws Bad Santa (see {@link BadSantaChase}): the workshop Santa baked
+ * Draws Bad Santa (see {@link BadSantaChase}) and his snowballs: the workshop Santa baked
  * astride a snowmobile exactly like the yeti riders, his suit sooted to a
  * dark crimson/charcoal, plus a pair of glowing red eyes so he reads as
  * trouble at night. One instance: plain Meshes sharing the kit's geometry,
@@ -24,6 +24,10 @@ const EYE_COLOR = 0xff2a12;
 const EYE_RADIUS = 0.028;
 const EYE_HEIGHT = 0.36;
 const EYE_APART = 0.045;
+/** Snowballs: radius (m), lumpiness (icosphere detail) and colour (cool white, so they read against warm lamplight). */
+const SNOWBALL_RADIUS = 0.26;
+const SNOWBALL_DETAIL = 1;
+const SNOWBALL_COLOR = 0xeef4ff;
 /** Ride bob height (m) and rate (Hz), lean per rad/s of yaw rate and its clamp (rad). */
 const BOB_HEIGHT = 0.05;
 const BOB_HZ = 3.4;
@@ -32,14 +36,33 @@ const MAX_LEAN = 0.32;
 
 export class BadSantaRig {
   readonly group = new THREE.Group();
-  /** The eyes are the only geometry/material this rig creates (and frees). */
+  /** His snowballs in flight (world space; add to the scene beside `group`). */
+  readonly snowballs = new THREE.Group();
+  /** The eyes and snowballs are the only geometry/materials this rig creates (and frees). */
   private readonly eyeGeometry = new THREE.SphereGeometry(EYE_RADIUS, 8, 6);
   private readonly eyeMaterial = new THREE.MeshBasicMaterial({ color: EYE_COLOR });
+  private readonly snowballGeometry = new THREE.IcosahedronGeometry(SNOWBALL_RADIUS, SNOWBALL_DETAIL);
+  private readonly snowballMaterial = new THREE.MeshStandardMaterial({ color: SNOWBALL_COLOR, roughness: 1 });
+  private readonly snowballMeshes: THREE.Mesh[] = [];
   private clock = 0;
   private lean = 0;
 
-  constructor(santa: RiderModel, sled: PropModel) {
+  /**
+   * @param santa - The baked workshop Santa (sooted here).
+   * @param sled - The snowmobile prop.
+   * @param maxSnowballs - Size of the chase's snowball pool.
+   */
+  constructor(santa: RiderModel, sled: PropModel, maxSnowballs: number) {
     this.group.name = 'BadSanta';
+    this.snowballs.name = 'BadSantaSnowballs';
+    for (let i = 0; i < maxSnowballs; i++) {
+      const ball = new THREE.Mesh(this.snowballGeometry, this.snowballMaterial);
+      ball.name = 'bad-santa-snowball';
+      ball.visible = false;
+      ball.castShadow = true;
+      this.snowballs.add(ball);
+      this.snowballMeshes.push(ball);
+    }
     this.group.rotation.order = 'YXZ';
     this.group.visible = false;
     const { sledFrame, riderFrame } = riderSeatFrames(santa, sled, SANTA_SCALE);
@@ -81,6 +104,13 @@ export class BadSantaRig {
    * @param delta - Frame time (s); 0 freezes the bob (reduced motion).
    */
   update(chase: BadSantaChase, delta: number): void {
+    chase.balls.forEach((ball, index) => {
+      const mesh = this.snowballMeshes[index];
+      if (!mesh) return;
+      mesh.visible = ball.active;
+      // Height is above the ground; the streets sit at y = 0.
+      if (ball.active) mesh.position.set(ball.x, ball.y, ball.z);
+    });
     this.group.visible = chase.active;
     if (!chase.active) {
       this.lean = 0;
@@ -95,10 +125,12 @@ export class BadSantaRig {
     this.group.rotation.set(0, chase.yaw, this.lean);
   }
 
-  /** Frees the eyes (the body and sled belong to the kit owner). */
+  /** Frees the eyes and snowballs (the body and sled belong to the kit owner). */
   dispose(): void {
     this.eyeGeometry.dispose();
     this.eyeMaterial.dispose();
+    this.snowballGeometry.dispose();
+    this.snowballMaterial.dispose();
   }
 }
 

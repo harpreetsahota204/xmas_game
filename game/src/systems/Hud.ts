@@ -100,6 +100,12 @@ export class Hud {
   private readonly loadingScreen = this.getElement('#loading-screen');
   private readonly pauseScreen = this.getElement('#pause-screen');
   private readonly resultsScreen = this.getElement('#results-screen');
+  private readonly pursuit = this.getElement('#pursuit');
+  private readonly pursuitLabel = this.getElement('#pursuit-label');
+  private readonly pursuitFill = this.getElement('#pursuit-fill');
+  /** Last pursuit state and fill written (skips redundant DOM writes). */
+  private pursuitState = 'off';
+  private pursuitShare = -1;
 
   /** Tier shown on the live counter last frame (drives the tier-up pop). */
   private lastLiveTier = 0;
@@ -166,6 +172,27 @@ export class Hud {
   }
 
   /** Shows an alarm banner (Bad Santa's arrival and theft) in the loud delivery-sin style. */
+  /**
+   * Bad Santa's pursuit badge: hidden when he's away, red "He sees you"
+   * while he has eyes on the sleigh, amber "Stay hidden" with a bar filling
+   * toward losing him while he searches.
+   *
+   * @param state - 'off', 'spotted' or 'searching'.
+   * @param lostShare - While searching: how close to losing him (0..1).
+   */
+  setPursuit(state: 'off' | 'spotted' | 'searching', lostShare = 0): void {
+    if (state !== this.pursuitState) {
+      this.pursuitState = state;
+      this.pursuit.dataset.state = state;
+      this.setText(this.pursuitLabel, state === 'searching' ? 'Stay hidden' : 'He sees you');
+    }
+    const share = Math.round(Math.min(1, Math.max(0, lostShare)) * 100) / 100;
+    if (share !== this.pursuitShare) {
+      this.pursuitShare = share;
+      this.pursuitFill.style.transform = `scaleX(${share})`;
+    }
+  }
+
   showAlert(text: string): void {
     this.banner(text, 'delivery-sin');
   }
