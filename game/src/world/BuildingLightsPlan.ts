@@ -158,8 +158,7 @@ const SALT = {
 // =============================================================================
 
 /** Bulb colour scheme of one string. */
-/** Bulb colour schemes; 'red' is all red (the HUMBUG signs). */
-export type BulbPalette = 'classic' | 'warm' | 'candy' | 'red';
+export type BulbPalette = 'classic' | 'warm' | 'candy';
 
 /** One string of bulbs on a façade: scallops (or straight clips) between wire anchors. */
 export interface LightStrand {
