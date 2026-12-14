@@ -1,0 +1,110 @@
+# Turns an "Add my city" issue (docs/GALLERY.md, Option B) into a pull request,
+# so adding a city only takes a maintainer's review and merge.
+#
+# The issue body is untrusted: anyone with a GitHub account can open one. It is
+# read only by the scripts, from the event file at $GITHUB_EVENT_PATH. Never put
+# a ${{ github.event.issue.* }} expression inside a run: line here; the text
+# would be pasted into the shell script and could run commands (script
+# injection). Only the issue number, which is always an integer, is used in
+# expressions, and only in env: and the concurrency group.
+#
+# Flow: build the entry and thumbnail (scripts/gallery/issue-to-pr.mjs), run the
+# unit tests, force-push gallery/issue-<n>, then open or update the PR and
+# comment on the issue (scripts/gallery/publish.mjs). Editing the issue re-runs
+# all of it.
+#
+# Pull requests opened with GITHUB_TOKEN don't trigger other workflows, so
+# ci.yml never runs on the bot's PRs. That's why the unit tests, which include
+# the gallery validator and the thumbnail check, run here, before the PR exists.
+#
+# Needs Settings → Actions → General → "Allow GitHub Actions to create and
+# approve pull requests" turned on; until then the bot comment says so.
+name: Gallery from issue
+
+on:
+  issues:
+    types: [opened, edited, labeled]
+
+permissions:
+  contents: write # push the gallery/issue-<n> branch
+  pull-requests: write # open or update the pull request
+  issues: write # comment on the issue
+
+# One run per issue at a time. A newer edit replaces a run still in progress;
+# every step is safe to repeat, so the newest answers simply win.
+concurrency:
+  group: gallery-issue-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  issue-to-pr:
+    # Only open gallery issues, and only in this repository: the workflow is
+    # copied into every fork, where it should stay idle. For "labeled", react to
+    # the gallery label itself, not to any other label added later.
+    if: >-
+      github.repository == 'harpreetsahota204/xmas_game' &&
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'gallery') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'gallery')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: game
+    env:
+      BRANCH: gallery/issue-${{ github.event.issue.number }}
+    steps:
+      # Always build on main, whatever the event's ref, so every run starts
+      # from the current gallery and the branch holds exactly one new card.
+      - id: checkout
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+
+      # Installed explicitly rather than trusting the runner image to ship it.
+      # Recommended extras (Ghostscript, SVG and other delegates) are skipped:
+      # the script only ever decodes PNG, JPEG, GIF and WebP.
+      - name: Install ImageMagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+
+      - run: npm ci
+
+      - id: prepare
+        name: Build the gallery entry from the issue
+        run: node scripts/gallery/issue-to-pr.mjs
+
+      # The real gate: the same suite ci.yml runs, now including the new entry
+      # and its thumbnail.
+      - id: test
+        name: Unit tests
+        run: npm run test:unit
+
+      - id: push
+        name: Force-push gallery/issue-<n>
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git add public/gallery
+          git commit -F "$RUNNER_TEMP/gallery-commit.txt"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+      # Runs after failures too, to tell the submitter what happened, but not
+      # when a newer run cancelled this one.
+      - name: Open or update the PR and comment on the issue
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: node scripts/gallery/publish.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+          PUSH_OUTCOME: ${{ steps.push.outcome }}
