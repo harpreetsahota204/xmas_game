@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from './MapData';
 import { pointInPolygon } from './MapSpatial';
-import { planHumbugSigns } from './HumbugSignsPlan';
+import { humbugStrokes, planHumbugSigns } from './HumbugSignsPlan';
 
 const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
 const signs = planHumbugSigns(map);
@@ -23,26 +23,29 @@ describe('planHumbugSigns', () => {
     expect(ahead).toBeGreaterThan(0);
   });
 
-  it('hangs every sign just under the roof, outside the wall, all red bulbs', () => {
+  it('stands every sign on its roof, just behind the front wall, legs clear of the roof', () => {
     for (const sign of signs) {
       const building = map.buildings[sign.building];
-      expect(sign.y + sign.letterHeight / 2).toBeLessThan(building.height);
-      expect(sign.y - sign.letterHeight / 2).toBeGreaterThan(building.height * 0.45);
-      expect(pointInPolygon(sign.x, sign.z, building.footprint)).toBe(false);
-      expect(sign.strands.length).toBe(9);
-      for (const strand of sign.strands) {
-        expect(strand.palette).toBe('red');
-        expect(strand.sags.length).toBe(strand.anchors.length - 1);
-      }
+      expect(sign.roof).toBe(building.height);
+      expect(sign.y - sign.height / 2).toBeGreaterThan(building.height);
+      expect(pointInPolygon(sign.x, sign.z, building.footprint)).toBe(true);
+      // Just behind the wall: a couple of metres out along the facing is off the roof.
+      expect(pointInPolygon(sign.x + sign.normal[0] * 2, sign.z + sign.normal[1] * 2, building.footprint)).toBe(false);
     }
   });
 
-  it('reads left to right for someone facing the wall', () => {
+  it('lays HUMBUG out left to right inside the board', () => {
     for (const sign of signs) {
-      // First stroke of H is the leftmost; the viewer's right is (nz, -nx).
-      const [hx, , hz] = sign.strands[0].anchors[0];
-      const across = (hx - sign.x) * sign.normal[1] - (hz - sign.z) * sign.normal[0];
-      expect(across).toBeLessThan(0);
+      const strokes = humbugStrokes(sign.unit);
+      expect(strokes.length).toBe(9);
+      const xs = strokes.flat().map(([x]) => x);
+      const ys = strokes.flat().map(([, y]) => y);
+      expect(Math.min(...xs)).toBeGreaterThan(-sign.width / 2);
+      expect(Math.max(...xs)).toBeLessThan(sign.width / 2);
+      expect(Math.min(...ys)).toBeGreaterThan(-sign.height / 2);
+      expect(Math.max(...ys)).toBeLessThan(sign.height / 2);
+      // H's first stroke is the leftmost.
+      expect(strokes[0][0][0]).toBe(Math.min(...xs));
     }
   });
 
