@@ -12,10 +12,7 @@ import type { OpticalClinic } from './OpticalClinicsPlan';
  *   lamps;
  * - the optician's classic projecting sign on a wrought-iron bracket: a
  *   double-sided "ACADEMY / OPTICAL" board with a giant pair of spectacles
- *   hanging under it, neon-rimmed lenses painted with cartoon eyes;
- * - on one-storey blocks, a rooftop sign on an iron frame: the name in
- *   cream capitals on a dark board, ringed in red neon, read against the
- *   sky from down the street.
+ *   hanging under it, neon-rimmed lenses painted with cartoon eyes.
  *
  * Draw cost: two draw calls for every clinic in the city. All signs merge
  * into one cel-shaded, inked mesh (boards, mouldings, ironwork, lamp shades;
@@ -83,13 +80,12 @@ const ATLAS_WIDTH = 2048;
 const ATLAS_HEIGHT = 1536;
 /**
  * Left half: one fascia per clinic, stacked. Right half: the blade board,
- * the lens, a white swatch (neon, bulbs) and the rooftop panels, stacked.
+ * the lens and a white swatch (neon, bulbs).
  */
 const FASCIA_STACK = { x: 0, y: 0, w: 1024, h: 1536 };
 const BLADE_REGION = { x: 1024, y: 0, w: 1024, h: 464 };
 const LENS_REGION = { x: 1024, y: 480, w: 512, h: 512 };
 const WHITE_REGION = { x: 1600, y: 600, w: 64, h: 64 };
-const ROOF_STACK = { x: 1024, y: 1000, w: 1024, h: 536 };
 
 function uvRect(r: PixelRect): UvRect {
   // Canvas y runs down; texture v runs up (flipY).
@@ -257,31 +253,8 @@ function stack(area: PixelRect, aspects: readonly number[]): PixelRect[] {
   });
 }
 
-/** The rooftop panel: cream capitals with a painted red neon halo on a near-black board. */
-function drawRoof(g: CanvasRenderingContext2D, r: PixelRect): void {
-  g.fillStyle = '#1b1216';
-  g.fillRect(r.x, r.y, r.w, r.h);
-  g.strokeStyle = '#5a1712';
-  g.lineWidth = Math.max(3, r.h * 0.04);
-  g.strokeRect(r.x + r.h * 0.08, r.y + r.h * 0.08, r.w - r.h * 0.16, r.h - r.h * 0.16);
-  const size = fit(g, 'ACADEMY OPTICAL', '800', r.h * 0.62, r.w - r.h * 0.5, 0.06);
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  const y = r.y + r.h * 0.53;
-  spaced(g, 'ACADEMY OPTICAL', r.x + r.w / 2, size, 0.06, (char, cx) => {
-    g.shadowColor = '#ff3b2a';
-    g.shadowBlur = size * 0.25;
-    g.fillStyle = '#ffe9b8';
-    g.fillText(char, cx, y);
-    g.shadowBlur = 0;
-    g.lineWidth = Math.max(2, size * 0.04);
-    g.strokeStyle = '#c8321f';
-    g.strokeText(char, cx, y);
-  });
-}
-
 /** Paints the sign atlas, or returns null where there is no DOM (unit tests). */
-function createSignAtlas(fascias: readonly PixelRect[], roofs: readonly PixelRect[]): THREE.CanvasTexture | null {
+function createSignAtlas(fascias: readonly PixelRect[]): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_WIDTH;
@@ -291,7 +264,6 @@ function createSignAtlas(fascias: readonly PixelRect[], roofs: readonly PixelRec
   g.fillStyle = '#152a23';
   g.fillRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
   for (const r of fascias) drawFascia(g, r.x, r.y, r.w, r.h);
-  for (const r of roofs) drawRoof(g, r);
   drawBlade(g, BLADE_REGION);
   drawLens(g, LENS_REGION);
   g.fillStyle = '#ffffff';
@@ -477,32 +449,6 @@ function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
   }
 }
 
-/** The rooftop sign: iron legs and stays, the lettered panel in a cream frame, a red neon border. */
-function addRoof(clinic: OpticalClinic, roofUv: UvRect, toon: Batch, glow: Batch): void {
-  const roof = clinic.roof;
-  if (!roof) return;
-  const frame = wallFrame(roof.x, roof.z, clinic.normal);
-  const { width: W, height: H, y } = roof;
-  const bottom = y - H / 2;
-  const base = bottom - 0.45;
-  const iron = linear(COLOR.iron);
-  // Panel and its frame.
-  toon.add(new THREE.BoxGeometry(W + 0.12, H + 0.12, 0.1), at(frame, 0, y, 0), linear(COLOR.cream));
-  toon.add(new THREE.BoxGeometry(W, H, 0.12), at(frame, 0, y, 0), linear(COLOR.iron));
-  glow.add(new THREE.PlaneGeometry(W, H), at(frame, 0, y, 0.064), FACE_LIGHT.clone().multiplyScalar(0.95), roofUv);
-  glow.add(new THREE.TubeGeometry(roundedRectCurve(W - 0.12, H - 0.12, 0.12), 96, 0.026, 6, true), at(frame, 0, y, 0.1), NEON_RED);
-  // Legs down to the roof and raking stays behind them.
-  const legs = Math.max(2, Math.round(W / 2.6) + 1);
-  for (let k = 0; k < legs; k++) {
-    const x = -W / 2 + 0.15 + (k * (W - 0.3)) / (legs - 1);
-    toon.add(new THREE.BoxGeometry(0.07, y + H / 2 - base, 0.07), at(frame, x, (base + y + H / 2) / 2, -0.09), iron);
-    const { matrix, length } = rodMatrix(frame, new THREE.Vector3(x, y, -0.1), new THREE.Vector3(x, base, -1.1));
-    toon.add(new THREE.CylinderGeometry(0.025, 0.025, length, 5), matrix, iron);
-  }
-  // Cross bracing between the legs, under the panel.
-  toon.add(new THREE.BoxGeometry(W - 0.2, 0.05, 0.05), at(frame, 0, (base + bottom) / 2, -0.09), iron);
-}
-
 // =============================================================================
 // System
 // =============================================================================
@@ -519,16 +465,12 @@ export class OpticalClinics {
   constructor(clinics: readonly OpticalClinic[]) {
     this.clinics = clinics;
     const fascias = stack(FASCIA_STACK, clinics.map((clinic) => clinic.fascia.height / clinic.fascia.width));
-    const roofed = clinics.filter((clinic) => clinic.roof);
-    const roofs = stack(ROOF_STACK, roofed.map((clinic) => (clinic.roof ? clinic.roof.height / clinic.roof.width : 0)));
-    this.atlas = createSignAtlas(fascias, roofs);
+    this.atlas = createSignAtlas(fascias);
     const toon = new Batch();
     const glow = new Batch();
     clinics.forEach((clinic, i) => {
       addFascia(clinic, uvRect(fascias[i]), toon, glow);
       addBlade(clinic, toon, glow);
-      const roof = roofed.indexOf(clinic);
-      if (roof >= 0) addRoof(clinic, uvRect(roofs[roof]), toon, glow);
     });
 
     const boards = new THREE.Mesh(toon.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));

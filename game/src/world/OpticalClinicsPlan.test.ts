@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { findHouseSites, type HouseModelFrame } from './HouseSites';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
-import { pointInPolygon, ringDistance } from './MapSpatial';
+import { ringDistance } from './MapSpatial';
 import { clinicBayKeys, MIN_SPACING, nearClinicFascia, planOpticalClinics, spawnScore } from './OpticalClinicsPlan';
 import { planShopWindows, planStorefronts } from './ShopWindowsPlan';
 
@@ -16,9 +16,9 @@ const storefronts = planStorefronts(map, skip);
 const clinics = planOpticalClinics(map, storefronts);
 
 describe('planOpticalClinics', () => {
-  it('places six to eight clinics, at least 250 m apart', () => {
-    expect(clinics.length).toBeGreaterThanOrEqual(6);
-    expect(clinics.length).toBeLessThanOrEqual(8);
+  it('places ten to twelve clinics, at least MIN_SPACING apart', () => {
+    expect(clinics.length).toBeGreaterThanOrEqual(10);
+    expect(clinics.length).toBeLessThanOrEqual(12);
     for (let i = 0; i < clinics.length; i++) {
       for (let j = i + 1; j < clinics.length; j++) {
         const gap = Math.hypot(clinics[i].fascia.x - clinics[j].fascia.x, clinics[i].fascia.z - clinics[j].fascia.z);
@@ -81,16 +81,6 @@ describe('planOpticalClinics', () => {
       // The bracket hangs off the same wall, high enough that the sign clears the pavement.
       expect(ringDistance(clinic.blade.x, clinic.blade.z, building.footprint)).toBeLessThan(0.05);
       expect(clinic.blade.y).toBeLessThan(building.height);
-    }
-  });
-
-  it('stands rooftop signs only on one-storey clinics, on the roof behind the façade', () => {
-    expect(clinics.some((clinic) => clinic.roof)).toBe(true);
-    for (const clinic of clinics) {
-      if (!clinic.roof) continue;
-      expect(clinic.kind).toBe('standalone');
-      expect(pointInPolygon(clinic.roof.x, clinic.roof.z, map.buildings[clinic.building].footprint)).toBe(true);
-      expect(clinic.roof.y - clinic.roof.height / 2).toBeGreaterThan(map.buildings[clinic.building].height);
     }
   });
 
