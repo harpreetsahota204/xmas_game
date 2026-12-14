@@ -13,6 +13,7 @@ import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { cellKey } from './MapSpatial';
 import type { HouseSite } from './HouseSites';
+import { planHumbugSigns, type HumbugSign } from './HumbugSignsPlan';
 import { nearClinicFascia, type OpticalClinic } from './OpticalClinicsPlan';
 import { createWreathFarGeometry, createWreathGeometry } from './WreathModel';
 
@@ -96,6 +97,7 @@ const PALETTES: Record<BulbPalette, readonly THREE.Color[]> = {
   classic: [RED, GREEN, AMBER, BLUE, WARM_WHITE],
   warm: [WARM_WHITE],
   candy: [RED, WARM_WHITE],
+  red: [RED],
 };
 /** Twinkle modes (aBulb.z): gentle per-bulb shimmer, marquee chase, slow glow (wreath lights). */
 const MODE_TWINKLE = 0;
@@ -152,6 +154,8 @@ export class BuildingLights {
   /** Everything this module draws; add it to the scene. */
   readonly group = new THREE.Group();
   readonly stats: BuildingLightsStats;
+  /** The red-bulb HUMBUG signs (their buildings carry no other lights). */
+  readonly humbugSigns: readonly HumbugSign[];
   private readonly time = { value: 0 };
   private readonly bulbMaterial: THREE.ShaderMaterial;
   private readonly bulbs: THREE.Points;
@@ -176,8 +180,14 @@ export class BuildingLights {
     this.group.name = 'BuildingLights';
     const skip = landmarkSuppressedBuildings(map);
     for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
+    for (const clinic of clinics) skip.add(clinic.building);
+    this.humbugSigns = planHumbugSigns(map, skip);
+    for (const clinic of clinics) skip.delete(clinic.building);
+    // A sign building carries only its sign, so the word reads cleanly.
+    for (const sign of this.humbugSigns) skip.add(sign.building);
     const plan = planBuildingLights(map, { skip });
     plan.strands = plan.strands.filter((strand) => strand.anchors.every(([x, y, z]) => !nearClinicFascia(x, y, z, clinics)));
+    for (const sign of this.humbugSigns) plan.strands.push(...sign.strands);
     this.wreaths = plan.wreaths;
 
     const pitchScale = viewScale < 1 ? MOBILE_PITCH_SCALE : 1;
