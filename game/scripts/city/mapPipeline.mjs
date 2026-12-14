@@ -63,7 +63,7 @@ const METERS_PER_DEG_LON = 111320.0;
  * the bigger classes). This is also the drivable allowlist: footways, service
  * roads, cycleways and the like are not game roads.
  */
-export const ROAD_WIDTHS = new Map([
+const ROAD_WIDTHS = new Map([
   ['motorway', 12.0],
   ['trunk', 11.0],
   ['primary', 10.0],
@@ -121,13 +121,13 @@ const MIN_HEIGHT = 3.0;
 const MAX_HEIGHT = 60.0;
 
 /** Footprints under 4 m^2 are kiosks, switch boxes or digitising slivers. */
-export const MIN_FOOTPRINT_AREA_M2 = 4.0;
+const MIN_FOOTPRINT_AREA_M2 = 4.0;
 
 /** `leisure` values drawn as parkland. */
 const PARK_LEISURE_VALUES = new Set(['park', 'garden', 'pitch', 'playground', 'nature_reserve']);
 
 /** The ODbL credit the game must show for derived OSM data. */
-export const ATTRIBUTION = 'Map data (c) OpenStreetMap contributors, available under the ODbL';
+const ATTRIBUTION = 'Map data (c) OpenStreetMap contributors, available under the ODbL';
 
 /** A leading decimal number, tolerating units ("15", "19.9 m", "12m"). */
 const HEIGHT_RE = /^\s*([0-9]+(?:\.[0-9]+)?)/;
@@ -143,7 +143,7 @@ const HEIGHT_RE = /^\s*([0-9]+(?:\.[0-9]+)?)/;
  * @param {number} value - Metres.
  * @returns {number} The snapped value.
  */
-export function snap(value) {
+function snap(value) {
   return pyRound(value, 1) + 0.0;
 }
 
@@ -151,7 +151,7 @@ export function snap(value) {
  * Projects WGS84 lat/lon into local metres around an origin (the bbox
  * centre): +x east, +z south, matching the game's ground plane.
  */
-export class LocalProjection {
+class LocalProjection {
   /**
    * Stores the origin and precomputes the longitude scale at its latitude.
    *
@@ -226,7 +226,7 @@ function samePoint(a, b) {
  * @param {Point[]} points - Polyline or ring.
  * @returns {Point[]} The points without consecutive repeats.
  */
-export function dedupeConsecutive(points) {
+function dedupeConsecutive(points) {
   /** @type {Point[]} */
   const result = [];
   for (const pt of points) {
@@ -244,7 +244,7 @@ export function dedupeConsecutive(points) {
  * @returns {number | null} Turn in degrees, or null when a neighbouring
  *   segment has zero length (treated as "keep the vertex").
  */
-export function turnAngleDeg(a, b, c) {
+function turnAngleDeg(a, b, c) {
   const abx = b[0] - a[0];
   const abz = b[1] - a[1];
   const bcx = c[0] - b[0];
@@ -279,7 +279,7 @@ function clamp(v, lo, hi) {
  * @param {number} thresholdDeg - Minimum turn to keep a vertex.
  * @returns {Point[]} The simplified points.
  */
-export function simplifyPolyline(points, thresholdDeg) {
+function simplifyPolyline(points, thresholdDeg) {
   if (points.length <= 2) return [...points];
   /** @type {Point[]} */
   const kept = [points[0]];
@@ -297,7 +297,7 @@ export function simplifyPolyline(points, thresholdDeg) {
  * @param {Point[]} points - Ring, possibly closed.
  * @returns {Point[]} The open ring.
  */
-export function openRing(points) {
+function openRing(points) {
   if (points.length > 1 && samePoint(points[0], points[points.length - 1])) return points.slice(0, -1);
   return points;
 }
@@ -308,7 +308,7 @@ export function openRing(points) {
  * @param {Point[]} points - Ring in local metres.
  * @returns {number} Area in square metres.
  */
-export function shoelaceArea(points) {
+function shoelaceArea(points) {
   const n = points.length;
   if (n < 3) return 0.0;
   let total = 0.0;
@@ -326,7 +326,7 @@ export function shoelaceArea(points) {
  * @param {Point[]} points - Polyline in local metres.
  * @returns {number} Length in kilometres.
  */
-export function polylineLengthKm(points) {
+function polylineLengthKm(points) {
   let total = 0.0;
   for (let i = 0; i < points.length - 1; i++) {
     total += pyHypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1]);
@@ -359,7 +359,7 @@ function tag(tags, key) {
  * @returns {{ nodes: Map<number, [number, number]>, ways: OverpassWay[] }}
  *   Node id -> [lat, lon], and the way elements.
  */
-export function indexOverpass(dump) {
+function indexOverpass(dump) {
   /** @type {Map<number, [number, number]>} */
   const nodes = new Map();
   /** @type {OverpassWay[]} */
@@ -404,7 +404,7 @@ function wayToPoints(way, nodes, proj) {
  * @param {string} highwayClass - The `highway` tag value.
  * @returns {number | null} Width in metres.
  */
-export function roadWidth(highwayClass) {
+function roadWidth(highwayClass) {
   const width = ROAD_WIDTHS.get(highwayClass);
   if (width !== undefined) return width;
   if (highwayClass.endsWith('_link')) {
@@ -482,7 +482,7 @@ export function stableHeightVariation(wayId) {
  * @param {OverpassWay} way - The building way.
  * @returns {number} Height in metres.
  */
-export function resolveHeight(way) {
+function resolveHeight(way) {
   /** @type {number | null} */
   let height = null;
   const heightTag = tag(way.tags, 'height');
@@ -988,7 +988,7 @@ function dryRivers(ways, nodes, proj, water, bboxLocal, rebuilt) {
  * @param {RoadSegment} road - A road record.
  * @returns {boolean} True for a preferred spawn road.
  */
-export function isPreferredSpawnRoad(road) {
+function isPreferredSpawnRoad(road) {
   return road.name !== '' && !road.class.startsWith('motorway');
 }
 
@@ -1004,7 +1004,7 @@ export function isPreferredSpawnRoad(road) {
  *   heading in radians (0 = north / -z, clockwise positive, the game's
  *   convention) rounded to 4 decimals, and the spawn road's name.
  */
-export function chooseSpawn(roads, anchor) {
+function chooseSpawn(roads, anchor) {
   const preferred = roads.filter(isPreferredSpawnRoad);
   const candidates = preferred.length > 0 ? preferred : roads;
   /** @type {Point} */

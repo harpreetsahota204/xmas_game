@@ -37,7 +37,7 @@ export const SIZE_LIMITS = {
 };
 
 /** Winnipeg's built map, the yardstick for the post-build size notice. */
-export const WINNIPEG_REFERENCE = { mapBytes: 500_464, buildings: 2604, roadKm: 82.2, areaKm2: 5.26 };
+export const WINNIPEG_REFERENCE = { mapBytes: 500_464, buildings: 2604, areaKm2: 5.26 };
 
 /** Folder-name rule from CityPack.slug: lowercase letters, digits, single hyphens. */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -45,7 +45,7 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_TEXT = 40;
 
 /** Example command reused in help and error text. */
-export const EXAMPLE =
+const EXAMPLE =
   'npm run new-city -- --slug halifax --name Halifax --region "Nova Scotia, Canada" --center 44.6476,-63.5728';
 
 /** Full usage text for --help and argument errors. */
@@ -328,7 +328,7 @@ function suggestSlug(text) {
  * @param {string[]} errors - Collects problems.
  * @returns {LatLon | null} The point, or null when invalid.
  */
-export function parseLatLon(option, text, errors) {
+function parseLatLon(option, text, errors) {
   const parts = text.split(',').map((p) => p.trim());
   const [lat, lon] = parts.map(Number);
   if (parts.length !== 2 || parts.some((p) => p === '') || !Number.isFinite(lat) || !Number.isFinite(lon)) {
@@ -357,7 +357,7 @@ export function parseLatLon(option, text, errors) {
  * @param {string[]} errors - Collects problems.
  * @returns {number | null} Metres, or null when invalid.
  */
-export function parseSize(text, errors) {
+function parseSize(text, errors) {
   const match = /^\s*(\d+(?:\.\d+)?)\s*(m|km)?\s*$/i.exec(text);
   if (!match) {
     errors.push(`--size "${text}" should be a distance in metres, e.g. --size 1500 (or --size 1.5km).`);

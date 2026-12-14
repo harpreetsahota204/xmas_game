@@ -126,8 +126,8 @@ export async function runNewCity(argv, io = {}) {
   }
 
   // 2. Build.
+  const known = riverNames(dump);
   for (const river of options.rivers) {
-    const known = riverNames(dump);
     if (!known.includes(river)) {
       err(
         `Note: no river called "${river}" in this area` +
