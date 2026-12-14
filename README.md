@@ -54,3 +54,21 @@ Requires Node.js 18+.
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
 available under the [Open Data Commons Open Database License](https://opendatacommons.org/licenses/odbl/).
 The playable district is derived from OpenStreetMap and reproduced under the same terms.
+
+## License
+
+Santa Sleigh Delivery is source-available under the
+[Business Source License 1.1](LICENSE), and **becomes open source under Apache 2.0 on
+2029-12-14**.
+
+In plain English, until then:
+
+- **Yes:** fork it, remake it for your city, change anything, host it publicly, share it,
+  and use it at home, at school, at a community event or at your company's holiday party.
+- **No:** selling the game or your version of it, or charging people to play it, without
+  the author's permission.
+
+The 3D models, sound effects, music, font and map data aren't covered by this license.
+They keep their own licenses, listed in [docs/ASSETS.md](docs/ASSETS.md), which also
+says what forks may do with each. Contributions (gallery entries, fixes) are accepted
+under the same license as the project.
