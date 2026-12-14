@@ -74,9 +74,22 @@ Open your fork in your agent and paste:
 
 ## Option B: fill in a form (no git needed)
 
-[Open an "Add my city" issue](https://github.com/harpreetsahota204/xmas_game/issues/new?template=add-your-city.yml),
-fill in the fields and drag your screenshot into the form. A maintainer turns
-it into a gallery entry for you.
+1. [Open an "Add my city" issue](https://github.com/harpreetsahota204/xmas_game/issues/new?template=add-your-city.yml),
+   fill in the fields and drag your screenshot into the Screenshot box. Any
+   size is fine; the bot crops it to the card's 16:9 shape for you.
+2. Within a few minutes a bot replies on your issue:
+   - **Ready:** it links the pull request that adds your card. A maintainer
+     checks that your link plays and merges it, and your issue closes by
+     itself.
+   - **Something to fix:** it lists what's missing or too long, in the
+     form's own words.
+3. To fix something or change your card, open the **···** menu at the top of
+   your issue, choose **Edit**, and save. Every save runs the bot again: it
+   updates its comment and the pull request, so there's no need to open a new
+   issue.
+
+The bot only accepts a screenshot uploaded into the issue itself, not a link
+to an image on another site.
 
 ## What gets added
 

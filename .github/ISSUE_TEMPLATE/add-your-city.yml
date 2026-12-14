@@ -1,6 +1,8 @@
 # The no-git path into the city gallery (docs/GALLERY.md, Option B).
-# Fields mirror game/public/gallery/cities.json so a maintainer can copy them
-# straight into an entry.
+# Fields mirror game/public/gallery/cities.json. The gallery bot
+# (.github/workflows/gallery-from-issue.yml) finds each answer by its label, so
+# renaming a label means updating FORM_LABELS in game/src/gallery/issueForm.ts;
+# a unit test fails until the two match.
 name: Add my city to the gallery
 description: Rebuilt the game for your hometown? Get it listed in Santa's Other Stops.
 title: "gallery: add <your city>"
