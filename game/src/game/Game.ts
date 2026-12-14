@@ -51,6 +51,7 @@ declare global {
     /** QA only: Bad Santa's chase state; `start` brings him in now (if he isn't about). */
     __THREE_GAME_BAD_SANTA__?: (start?: boolean) => unknown;
     /** QA only: dressing prop counts and set-piece anchor points. */
+    __THREE_GAME_HUMBUG__?: () => { building: number; x: number; y: number; z: number; normal: [number, number]; spawn: boolean }[];
     __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks; mallSanta: [number, number] };
   }
 }
@@ -420,6 +421,9 @@ export class Game {
         this.buildingLights.update(this.sleigh.position);
         this.shopWindows.update(this.sleigh.position);
       };
+      // QA: where the HUMBUG signs went (for screenshot probes).
+      window.__THREE_GAME_HUMBUG__ = () =>
+        this.buildingLights.humbugSigns.map(({ building, x, y, z, normal, spawn }) => ({ building, x, y, z, normal, spawn }));
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
       // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
       window.__THREE_GAME_ROUTE__ = () =>
