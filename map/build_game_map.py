@@ -745,6 +745,255 @@ def extract_areas(
     return areas
 
 
+# ---------------------------------------------------------------------------
+# Rivers drawn only as a centre line
+# ---------------------------------------------------------------------------
+
+# The Red River's riverbank is an OSM multipolygon relation, which the dump
+# (ways only) does not carry; only its waterway=river centre line is there.
+# Without a polygon the Esplanade Riel and Provencher bridges stand over dry
+# land, so the river is rebuilt from its centre line: widened to a typical
+# bank width, pulled in wherever buildings or streets come close.
+SYNTH_RIVER_NAMES = frozenset({"Red River"})
+# Half-width of the open river (m): the Red River is ~120-140 m wide at The Forks.
+RIVER_HALF_WIDTH: float = 64.0
+# Narrowest half-width (m) and the gap (m) the bank keeps to buildings and streets.
+RIVER_MIN_HALF_WIDTH: float = 28.0
+RIVER_BANK_MARGIN: float = 8.0
+# Centre-line resampling step (m) and the probe step (m) out to each bank.
+RIVER_SAMPLE_STEP: float = 15.0
+RIVER_PROBE_STEP: float = 2.0
+# Smoothing windows (samples): erode, then average, so the bank never pokes into a street.
+RIVER_ERODE: int = 2
+RIVER_SMOOTH: int = 3
+# Only the reach within this distance (m) of the slice is rebuilt.
+RIVER_REACH_MARGIN: float = 300.0
+# Buildings and streets this close (m) to the centre line are on the water
+# (bridge pods, the bridges themselves) and do not narrow it.
+RIVER_ON_WATER: float = 15.0
+# A river-water polygon whose nearest edge lies within this distance (m) of the
+# centre line is a tributary mouth (the Assiniboine at The Forks) and is joined to it.
+RIVER_MOUTH_JOIN: float = 160.0
+# Path classes that may run on the bank (riverwalks): they never narrow the river.
+RIVER_IGNORED_ROADS = frozenset({"footway", "path", "cycleway", "steps", "pedestrian", "track", "bridleway"})
+
+
+def _resample(points: PointList, step: float) -> PointList:
+    """Resamples a polyline at roughly even `step` spacing (keeps both ends)."""
+    out: PointList = [points[0]]
+    for a, b in zip(points, points[1:]):
+        length = math.dist(a, b)
+        count = max(1, int(math.ceil(length / step)))
+        for k in range(1, count + 1):
+            t = k / count
+            out.append([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+    return out
+
+
+def _point_in_ring(x: float, z: float, ring: PointList) -> bool:
+    """Even-odd point-in-polygon test."""
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, zi = ring[i]
+        xj, zj = ring[j]
+        if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _segment_distance(x: float, z: float, a: Point, b: Point) -> float:
+    """Distance from (x, z) to segment a-b."""
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dz * dz
+    t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((x - a[0]) * dx + (z - a[1]) * dz) / length2))
+    return math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)
+
+
+def _polyline_distance(x: float, z: float, points: PointList) -> float:
+    """Distance from (x, z) to a polyline."""
+    return min(_segment_distance(x, z, a, b) for a, b in zip(points, points[1:]))
+
+
+class _ObstacleGrid:
+    """Buildings and street segments in 50 m cells, for the bank probes."""
+
+    CELL = 50.0
+
+    def __init__(self) -> None:
+        self.cells: Dict[Tuple[int, int], List[Tuple[str, object]]] = {}
+
+    def _insert(self, min_x: float, min_z: float, max_x: float, max_z: float, item: Tuple[str, object]) -> None:
+        for cx in range(int(math.floor(min_x / self.CELL)), int(math.floor(max_x / self.CELL)) + 1):
+            for cz in range(int(math.floor(min_z / self.CELL)), int(math.floor(max_z / self.CELL)) + 1):
+                self.cells.setdefault((cx, cz), []).append(item)
+
+    def add_ring(self, ring: PointList) -> None:
+        xs = [p[0] for p in ring]
+        zs = [p[1] for p in ring]
+        self._insert(min(xs), min(zs), max(xs), max(zs), ("ring", ring))
+
+    def add_segment(self, a: Point, b: Point, half_width: float) -> None:
+        pad = half_width
+        self._insert(min(a[0], b[0]) - pad, min(a[1], b[1]) - pad, max(a[0], b[0]) + pad, max(a[1], b[1]) + pad, ("seg", (a, b, half_width)))
+
+    def hit(self, x: float, z: float) -> bool:
+        for kind, item in self.cells.get((int(math.floor(x / self.CELL)), int(math.floor(z / self.CELL))), []):
+            if kind == "ring":
+                if _point_in_ring(x, z, item):  # type: ignore[arg-type]
+                    return True
+            else:
+                a, b, half = item  # type: ignore[misc]
+                if _segment_distance(x, z, a, b) <= half:
+                    return True
+        return False
+
+
+def synthesize_rivers(
+    ways: List[OverpassWay],
+    nodes: Dict[int, LatLon],
+    proj: LocalProjection,
+    roads: List[RoadRecord],
+    buildings: List[BuildingRecord],
+    bbox_local: Tuple[float, float, float, float],
+) -> List[AreaRecord]:
+    """Rebuilds riverbank polygons for rivers the dump has only as centre lines.
+
+    Stage: join the river's centre-line ways, keep the reach near the slice,
+    resample it, probe out to each bank (stopping short of buildings and
+    streets that are not on the water), smooth the half-widths, and emit the
+    bank ring. Tributary mouths (river-water polygons ending near the centre
+    line) get a connector polygon so the confluence is continuous.
+
+    Args:
+        ways: all Overpass ways.
+        nodes: node lookup.
+        proj: the slice's projection.
+        roads: extracted roads (street clearance).
+        buildings: extracted buildings (building clearance).
+        bbox_local: slice bounds in local metres (min_x, min_z, max_x, max_z).
+
+    Returns:
+        New water polygons (river body plus any mouth connectors).
+    """
+    areas: List[AreaRecord] = []
+    min_x, min_z, max_x, max_z = bbox_local
+    margin = RIVER_REACH_MARGIN
+    near = lambda p: min_x - margin <= p[0] <= max_x + margin and min_z - margin <= p[1] <= max_z + margin  # noqa: E731
+    river_polys = [
+        way_to_points(way, nodes, proj)
+        for way in ways
+        if way.get("tags", {}).get("natural") == "water" and way.get("tags", {}).get("water") == "river"
+    ]
+    for way in ways:
+        tags = way.get("tags", {})
+        if tags.get("waterway") != "river" or tags.get("name") not in SYNTH_RIVER_NAMES:
+            continue
+        line = way_to_points(way, nodes, proj)
+        if line is None:
+            continue
+        keep = [i for i, p in enumerate(line) if near(p)]
+        if len(keep) < 2:
+            continue
+        centre = _resample(line[keep[0] : keep[-1] + 1], RIVER_SAMPLE_STEP)
+
+        # Obstacles: buildings and streets that are not on the water.
+        grid = _ObstacleGrid()
+        for building in buildings:
+            ring = building["footprint"]
+            if min(_polyline_distance(p[0], p[1], centre) for p in ring) > RIVER_ON_WATER:
+                grid.add_ring(ring)
+        for road in roads:
+            if road["class"] in RIVER_IGNORED_ROADS:
+                continue
+            pts = road["points"]
+            # A bridge crosses the centre line: none of its segments near the water count.
+            bridge = any(_crosses(a, b, centre) for a, b in zip(pts, pts[1:]))
+            for a, b in zip(pts, pts[1:]):
+                if bridge and min(_polyline_distance(p[0], p[1], centre) for p in (a, b)) < RIVER_HALF_WIDTH + 2 * RIVER_BANK_MARGIN:
+                    continue
+                grid.add_segment(a, b, road["width"] / 2)
+
+        # Probe each bank.
+        widths: List[List[float]] = [[], []]
+        normals: PointList = []
+        for i, c in enumerate(centre):
+            a = centre[max(0, i - 1)]
+            b = centre[min(len(centre) - 1, i + 1)]
+            tx, tz = b[0] - a[0], b[1] - a[1]
+            length = math.hypot(tx, tz) or 1.0
+            nx, nz = -tz / length, tx / length
+            normals.append([nx, nz])
+            for side_index, side in enumerate((1.0, -1.0)):
+                reach = RIVER_HALF_WIDTH + RIVER_BANK_MARGIN
+                d = RIVER_ON_WATER
+                while d <= RIVER_HALF_WIDTH + RIVER_BANK_MARGIN:
+                    if grid.hit(c[0] + nx * side * d, c[1] + nz * side * d):
+                        reach = d
+                        break
+                    d += RIVER_PROBE_STEP
+                widths[side_index].append(max(RIVER_MIN_HALF_WIDTH, min(RIVER_HALF_WIDTH, reach - RIVER_BANK_MARGIN)))
+        for side_index in (0, 1):
+            w = widths[side_index]
+            eroded = [min(w[max(0, i - RIVER_ERODE) : i + RIVER_ERODE + 1]) for i in range(len(w))]
+            widths[side_index] = [
+                sum(eroded[max(0, i - RIVER_SMOOTH) : i + RIVER_SMOOTH + 1]) / len(eroded[max(0, i - RIVER_SMOOTH) : i + RIVER_SMOOTH + 1])
+                for i in range(len(eroded))
+            ]
+        left = [[c[0] + n[0] * w, c[1] + n[1] * w] for c, n, w in zip(centre, normals, widths[0])]
+        right = [[c[0] - n[0] * w, c[1] - n[1] * w] for c, n, w in zip(centre, normals, widths[1])]
+        ring = [[snap(p[0]), snap(p[1])] for p in left + right[::-1]]
+        ring = simplify_polyline(dedupe_consecutive(ring), AREA_TURN_THRESHOLD_DEG)
+        areas.append({"points": ring})
+
+        # Tributary mouths: join each nearby river-water polygon's closest edge to the centre line.
+        for poly in river_polys:
+            if poly is None:
+                continue
+            poly = open_ring(poly)
+            best: Optional[Tuple[float, Point, Point]] = None
+            for a, b in zip(poly, poly[1:] + poly[:1]):
+                mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+                d = _polyline_distance(mid[0], mid[1], centre)
+                if math.dist(a, b) > 20 and (best is None or d < best[0]):
+                    best = (d, a, b)
+            if best is None or best[0] > RIVER_MOUTH_JOIN:
+                continue
+            _, a, b = best
+            pa, pb = _closest_on(a, centre), _closest_on(b, centre)
+            mouth = [[snap(p[0]), snap(p[1])] for p in (a, b, pb, pa)]
+            areas.append({"points": mouth})
+    return areas
+
+
+def _crosses(a: Point, b: Point, line: PointList) -> bool:
+    """True if segment a-b intersects the polyline."""
+
+    def orient(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    for c, d in zip(line, line[1:]):
+        if orient(a, b, c) * orient(a, b, d) < 0 and orient(c, d, a) * orient(c, d, b) < 0:
+            return True
+    return False
+
+
+def _closest_on(p: Point, line: PointList) -> Point:
+    """The point of the polyline closest to p."""
+    best: Optional[Tuple[float, Point]] = None
+    for a, b in zip(line, line[1:]):
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        length2 = dx * dx + dz * dz
+        t = 0.0 if length2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / length2))
+        q = [a[0] + dx * t, a[1] + dz * t]
+        d = math.dist(p, q)
+        if best is None or d < best[0]:
+            best = (d, q)
+    assert best is not None
+    return best[1]
+
+
 def choose_spawn(roads: List[RoadRecord], anchor: Point) -> Tuple[Point, float]:
     """Picks the spawn: the road vertex closest to an anchor, facing along its road.
 
@@ -815,6 +1064,16 @@ def main() -> None:
     # Water: closed ways tagged natural=water (rivers, ponds, the Red/Assiniboine banks).
     water = extract_areas(
         ways, nodes, proj, "natural", lambda v: v == "water"
+    )
+    # Rivers the dump only has as centre lines (the Red River), appended so
+    # earlier water indices are unchanged.
+    sw = proj.to_local(bbox["south"], bbox["west"])
+    ne = proj.to_local(bbox["north"], bbox["east"])
+    water.extend(
+        synthesize_rivers(
+            ways, nodes, proj, roads, buildings,
+            (min(sw[0], ne[0]), min(sw[1], ne[1]), max(sw[0], ne[0]), max(sw[1], ne[1])),
+        )
     )
     # Parks: the leisure allowlist from the brief.
     parks = extract_areas(
