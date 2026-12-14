@@ -140,9 +140,10 @@ export function validateGallery(data: unknown): GalleryCheck {
   let originals = 0;
 
   data.forEach((entry, i) => {
-    const label = `entry ${i + 1}${typeof (entry as GalleryCity)?.slug === 'string' ? ` (${(entry as GalleryCity).slug})` : ''}`;
-    const own = validateCity(entry);
+    // Only trusted after validateCity passes; until then just used to label problems.
     const city = entry as GalleryCity;
+    const label = `entry ${i + 1}${typeof city?.slug === 'string' ? ` (${city.slug})` : ''}`;
+    const own = validateCity(entry);
     if (own.length === 0 && seen.has(city.slug)) own.push(`slug "${city.slug}" is already used`);
     if (own.length > 0) {
       problems.push(...own.map((p) => `${label}: ${p}`));

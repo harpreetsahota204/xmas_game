@@ -148,7 +148,8 @@ export function slugify(city: string): string {
     .toLowerCase()
     .replace(/[łøđħıæœßþ]/g, (ch) => UNDECOMPOSABLE[ch])
     .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+    // Combining diacritical marks, left over from NFKD splitting "é" into "e" + "´".
+    .replace(/[\u0300-\u036f]/g, '')
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
