@@ -5,7 +5,7 @@ import { hash01, pointInPolygon } from './MapSpatial';
 /**
  * Where the "HUMBUG" rooftop neon signs stand: a local joke for
  * Winnipeggers, built like a 1930s rooftop sign (a dark board on an iron
- * frame, the word in red neon tube letters). Drawing: HumbugSigns.ts.
+ * frame, the word in red neon tube letters). Drawing: NeonSigns.ts.
  *
  * Each sign stands on a flat roof just behind a straight front wall, facing
  * out over the street. One is chosen where the chase camera sees the whole
@@ -95,7 +95,7 @@ const BOARD_UNITS_H = LETTER_HEIGHT + 2 * BOARD_PAD;
  * The word's tube strokes in sign-local metres: origin at the board centre,
  * x to the right of someone facing the sign, y up.
  */
-export function humbugStrokes(unit: number): Stroke[] {
+export function neonStrokes(unit: number): Stroke[] {
   const left = -(WORD_UNITS * unit) / 2;
   const bottom = -(LETTER_HEIGHT * unit) / 2;
   const strokes: Stroke[] = [];
@@ -111,7 +111,7 @@ export function humbugStrokes(unit: number): Stroke[] {
 // =============================================================================
 
 /** One HUMBUG rooftop sign. */
-export interface HumbugSign {
+export interface NeonSign {
   building: number;
   /** Board front-face centre (m): on the roof, set back from the front wall. */
   x: number;
@@ -130,7 +130,7 @@ export interface HumbugSign {
   spawn: boolean;
 }
 
-type Candidate = Omit<HumbugSign, 'spawn'>;
+type Candidate = Omit<NeonSign, 'spawn'>;
 
 /**
  * The best HUMBUG spot on one building: behind the widest straight wall
@@ -237,7 +237,7 @@ function inSight(candidate: Candidate, map: GameMap, context: PlanContext, spawn
  * @param skip - Buildings that must keep their own look (landmarks, cottages, clinics).
  * @returns The signs, spawn sign first.
  */
-export function planHumbugSigns(map: GameMap, skip: ReadonlySet<number> = new Set()): HumbugSign[] {
+export function planNeonSigns(map: GameMap, skip: ReadonlySet<number> = new Set()): NeonSign[] {
   const context = createPlanContext(map);
   let minX = Infinity;
   let minZ = Infinity;
@@ -261,7 +261,7 @@ export function planHumbugSigns(map: GameMap, skip: ReadonlySet<number> = new Se
   });
 
   // The spawn sign: on any wall the first frame sees whole, read over the rooftops.
-  const chosen: HumbugSign[] = [];
+  const chosen: NeonSign[] = [];
   const { spawn, spawnHeading } = map.meta;
   const inView = (candidate: Candidate): boolean => spawnScore(candidate, spawn, spawnHeading) > -Infinity;
   let best: Candidate | null = null;

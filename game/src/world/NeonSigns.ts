@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { humbugStrokes, SIGN_LEGS, STAY_DEPTH, type HumbugSign } from './HumbugSignsPlan';
+import { neonStrokes, SIGN_LEGS, STAY_DEPTH, type NeonSign } from './NeonSignsPlan';
 
 /**
- * The "HUMBUG" rooftop neon signs (placement: HumbugSignsPlan.ts): a dark
+ * The "HUMBUG" rooftop neon signs (placement: NeonSignsPlan.ts): a dark
  * board in a cream frame on iron legs and raking stays, the word in red
  * neon tube letters, ringed by a red neon border, as a 1930s rooftop sign.
  *
@@ -70,7 +70,7 @@ class Batch {
  * (x, 0, z), +y up, +z out of the sign face, +x to the right of someone
  * facing the sign (so text laid out along +x reads correctly).
  */
-function signFrame(sign: HumbugSign): THREE.Matrix4 {
+function signFrame(sign: NeonSign): THREE.Matrix4 {
   const [nx, nz] = sign.normal;
   return new THREE.Matrix4().makeBasis(new THREE.Vector3(nz, 0, -nx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, 0, nz)).setPosition(sign.x, 0, sign.z);
 }
@@ -109,7 +109,7 @@ function addStroke(points: [number, number][], cy: number, unit: number, frame: 
 }
 
 /** One rooftop sign into the toon (board, ironwork) and glow (neon) batches. */
-function addSign(sign: HumbugSign, toon: Batch, glow: Batch): void {
+function addSign(sign: NeonSign, toon: Batch, glow: Batch): void {
   const frame = signFrame(sign);
   const { width: W, height: H, y, unit, roof } = sign;
   const iron = linear(COLOR.iron);
@@ -118,7 +118,7 @@ function addSign(sign: HumbugSign, toon: Batch, glow: Batch): void {
   toon.add(new THREE.BoxGeometry(W, H, BOARD_DEPTH), at(frame, 0, y, -BOARD_DEPTH / 2 + 0.002), linear(COLOR.board));
 
   // Neon: the word, then a border just inside the board edge.
-  for (const stroke of humbugStrokes(unit)) addStroke(stroke, y, unit, frame, glow);
+  for (const stroke of neonStrokes(unit)) addStroke(stroke, y, unit, frame, glow);
   const bx = W / 2 - BORDER_INSET * unit;
   const by = H / 2 - BORDER_INSET * unit;
   addStroke([[-bx, -by], [bx, -by], [bx, by], [-bx, by], [-bx, -by]], y, unit * 0.7, frame, glow);
@@ -140,30 +140,30 @@ function addSign(sign: HumbugSign, toon: Batch, glow: Batch): void {
 // =============================================================================
 
 /** See the module comment. */
-export class HumbugSigns {
+export class NeonSigns {
   /** Both sign meshes; add to the scene (before toonifyScene). */
   readonly group = new THREE.Group();
   /** Objects the ink pass must skip (the neon). */
   readonly inkExcluded: THREE.Object3D[];
-  readonly signs: readonly HumbugSign[];
+  readonly signs: readonly NeonSign[];
 
-  constructor(signs: readonly HumbugSign[]) {
+  constructor(signs: readonly NeonSign[]) {
     this.signs = signs;
     const toon = new Batch();
     const glow = new Batch();
     for (const sign of signs) addSign(sign, toon, glow);
 
     const boards = new THREE.Mesh(toon.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }));
-    boards.name = 'HumbugSignBoards';
+    boards.name = 'NeonSignBoards';
     const neon = new THREE.Mesh(glow.build(), new THREE.MeshBasicMaterial({ vertexColors: true }));
-    neon.name = 'HumbugSignNeon';
+    neon.name = 'NeonSignNeon';
     for (const m of [boards, neon]) {
       // One mesh spans the city; per-object culling would never cull it, so skip the test.
       m.frustumCulled = false;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
     }
-    this.group.name = 'HumbugSigns';
+    this.group.name = 'NeonSigns';
     this.group.add(boards, neon);
     this.inkExcluded = [neon];
   }

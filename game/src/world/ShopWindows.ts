@@ -5,7 +5,7 @@ import type { HouseSite } from './HouseSites';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { cellKey } from './MapSpatial';
-import { clinicBayKeys, planOpticalClinics, type OpticalClinic } from './OpticalClinicsPlan';
+import { chainBayKeys, planShopChains, type ChainShop } from './ShopChainsPlan';
 import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from './ShopWindowsPlan';
 
 /**
@@ -14,7 +14,7 @@ import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from 
  * depth (three-fenestra's `InteriorMappingMaterial`, Joost van Dongen's
  * interior mapping). Placement lives in ShopWindowsPlan.ts.
  *
- * The Academy Optical clinics (OpticalClinicsPlan.ts) show their own rooms
+ * The Academy Optical clinics (ShopChainsPlan.ts) show their own rooms
  * (exam rooms, frame showroom, dispensary) from an atlas of their own, always
  * lit. A separate atlas rather than reserved cells of the shop atlas: the
  * GPU's float rounding of the library's cell hash can differ from the CPU
@@ -235,7 +235,7 @@ export class ShopWindows {
   readonly group = new THREE.Group();
   readonly stats: ShopWindowsStats;
   /** The Academy Optical clinics whose glass shows the optical rooms (spawn clinic first). */
-  readonly clinics: readonly OpticalClinic[];
+  readonly chainShops: readonly ChainShop[];
   private readonly shops: PaneLayer;
   private readonly clinicPanes: PaneLayer;
   private readonly lastRefresh = new THREE.Vector2(Infinity, Infinity);
@@ -250,10 +250,10 @@ export class ShopWindows {
     const skip = landmarkSuppressedBuildings(map);
     for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
     const storefronts = planStorefronts(map, skip);
-    this.clinics = planOpticalClinics(map, storefronts);
+    this.chainShops = planShopChains(map, storefronts);
     const panes = planShopWindows(
       map,
-      { cells: SHOP_ATLAS.columns * SHOP_ATLAS.rows, clinicBays: clinicBayKeys(this.clinics), clinicCells: CLINIC_ATLAS.columns * CLINIC_ATLAS.rows },
+      { cells: SHOP_ATLAS.columns * SHOP_ATLAS.rows, clinicBays: chainBayKeys(this.chainShops), clinicCells: CLINIC_ATLAS.columns * CLINIC_ATLAS.rows },
       storefronts,
     );
     this.radius = VIEW_RADIUS * viewScale;

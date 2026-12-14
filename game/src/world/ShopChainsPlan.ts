@@ -4,7 +4,7 @@ import { hash01 } from './MapSpatial';
 import { segmentAt, storefrontKey, type Storefront } from './ShopWindowsPlan';
 
 /**
- * Where the Academy Optical clinics are (pure placement; OpticalClinics.ts
+ * Where the Academy Optical clinics are (pure placement; ShopChainSigns.ts
  * draws their signs, ShopWindows shows the optical interiors behind their
  * glass).
  *
@@ -83,15 +83,15 @@ const SALT = { pick: 0x0c1f, blade: 0x0c20 } as const;
 // =============================================================================
 
 /** Kind of clinic: its own one-storey shop block, or the shop floor of a taller building. */
-export type ClinicKind = 'standalone' | 'ground-floor';
+export type ChainShopKind = 'standalone' | 'ground-floor';
 
 /** One Academy Optical clinic and its signage. */
-export interface OpticalClinic {
+export interface ChainShop {
   building: number;
   runIndex: number;
   /** Storefront bays it occupies (consecutive, along the run). */
   bays: number[];
-  kind: ClinicKind;
+  kind: ChainShopKind;
   /** The clinic the game starts in front of. */
   spawn: boolean;
   /** Fascia board centre on the wall face (m; y is the board centre). */
@@ -108,7 +108,7 @@ export interface OpticalClinic {
 // =============================================================================
 
 /** A run of neighbouring glazed bays that could become a clinic. */
-interface Candidate extends OpticalClinic {
+interface Candidate extends ChainShop {
   /** Centre of the fascia (xz), for spacing. */
   cx: number;
   cz: number;
@@ -159,7 +159,7 @@ function makeCandidate(bays: Storefront[], context: PlanContext): Candidate | nu
   const [ax, az] = runPoint(run, u0, 0);
   const [bx, bz] = runPoint(run, u1, 0);
   const width = Math.hypot(bx - ax, bz - az);
-  const kind: ClinicKind = first.upperFloors > 0 ? 'ground-floor' : 'standalone';
+  const kind: ChainShopKind = first.upperFloors > 0 ? 'ground-floor' : 'standalone';
   return {
     building: first.building,
     runIndex: first.runIndex,
@@ -187,7 +187,7 @@ function bladeAt(
   fasciaTop: number,
   buildingHeight: number,
   context: PlanContext,
-): OpticalClinic['blade'] | null {
+): ChainShop['blade'] | null {
   if (u < 0.2 || u > run.length - 0.2 || segmentAt(run, u) !== segment || blockedAt(run, u, context)) return null;
   const top = buildingHeight - 0.35;
   const y = Math.min(Math.max(fasciaTop + 0.15, BLADE_CLEARANCE + BLADE_DROP), top);
@@ -226,7 +226,7 @@ function candidates(storefronts: readonly Storefront[], context: PlanContext): C
 // =============================================================================
 
 /** Scores a candidate as the spawn clinic (higher is better), or -Infinity where the first frame would not show it well. */
-export function spawnScore(candidate: OpticalClinic, spawn: readonly [number, number], heading: number): number {
+export function spawnScore(candidate: ChainShop, spawn: readonly [number, number], heading: number): number {
   const fx = Math.sin(heading);
   const fz = -Math.cos(heading);
   const camX = spawn[0] - fx * CAMERA_BACK;
@@ -293,7 +293,7 @@ function inCore(candidate: Candidate, bounds: [number, number, number, number]):
  * @param storefronts - ShopWindowsPlan's {@link planStorefronts} (landmarks and cottages already skipped).
  * @returns The clinics, spawn clinic first.
  */
-export function planOpticalClinics(map: GameMap, storefronts: readonly Storefront[]): OpticalClinic[] {
+export function planShopChains(map: GameMap, storefronts: readonly Storefront[]): ChainShop[] {
   const context = createPlanContext(map);
   const all = candidates(storefronts, context);
   const { spawn, spawnHeading } = map.meta;
@@ -328,7 +328,7 @@ export function planOpticalClinics(map: GameMap, storefronts: readonly Storefron
   // shop blocks and ground-floor shops.
   while (chosen.length < CLINIC_COUNT) {
     const standalone = chosen.filter((clinic) => clinic.kind === 'standalone').length;
-    const want: ClinicKind = standalone * 2 <= chosen.length ? 'standalone' : 'ground-floor';
+    const want: ChainShopKind = standalone * 2 <= chosen.length ? 'standalone' : 'ground-floor';
     let pick: Candidate | null = null;
     let pickScore = -Infinity;
     for (const candidate of pool) {
@@ -351,7 +351,7 @@ export function planOpticalClinics(map: GameMap, storefronts: readonly Storefron
 }
 
 /** Storefront keys (ShopWindowsPlan's {@link storefrontKey}) of every clinic bay. */
-export function clinicBayKeys(clinics: readonly OpticalClinic[]): Set<string> {
+export function chainBayKeys(clinics: readonly ChainShop[]): Set<string> {
   const keys = new Set<string>();
   for (const clinic of clinics) for (const bay of clinic.bays) keys.add(storefrontKey(clinic.building, clinic.runIndex, bay));
   return keys;
@@ -364,7 +364,7 @@ const FASCIA_CLEAR = { along: 0.6, vertical: 0.7, out: 0.8 } as const;
  * True if (x, y, z) lies on or just around a clinic's fascia board: a bulb
  * string anchored there would hang across the lettering.
  */
-export function nearClinicFascia(x: number, y: number, z: number, clinics: readonly OpticalClinic[]): boolean {
+export function nearChainFascia(x: number, y: number, z: number, clinics: readonly ChainShop[]): boolean {
   for (const { fascia, normal, along } of clinics) {
     const dx = x - fascia.x;
     const dz = z - fascia.z;

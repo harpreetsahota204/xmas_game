@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { OpticalClinic } from './OpticalClinicsPlan';
+import type { ChainShop } from './ShopChainsPlan';
 
 /**
- * The Academy Optical clinics' signs (placement: OpticalClinicsPlan.ts; the
+ * The Academy Optical clinics' signs (placement: ShopChainsPlan.ts; the
  * optical interiors behind their glass: ShopWindows).
  *
  * Each clinic gets a period shopfront:
@@ -364,7 +364,7 @@ function roundedRectCurve(w: number, h: number, r: number): THREE.CurvePath<THRE
 }
 
 /** The fascia board, its mouldings, neon border and gooseneck lamps. */
-function addFascia(clinic: OpticalClinic, fasciaUv: UvRect, toon: Batch, glow: Batch): void {
+function addFascia(clinic: ChainShop, fasciaUv: UvRect, toon: Batch, glow: Batch): void {
   const { width: W, height: H, y } = clinic.fascia;
   const frame = wallFrame(clinic.fascia.x, clinic.fascia.z, clinic.normal);
   const zFront = 0.03 + BOARD_DEPTH;
@@ -402,7 +402,7 @@ function addFascia(clinic: OpticalClinic, fasciaUv: UvRect, toon: Batch, glow: B
 }
 
 /** The projecting bracket, the double-sided name board and the giant spectacles. */
-function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
+function addBlade(clinic: ChainShop, toon: Batch, glow: Batch): void {
   const s = clinic.blade.scale * BLADE_SIZE;
   const frame = wallFrame(clinic.blade.x, clinic.blade.z, clinic.normal).multiply(new THREE.Matrix4().makeTranslation(0, clinic.blade.y, 0)).multiply(new THREE.Matrix4().makeScale(s, s, s));
   const iron = linear(COLOR.iron);
@@ -454,15 +454,15 @@ function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
 // =============================================================================
 
 /** See the module comment. */
-export class OpticalClinics {
+export class ShopChainSigns {
   /** Both sign meshes; add to the scene (before toonifyScene). */
   readonly group = new THREE.Group();
   /** Objects the ink pass must skip (the unlit lettering, lenses and neon). */
   readonly inkExcluded: THREE.Object3D[];
-  readonly clinics: readonly OpticalClinic[];
+  readonly clinics: readonly ChainShop[];
   private readonly atlas: THREE.CanvasTexture | null;
 
-  constructor(clinics: readonly OpticalClinic[]) {
+  constructor(clinics: readonly ChainShop[]) {
     this.clinics = clinics;
     const fascias = stack(FASCIA_STACK, clinics.map((clinic) => clinic.fascia.height / clinic.fascia.width));
     this.atlas = createSignAtlas(fascias);
@@ -474,16 +474,16 @@ export class OpticalClinics {
     });
 
     const boards = new THREE.Mesh(toon.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
-    boards.name = 'OpticalClinicSigns';
+    boards.name = 'ChainShopSigns';
     const lit = new THREE.Mesh(glow.build(), new THREE.MeshBasicMaterial({ vertexColors: true, map: this.atlas }));
-    lit.name = 'OpticalClinicGlow';
+    lit.name = 'ChainShopGlow';
     for (const m of [boards, lit]) {
       // One mesh spans the city; per-object culling would never cull it, so skip the test.
       m.frustumCulled = false;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
     }
-    this.group.name = 'OpticalClinics';
+    this.group.name = 'ShopChainSigns';
     this.group.add(boards, lit);
     this.inkExcluded = [lit];
   }

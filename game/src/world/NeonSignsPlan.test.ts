@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from './MapData';
 import { pointInPolygon } from './MapSpatial';
-import { humbugStrokes, planHumbugSigns } from './HumbugSignsPlan';
+import { neonStrokes, planNeonSigns } from './NeonSignsPlan';
 
 const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
-const signs = planHumbugSigns(map);
+const signs = planNeonSigns(map);
 
-describe('planHumbugSigns', () => {
+describe('planNeonSigns', () => {
   it('places three signs, the first in view of the spawn, the others far apart', () => {
     expect(signs.length).toBe(3);
     expect(signs[0].spawn).toBe(true);
@@ -36,7 +36,7 @@ describe('planHumbugSigns', () => {
 
   it('lays HUMBUG out left to right inside the board', () => {
     for (const sign of signs) {
-      const strokes = humbugStrokes(sign.unit);
+      const strokes = neonStrokes(sign.unit);
       expect(strokes.length).toBe(9);
       const xs = strokes.flat().map(([x]) => x);
       const ys = strokes.flat().map(([, y]) => y);
@@ -51,7 +51,7 @@ describe('planHumbugSigns', () => {
 
   it('leaves skipped buildings alone and is deterministic', () => {
     const skip = new Set(signs.map((sign) => sign.building));
-    for (const sign of planHumbugSigns(map, skip)) expect(skip.has(sign.building)).toBe(false);
-    expect(planHumbugSigns(map).map((sign) => sign.building)).toEqual(signs.map((sign) => sign.building));
+    for (const sign of planNeonSigns(map, skip)) expect(skip.has(sign.building)).toBe(false);
+    expect(planNeonSigns(map).map((sign) => sign.building)).toEqual(signs.map((sign) => sign.building));
   });
 });

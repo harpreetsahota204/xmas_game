@@ -4,7 +4,7 @@ import { findHouseSites, type HouseModelFrame } from './HouseSites';
 import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { ringDistance } from './MapSpatial';
-import { clinicBayKeys, MIN_SPACING, nearClinicFascia, planOpticalClinics, spawnScore } from './OpticalClinicsPlan';
+import { chainBayKeys, MIN_SPACING, nearChainFascia, planShopChains, spawnScore } from './ShopChainsPlan';
 import { planShopWindows, planStorefronts } from './ShopWindowsPlan';
 
 const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
@@ -13,9 +13,9 @@ const FRAME: HouseModelFrame = { width: 8.1, depth: 9.6, ridgeHeight: 7.1 };
 const skip = landmarkSuppressedBuildings(map);
 for (const site of findHouseSites(map, FRAME)) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
 const storefronts = planStorefronts(map, skip);
-const clinics = planOpticalClinics(map, storefronts);
+const clinics = planShopChains(map, storefronts);
 
-describe('planOpticalClinics', () => {
+describe('planShopChains', () => {
   it('places ten to twelve clinics, at least MIN_SPACING apart', () => {
     expect(clinics.length).toBeGreaterThanOrEqual(10);
     expect(clinics.length).toBeLessThanOrEqual(12);
@@ -85,14 +85,14 @@ describe('planOpticalClinics', () => {
   });
 
   it('is deterministic', () => {
-    expect(planOpticalClinics(map, planStorefronts(map, skip))).toEqual(clinics);
+    expect(planShopChains(map, planStorefronts(map, skip))).toEqual(clinics);
   });
 });
 
 describe('clinic windows', () => {
   const plain = planShopWindows(map, {}, storefronts);
-  const panes = planShopWindows(map, { clinicBays: clinicBayKeys(clinics) }, storefronts);
-  const keys = clinicBayKeys(clinics);
+  const panes = planShopWindows(map, { clinicBays: chainBayKeys(clinics) }, storefronts);
+  const keys = chainBayKeys(clinics);
 
   it('flags every pane of every clinic bay, and only those, always lit', () => {
     expect(keys.size).toBe(clinics.reduce((n, clinic) => n + clinic.bays.length, 0));
@@ -114,12 +114,12 @@ describe('clinic windows', () => {
   });
 });
 
-describe('nearClinicFascia', () => {
+describe('nearChainFascia', () => {
   it('flags points on the board and leaves the rest of the street alone', () => {
     const [clinic] = clinics;
     const { x, y, z } = clinic.fascia;
-    expect(nearClinicFascia(x + clinic.normal[0] * 0.3, y, z + clinic.normal[1] * 0.3, clinics)).toBe(true);
-    expect(nearClinicFascia(x, y + 3, z, clinics)).toBe(false);
-    expect(nearClinicFascia(x + clinic.normal[0] * 5, y, z + clinic.normal[1] * 5, clinics)).toBe(false);
+    expect(nearChainFascia(x + clinic.normal[0] * 0.3, y, z + clinic.normal[1] * 0.3, clinics)).toBe(true);
+    expect(nearChainFascia(x, y + 3, z, clinics)).toBe(false);
+    expect(nearChainFascia(x + clinic.normal[0] * 5, y, z + clinic.normal[1] * 5, clinics)).toBe(false);
   });
 });
