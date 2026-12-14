@@ -49,3 +49,7 @@ image_9f733148.*
 # Several MB each and re-downloadable; the built map.json is what's committed.
 # The original Winnipeg dump in map/data/ itself stays tracked (parity fixture).
 /map/data/*/
+
+# Claude Code agent worktrees and local settings
+.claude/worktrees/
+.claude/settings.local.json
