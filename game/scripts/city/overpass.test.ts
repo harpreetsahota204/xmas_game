@@ -4,7 +4,7 @@
  * No test here touches the network.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { OVERPASS_ENDPOINTS, OverpassRequestError, USER_AGENT, buildQuery, fetchOverpass } from './overpass.mjs';
+import { OVERPASS_ENDPOINTS, OverpassRequestError, USER_AGENT, buildQuery, fetchOverpass, summariseBody } from './overpass.mjs';
 
 /** A fetch that answers each call with the next canned response. */
 function fakeFetch(...responses: (() => Response)[]) {
@@ -62,5 +62,16 @@ describe('fetchOverpass', () => {
     await expect(fetchOverpass('q', { log: () => {}, sleep, fetchImpl })).rejects.toThrow(/run the same command again/);
     expect(fetchImpl).toHaveBeenCalledTimes(2 * OVERPASS_ENDPOINTS.length);
     expect(sleep).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('summariseBody', () => {
+  it("pulls the reason out of Overpass's error pages", () => {
+    expect(summariseBody('<html><body><p>Error: runtime error: open64: 2 No such file</p></body></html>')).toBe(
+      'runtime error: open64: 2 No such file',
+    );
+    expect(summariseBody('# 502 Gateway Timeout\n\nThis Overpass API server is currently at capacity.')).toBe(
+      '502 Gateway Timeout This Overpass API server is currently at capacity.',
+    );
   });
 });

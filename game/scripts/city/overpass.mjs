@@ -14,11 +14,16 @@
  * unit-testable without the network.
  */
 
-/** Public Overpass instances, tried in order. */
+/**
+ * Public Overpass instances, tried in order (the list on the OSM wiki's
+ * Overpass API page). Any one of them is often overloaded or down, so more
+ * than one is needed in practice.
+ */
 export const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
 
 /** Identifies the tool, not the person running it. */
@@ -165,13 +170,14 @@ async function requestOnce(fetchImpl, endpoint, query) {
     throw new OverpassRequestError(`Overpass rejected the query (HTTP 400): ${text.slice(0, 300)}`);
   }
   if (response.status === 429) throw new Error('rate limited (HTTP 429)');
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${summariseBody(text)}`);
   /** @type {unknown} */
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('the reply was not JSON (the server may be overloaded)');
+    // Overpass reports most server faults as an HTML page, sometimes with 200.
+    throw new Error(`the server sent an error page: ${summariseBody(text)}`);
   }
   const dump = /** @type {{ elements?: unknown, remark?: unknown }} */ (parsed);
   // Overpass reports server-side timeouts and memory limits as a 200 with a
@@ -181,4 +187,17 @@ async function requestOnce(fetchImpl, endpoint, query) {
   }
   if (!Array.isArray(dump.elements)) throw new Error('the reply had no "elements" list');
   return { dump: /** @type {OverpassDump} */ (dump), text };
+}
+
+/**
+ * One readable line from an Overpass error page: its "Error: ..." line when
+ * there is one, else the start of the text with any HTML stripped.
+ *
+ * @param {string} text - Response body.
+ * @returns {string} At most ~160 characters.
+ */
+export function summariseBody(text) {
+  const plain = text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const error = /Error: (.*?)(?= Error:|$)/.exec(plain);
+  return (error ? error[1] : plain).replace(/^#\s*/, '').slice(0, 160) || '(empty reply)';
 }
