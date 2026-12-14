@@ -13,7 +13,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from '../../src/world/MapData';
-import { buildGameMap, metresPerDegree, serializeGameMap, stableHeightVariation } from './mapPipeline.mjs';
+import { buildGameMap, serializeGameMap, stableHeightVariation } from './mapPipeline.mjs';
+import { BBOX, FixtureDump, ORIGIN, SCALE, standardFixture } from './testFixture';
 
 /** Repo-relative path to an absolute one. */
 const repoPath = (relative: string): string => fileURLToPath(new URL(`../../../${relative}`, import.meta.url));
@@ -59,65 +60,12 @@ describe('Winnipeg parity with the Python pipeline', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Fixture
+// Fixture (see testFixture.ts)
 // ---------------------------------------------------------------------------
-
-const ORIGIN = { lat: 50, lon: -97 };
-const SCALE = metresPerDegree(ORIGIN.lat);
-/** A bbox 400 m on a side centred on ORIGIN. */
-const BBOX = {
-  south: ORIGIN.lat - 200 / SCALE.lat,
-  north: ORIGIN.lat + 200 / SCALE.lat,
-  west: ORIGIN.lon - 200 / SCALE.lon,
-  east: ORIGIN.lon + 200 / SCALE.lon,
-};
-
-type Element = { type: string; id: number; lat?: number; lon?: number; nodes?: number[]; tags?: Record<string, string> };
-
-/** Builds a tiny Overpass dump from ways drawn in local metres. */
-class FixtureDump {
-  readonly elements: Element[] = [];
-  private nextId = 1;
-
-  /** Adds a node at local [x, z] (x east, z south) and returns its id. */
-  node(x: number, z: number): number {
-    const id = this.nextId++;
-    this.elements.push({ type: 'node', id, lat: ORIGIN.lat - z / SCALE.lat, lon: ORIGIN.lon + x / SCALE.lon });
-    return id;
-  }
-
-  /** Adds a way through the given local points (closed when `closed`). */
-  way(tags: Record<string, string>, points: [number, number][], closed = false, id = this.nextId++): number {
-    const refs = points.map(([x, z]) => this.node(x, z));
-    if (closed) refs.push(refs[0]);
-    this.elements.push({ type: 'way', id, nodes: refs, tags });
-    return id;
-  }
-
-  /** A closed square footprint of side `size` at [x, z]. */
-  square(tags: Record<string, string>, x: number, z: number, size: number, id?: number): number {
-    return this.way(tags, [[x, z], [x + size, z], [x + size, z + size], [x, z + size]], true, id);
-  }
-}
 
 /** Builds the fixture map and returns it with its stats. */
 function buildFixture(extra?: (dump: FixtureDump) => void) {
-  const dump = new FixtureDump();
-  // An unnamed residential street right through the centre, and a named
-  // primary 60 m north with a collinear middle vertex.
-  dump.way({ highway: 'residential' }, [[-100, 5], [100, 5]]);
-  dump.way({ highway: 'primary', name: 'Rue Main Street', 'name:en': 'Main Street' }, [[-100, -60], [0, -60], [100, -60]]);
-  dump.way({ highway: 'primary_link' }, [[100, -60], [120, -40]]);
-  dump.way({ highway: 'footway', name: 'Path' }, [[0, 0], [0, 50]]);
-  dump.square({ building: 'office', height: '19.9 m' }, 10, 20, 20);
-  dump.square({ building: 'apartments', 'building:levels': '2;3' }, 40, 20, 20);
-  dump.square({ building: 'house' }, 70, 20, 10);
-  dump.square({ building: 'yes' }, -40, 20, 20, 9001);
-  dump.square({ building: 'tower', height: '124' }, -70, 20, 20);
-  dump.square({ building: 'kiosk' }, -90, 20, 1.5);
-  dump.square({ natural: 'water' }, -150, 100, 40);
-  dump.square({ leisure: 'park' }, 100, 100, 40);
-  dump.square({ leisure: 'marina' }, 150, 150, 20);
+  const dump = standardFixture();
   extra?.(dump);
   return buildGameMap(dump, { bbox: BBOX });
 }

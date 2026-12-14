@@ -1000,9 +1000,9 @@ export function isPreferredSpawnRoad(road) {
  *
  * @param {RoadSegment[]} roads - The road layer.
  * @param {Point} anchor - Target point in local metres.
- * @returns {{ spawn: Point, heading: number }} Spawn point and heading in
- *   radians (0 = north / -z, clockwise positive, the game's convention),
- *   rounded to 4 decimals.
+ * @returns {{ spawn: Point, heading: number, street: string }} Spawn point,
+ *   heading in radians (0 = north / -z, clockwise positive, the game's
+ *   convention) rounded to 4 decimals, and the spawn road's name.
  */
 export function chooseSpawn(roads, anchor) {
   const preferred = roads.filter(isPreferredSpawnRoad);
@@ -1010,6 +1010,7 @@ export function chooseSpawn(roads, anchor) {
   /** @type {Point} */
   let best = anchor;
   let bestHeading = 0.0;
+  let bestStreet = '';
   let bestDistSq = Infinity;
   for (const road of candidates) {
     const points = road.points;
@@ -1021,12 +1022,13 @@ export function chooseSpawn(roads, anchor) {
       if (distSq >= bestDistSq) continue;
       bestDistSq = distSq;
       best = pt;
+      bestStreet = road.name;
       // Face towards the next vertex, or away from the previous one at the end.
       const [from, to] = index + 1 < points.length ? [pt, points[index + 1]] : [points[index - 1], pt];
       bestHeading = pyRound(Math.atan2(to[0] - from[0], -(to[1] - from[1])), 4);
     }
   }
-  return { spawn: best, heading: bestHeading };
+  return { spawn: best, heading: bestHeading, street: bestStreet };
 }
 
 // ---------------------------------------------------------------------------
@@ -1048,6 +1050,7 @@ export function chooseSpawn(roads, anchor) {
  * @property {number} buildingsDropped - Footprints dropped as slivers/degenerate.
  * @property {LatLon} spawnLatLon - The spawn as lat/lon.
  * @property {number} spawnHeadingDeg - The spawn heading as a compass bearing.
+ * @property {string} spawnStreet - Name of the spawn road ("" if unnamed).
  * @property {string[]} unbuiltRivers - Rivers present only as centre lines
  *   and not rebuilt (candidates for `rivers`).
  */
@@ -1082,7 +1085,7 @@ export function buildGameMap(dump, options) {
   const parks = extractAreas(ways, nodes, proj, 'leisure', (v) => PARK_LEISURE_VALUES.has(v));
 
   const anchor = options.spawnAnchor ?? { lat: lat0, lon: lon0 };
-  const { spawn, heading } = chooseSpawn(roads, proj.toLocal(anchor.lat, anchor.lon));
+  const { spawn, heading, street } = chooseSpawn(roads, proj.toLocal(anchor.lat, anchor.lon));
 
   // Key order is the on-disk order (and Python's), keeping output stable.
   /** @type {GameMap} */
@@ -1110,7 +1113,8 @@ export function buildGameMap(dump, options) {
       roadKm: totalKm,
       buildingsDropped: dropped,
       spawnLatLon,
-      spawnHeadingDeg: (((pyDegrees(heading) % 360) + 360) % 360),
+      spawnHeadingDeg: ((pyDegrees(heading) % 360) + 360) % 360,
+      spawnStreet: street,
       unbuiltRivers,
     },
   };

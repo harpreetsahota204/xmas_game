@@ -10,7 +10,8 @@
     "test": "playwright test",
     "verify:visual": "playwright test tests/visual.spec.ts",
     "inspect:canvas": "node scripts/inspect-threejs-canvas.mjs",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "new-city": "node scripts/city/new-city.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
