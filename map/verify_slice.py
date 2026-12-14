@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Verify the proposed Winnipeg game slice against real OpenStreetMap data.
 
+SUPERSEDED: the supported way to fetch OpenStreetMap for a map is now the
+Node command ``npm run new-city`` (game/scripts/city/, the Overpass client
+in overpass.mjs, which sends this script's exact query). This file is kept
+for reference only; see TECH.md, "Map pipeline".
+
 Queries the Overpass API for buildings, roads, parks and water inside a bounding
 box covering downtown / Exchange District / The Forks, then reports counts,
 road length, park/water area, and a rough low-poly asset size estimate.

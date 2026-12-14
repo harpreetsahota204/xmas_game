@@ -31,7 +31,7 @@ the gallery of hometown versions. [docs/GALLERY.md](docs/GALLERY.md) explains ho
 
 ```
 game/       The Three.js game (Vite + TypeScript)
-map/        OSM slice verification tooling and raw map data
+map/        Raw OpenStreetMap downloads (map/data/) and the original Python map scripts
 lookdev/    Art-direction comparison page (Three.js style presets)
 artifacts/  Build progress notes and QA evidence
 DESIGN.md   Game design document

@@ -56,13 +56,17 @@ game/src/cities/<slug>/ optional code-built (Tier 3) landmarks, registered by id
 All positions are latitude/longitude, copied from any web map. Headings are
 compass degrees (0 = north, 90 = east).
 
-## Tools *(planned)*
+## Tools
 
 - `npm run new-city -- --slug halifax --name Halifax --region "Nova Scotia, Canada" --center 44.6476,-63.5728`
-  fetches OpenStreetMap, builds `map.json`, picks a spawn on a road, and
-  writes a starter `city.json`.
-- `npm run check-city -- halifax` checks the pack: valid fields, everything
+  (run from `game/`) fetches OpenStreetMap for a square around the centre
+  (`--size`, default 2000 m), builds `map.json`, picks a spawn on the named
+  street nearest the centre (or `--spawn <lat,lon>`), writes a starter
+  `city.json` if there isn't one, and prints what to do next. `--from-raw`
+  builds offline from a saved download. `--help` lists every option, and
+  TECH.md ("Map pipeline") explains the size budget and the rules.
+- *(planned)* `npm run check-city -- halifax` checks the pack: valid fields, everything
   inside the map, spawn on a road, models exist, map within the size budget,
   and the game boots with it.
-- `npm run shot -- --city halifax --at "City Hall"` screenshots the game at a
+- *(planned)* `npm run shot -- --city halifax --at "City Hall"` screenshots the game at a
   named landmark (or `--lat/--lon`) so you, or your agent, can see the result.
