@@ -1,5 +1,10 @@
 """Offline map pipeline for Santa Sleigh Delivery.
 
+SUPERSEDED: the supported map pipeline is now the Node command
+``npm run new-city`` (game/scripts/city/, processing in mapPipeline.mjs),
+which reproduces this script's Winnipeg output byte for byte and works for
+any city. This file is kept for reference only; see TECH.md, "Map pipeline".
+
 Converts the raw OpenStreetMap extract of the downtown-Winnipeg game slice
 (``map/data/slice_overpass_raw.json``) into the compact ``map.json`` world
 file consumed by the game's TypeScript loader (``game/public/data/map.json``).
