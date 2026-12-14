@@ -1,0 +1,63 @@
+# Builds the game and publishes it to GitHub Pages on every push to main
+# (https://<owner>.github.io/<repo>/). Unit tests gate the deploy.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a newer push waits rather than cancelling a live deploy.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - run: npm ci
+      - run: npm run test:unit
+      - name: Build (served under /<repo>/)
+        run: npm run build
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+      # Music files are not in the repo (see docs/ASSETS.md): list only tracks
+      # the build actually carries, so the player never requests a missing file.
+      - name: Trim the music list to the tracks present
+        run: |
+          node -e "
+            const fs = require('fs');
+            const list = JSON.parse(fs.readFileSync('dist/music/index.json', 'utf8'));
+            const kept = list.filter((t) => fs.existsSync('dist/music/' + t.file));
+            fs.writeFileSync('dist/music/index.json', JSON.stringify(kept, null, 2));
+            console.log('music tracks shipped:', kept.length, 'of', list.length);
+          "
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: game/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
