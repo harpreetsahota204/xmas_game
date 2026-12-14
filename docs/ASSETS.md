@@ -14,7 +14,7 @@ each keeps its own license below.
 | 3D models (`game/public/models/`) | CC0 1.0 | Reuse freely. Crediting is kind, not required. |
 | Bell sound effects (`game/public/sfx/`) | CC0 1.0 | Reuse freely. |
 | Font, Mountains of Christmas (`game/public/fonts/`) | Apache-2.0 | Reuse; keep its license file next to it. |
-| Music (`game/public/music/`) | Pixabay Content License | Fine to keep playing in your fork. Don't pull the tracks out and redistribute them as music on their own. |
+| Music (`game/public/music/`) | CC0 | Reuse freely. |
 | Map data (every `map.json`) | ODbL, © OpenStreetMap contributors | Keep the in-game "© OpenStreetMap contributors" credit. Map data built from your own OSM slice is under ODbL too. |
 
 ## 3D models
