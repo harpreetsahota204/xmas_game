@@ -1,0 +1,31 @@
+# Checks every pull request before review: unit tests (which include the city
+# gallery validator, so a bad gallery entry fails with a readable reason) and a
+# production build. Deploys stay in pages.yml, which runs only on main.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - run: npm ci
+      - run: npm run test:unit
+      - run: npm run build

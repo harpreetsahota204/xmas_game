@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 /**
@@ -19,6 +20,13 @@ export default defineConfig({
   },
   build: {
     sourcemap: true,
+    // Two pages: the game, and the community city gallery ("Santa's Other Stops").
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        gallery: fileURLToPath(new URL('./gallery.html', import.meta.url)),
+      },
+    },
     chunkSizeWarningLimit: 900,
   },
 });

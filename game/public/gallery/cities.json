@@ -1,0 +1,17 @@
+[
+  {
+    "slug": "winnipeg",
+    "city": "Winnipeg",
+    "region": "Manitoba, Canada",
+    "madeBy": "Harpreet Sahota",
+    "playUrl": "https://harpreetsahota204.github.io/xmas_game/",
+    "repoUrl": "https://github.com/harpreetsahota204/xmas_game",
+    "lookFor": [
+      "The HUMBUG signs glowing on the rooftops",
+      "Academy Optical's giant spectacles",
+      "Esplanade Riel lit up over the Red River"
+    ],
+    "image": "winnipeg.jpg",
+    "original": true
+  }
+]
