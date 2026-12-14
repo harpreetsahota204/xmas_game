@@ -45,3 +45,6 @@ game/public/music/*.mp3
 
 # macOS screenshots (personal, never committed)
 Screenshot *.png
+
+# Personal style-reference note and image (kept locally, not project content)
+image_9f733148.*
