@@ -29,6 +29,9 @@ import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
 import { BuildingLights } from '../world/BuildingLights';
 import { ShopWindows } from '../world/ShopWindows';
+import { HumbugSigns } from '../world/HumbugSigns';
+import { planHumbugSigns } from '../world/HumbugSignsPlan';
+import { landmarkSuppressedBuildings } from '../world/Landmarks';
 import { OpticalClinics } from '../world/OpticalClinics';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
@@ -51,6 +54,7 @@ declare global {
     /** QA only: Bad Santa's chase state; `start` brings him in now (if he isn't about). */
     __THREE_GAME_BAD_SANTA__?: (start?: boolean) => unknown;
     /** QA only: dressing prop counts and set-piece anchor points. */
+    __THREE_GAME_HUMBUG__?: () => { building: number; x: number; y: number; z: number; normal: [number, number]; spawn: boolean }[];
     __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks; mallSanta: [number, number] };
   }
 }
@@ -163,6 +167,7 @@ export class Game {
   private readonly buildingLights: BuildingLights;
   private readonly shopWindows: ShopWindows;
   private readonly opticalClinics: OpticalClinics;
+  private readonly humbugSigns: HumbugSigns;
 
   // ---- M2 delivery loop ----------------------------------------------------
   private readonly map: GameMap;
@@ -305,6 +310,13 @@ export class Game {
     this.opticalClinics = new OpticalClinics(this.shopWindows.clinics);
     this.scene.add(this.opticalClinics.group);
     for (const object of this.opticalClinics.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
+    // HUMBUG rooftop neon signs, off landmarks, cottages and clinics (the neon takes no ink).
+    const signSkip = landmarkSuppressedBuildings(map);
+    for (const site of this.world.houseSites) if (site.buildingIndex >= 0) signSkip.add(site.buildingIndex);
+    for (const clinic of this.shopWindows.clinics) signSkip.add(clinic.building);
+    this.humbugSigns = new HumbugSigns(planHumbugSigns(map, signSkip));
+    this.scene.add(this.humbugSigns.group);
+    for (const object of this.humbugSigns.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
 
     // Delivery loop: route (houses + beacons), throwables, rules, minimap, VFX.
     this.map = map;
@@ -420,6 +432,9 @@ export class Game {
         this.buildingLights.update(this.sleigh.position);
         this.shopWindows.update(this.sleigh.position);
       };
+      // QA: where the HUMBUG signs went (for screenshot probes).
+      window.__THREE_GAME_HUMBUG__ = () =>
+        this.humbugSigns.signs.map(({ building, x, y, z, normal, spawn }) => ({ building, x, y, z, normal, spawn }));
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
       // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
       window.__THREE_GAME_ROUTE__ = () =>
@@ -494,6 +509,7 @@ export class Game {
     this.buildingLights.dispose();
     this.shopWindows.dispose();
     this.opticalClinics.dispose();
+    this.humbugSigns.dispose();
     this.kids.dispose();
     this.badSantaRig.dispose();
     this.route.dispose();

@@ -1,6 +1,6 @@
 import { blockedAt, createPlanContext, runPoint, type PlanContext } from './BuildingLightsPlan';
 import type { GameMap } from './MapData';
-import { hash01, pointInPolygon } from './MapSpatial';
+import { hash01 } from './MapSpatial';
 import { segmentAt, storefrontKey, type Storefront } from './ShopWindowsPlan';
 
 /**
@@ -28,9 +28,9 @@ import { segmentAt, storefrontKey, type Storefront } from './ShopWindowsPlan';
 // =============================================================================
 
 /** Clinics in the district, spawn clinic included. */
-const CLINIC_COUNT = 7;
+const CLINIC_COUNT = 12;
 /** Minimum distance between two clinics (m). */
-export const MIN_SPACING = 250;
+export const MIN_SPACING = 200;
 /** Spacing (m) past which a farther candidate is no longer preferred: spreads clinics without pushing them all to the map edge. */
 const SPREAD_CAP = 520;
 /** Clinics stay this far inside the building extent (m): the map edge sinks into night haze. */
@@ -54,18 +54,6 @@ export const BLADE_DROP = 1.85;
 const BLADE_CLEARANCE = 2.4;
 /** The hanging sign may shrink to this scale on low buildings, never smaller. */
 const BLADE_MIN_SCALE = 0.7;
-/**
- * Rooftop sign on a one-storey clinic (a 1930s sign on an iron frame over
- * the parapet): height of the lettered panel and its legs (m), widest
- * panel (m), set-back from the façade (m) and the most building it may
- * stand on (m): over that it is lost above the chase camera's view.
- */
-const ROOF_SIGN_HEIGHT = 1.35;
-const ROOF_SIGN_LEGS = 0.45;
-const ROOF_SIGN_MAX_WIDTH = 8;
-const ROOF_SIGN_SETBACK = 0.7;
-const ROOF_SIGN_MAX_BUILDING = 10;
-
 /**
  * Spawn view: the chase camera at rest sits ~6.5 m behind and 2.6 m above
  * the sleigh with a 50° vertical FOV, so a 16:9 screen sees ±0.69 rad. The
@@ -113,8 +101,6 @@ export interface OpticalClinic {
   along: [number, number];
   /** Blade sign bracket root on the wall (m) and the scale of the hanging sign (1: full {@link BLADE_DROP}). */
   blade: { x: number; y: number; z: number; scale: number };
-  /** Rooftop sign panel centre (m; on the roof, set back from the wall), or null where there is none. */
-  roof: { x: number; y: number; z: number; width: number; height: number } | null;
 }
 
 // =============================================================================
@@ -144,10 +130,9 @@ function groupRuns(storefronts: readonly Storefront[]): Storefront[][] {
  * Tries to make a clinic out of `bays` (consecutive storefronts of one run):
  * every bay must be glazed, the fascia must fit over the glass on one flat
  * wall segment below the next storey, and the bracket must have wall to
- * hang from. One-storey blocks also get a rooftop sign where the roof
- * behind the façade is deep enough to stand it on.
+ * hang from.
  */
-function makeCandidate(bays: Storefront[], footprint: [number, number][], context: PlanContext): Candidate | null {
+function makeCandidate(bays: Storefront[], context: PlanContext): Candidate | null {
   const first = bays[0];
   const last = bays[bays.length - 1];
   if (bays.some((front) => front.spans.length === 0)) return null;
@@ -185,23 +170,9 @@ function makeCandidate(bays: Storefront[], footprint: [number, number][], contex
     normal: [nx, nz],
     along: [(bx - ax) / width, (bz - az) / width],
     blade,
-    roof: kind === 'standalone' ? roofSign(run, (u0 + u1) / 2, width, first.height, footprint) : null,
     cx,
     cz,
   };
-}
-
-/** The rooftop sign over a one-storey clinic, or null where the roof is too high or too shallow for its legs. */
-function roofSign(run: Storefront['run'], centre: number, fasciaWidth: number, buildingHeight: number, footprint: [number, number][]): OpticalClinic['roof'] {
-  if (buildingHeight > ROOF_SIGN_MAX_BUILDING) return null;
-  const width = Math.min(fasciaWidth, ROOF_SIGN_MAX_WIDTH);
-  // Both legs and the back stays need roof under them.
-  for (const du of [-width / 2, 0, width / 2]) {
-    const [x, z] = runPoint(run, centre + du, -(ROOF_SIGN_SETBACK + 0.8));
-    if (!pointInPolygon(x, z, footprint)) return null;
-  }
-  const [x, z] = runPoint(run, centre, -ROOF_SIGN_SETBACK);
-  return { x, y: buildingHeight + ROOF_SIGN_LEGS + ROOF_SIGN_HEIGHT / 2, z, width, height: ROOF_SIGN_HEIGHT };
 }
 
 /**
@@ -231,7 +202,7 @@ function bladeAt(
  * neighbouring bays (up to {@link MAX_BAYS}) starting at each bay whose glass
  * makes {@link MIN_FRONTAGE}.
  */
-function candidates(map: GameMap, storefronts: readonly Storefront[], context: PlanContext): Candidate[] {
+function candidates(storefronts: readonly Storefront[], context: PlanContext): Candidate[] {
   const out: Candidate[] = [];
   for (const run of groupRuns(storefronts)) {
     for (let start = 0; start < run.length; start++) {
@@ -241,7 +212,7 @@ function candidates(map: GameMap, storefronts: readonly Storefront[], context: P
         const frontage = bays[count - 1].centre + bays[count - 1].halfWidth - (bays[0].centre - bays[0].halfWidth);
         if (frontage < MIN_FRONTAGE && count < MAX_BAYS) continue;
         if (frontage < MIN_FRONTAGE) break;
-        const candidate = makeCandidate(bays, map.buildings[bays[0].building].footprint, context);
+        const candidate = makeCandidate(bays, context);
         if (candidate) out.push(candidate);
         break;
       }
@@ -324,7 +295,7 @@ function inCore(candidate: Candidate, bounds: [number, number, number, number]):
  */
 export function planOpticalClinics(map: GameMap, storefronts: readonly Storefront[]): OpticalClinic[] {
   const context = createPlanContext(map);
-  const all = candidates(map, storefronts, context);
+  const all = candidates(storefronts, context);
   const { spawn, spawnHeading } = map.meta;
 
   let best: Candidate | null = null;
