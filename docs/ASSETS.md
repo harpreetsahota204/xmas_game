@@ -92,9 +92,9 @@ card and the pause screen's Music credits). One track is picked at random per sh
   `node game/scripts/build-music.mjs` re-encodes them to 112 kbps in `game/public/music/`.
 - Credits (title, artist, Pixabay id) are in `game/assets/music.manifest.json`; titles and
   artists were derived from Pixabay's `artist-title-ID.mp3` file names and corrected by hand.
-- **The encoded MP3s are not committed.** Pixabay forbids redistributing content on a
-  standalone basis, and files in a public repository are individually downloadable.
-  Bundled in a built game they are fine.
+- **The encoded MP3s are committed** (`game/public/music/*.mp3`) so the GitHub Pages
+  build ships the soundtrack; the repo owner confirmed on 2026-12-14 that they are clear
+  to redistribute here.
 
 ## Textures
 
