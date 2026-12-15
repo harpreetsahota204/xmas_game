@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1120" />
+    <link rel="icon" href="data:," />
+    <link rel="preload" href="/fonts/mountains-of-christmas-700.woff2" as="font" type="font/woff2" crossorigin />
+    <meta
+      name="description"
+      content="Santa's other stops: Santa Sleigh Delivery, rebuilt by families for their own hometowns. Play their cities, then make yours."
+    />
+    <title>Santa's Other Stops · Santa Sleigh Delivery</title>
+  </head>
+  <body class="gallery-page">
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path d="M12 2.5l2.7 6.3 6.8.6-5.2 4.5 1.6 6.7L12 17l-5.9 3.6 1.6-6.7L2.5 9.4l6.8-.6z" />
+      </symbol>
+    </svg>
+
+    <div class="snow" aria-hidden="true"></div>
+
+    <header class="gallery-header">
+      <p class="kicker">Santa Sleigh Delivery</p>
+      <h1>Santa's Other Stops</h1>
+      <p class="lede">
+        The same sleigh, flying over other people's hometowns. Each city here is a copy of the game that
+        someone rebuilt with their own streets, landmarks and local jokes, for their own family to play.
+      </p>
+    </header>
+
+    <main>
+      <p id="gallery-status" class="gallery-status" aria-live="polite">Loading the route…</p>
+      <ul id="gallery-grid" class="gallery-grid" aria-label="Cities"></ul>
+    </main>
+
+    <footer class="gallery-footer">
+      Map data in every city © OpenStreetMap contributors. Each game is made and hosted by the person credited
+      on its card.
+    </footer>
+
+    <script type="module" src="/src/gallery/main.ts"></script>
+  </body>
+</html>

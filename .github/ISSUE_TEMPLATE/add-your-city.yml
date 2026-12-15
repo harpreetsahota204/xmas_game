@@ -1,0 +1,76 @@
+# The no-git path into the city gallery (docs/GALLERY.md, Option B).
+# Fields mirror game/public/gallery/cities.json so a maintainer can copy them
+# straight into an entry.
+name: Add my city to the gallery
+description: Rebuilt the game for your hometown? Get it listed in Santa's Other Stops.
+title: "gallery: add <your city>"
+labels: [gallery]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for bringing Santa to your city! Each field here becomes part of your gallery card.
+        Your game must already be playable on the web; see [docs/GALLERY.md](https://github.com/harpreetsahota204/xmas_game/blob/main/docs/GALLERY.md).
+  - type: input
+    id: city
+    attributes:
+      label: City
+      description: How locals say it (40 characters max).
+      placeholder: St. John's
+    validations:
+      required: true
+  - type: input
+    id: region
+    attributes:
+      label: Province/state and country
+      placeholder: Newfoundland, Canada
+    validations:
+      required: true
+  - type: input
+    id: made-by
+    attributes:
+      label: Credit me as
+      description: A name, a family or a handle (40 characters max).
+      placeholder: The Pike family
+    validations:
+      required: true
+  - type: input
+    id: play-url
+    attributes:
+      label: Link to play your game
+      placeholder: https://your-username.github.io/xmas_game/
+    validations:
+      required: true
+  - type: input
+    id: repo-url
+    attributes:
+      label: Link to your fork
+      placeholder: https://github.com/your-username/xmas_game
+    validations:
+      required: true
+  - type: textarea
+    id: look-for
+    attributes:
+      label: Things locals will spot
+      description: One to three things only someone from your city would recognise, one per line (60 characters max each).
+      placeholder: |
+        Jellybean Row
+        The view from Signal Hill
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Drag in a screenshot of your game that shows off your city, ideally wide (16:9) with the sleigh in frame.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: The game is family-friendly and the play link works.
+          required: true
+        - label: It contains no private details like children's names or a home address.
+          required: true

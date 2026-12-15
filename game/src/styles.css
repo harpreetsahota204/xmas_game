@@ -1,57 +1,7 @@
-/* Mountains of Christmas (Tyler Finck, Apache-2.0; public/fonts/LICENSE-mountains-of-christmas.txt):
-   the festive hand-lettered face for large display text (see --font-festive). Self-hosted, latin subset. */
-@font-face {
-  font-family: "Mountains of Christmas";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/fonts/mountains-of-christmas-400.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Mountains of Christmas";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("/fonts/mountains-of-christmas-700.woff2") format("woff2");
-}
-
 /*
- * Santa Sleigh Delivery — interface styles.
- *
- * 1930s festive cartoon-noir title-card language (docs/art/cartoon-noir-
- * reference.jpg): thick warm-black ink borders, offset ink drop shadows
- * instead of soft blur, muted Technicolor fills (holly green, ribbon red,
- * gold), cream lettering outlined in ink. Numbers use tabular figures in
- * fixed-width slots so the layout never shifts as values change.
+ * Santa Sleigh Delivery — game interface styles. Fonts and colour tokens live
+ * in theme.css (imported first by main.ts).
  */
-
-:root {
-  --ink: #140e0a;
-  --cream: #fff3d6;
-  --paper: #f4ead2;
-  --night: #0b1120;
-  --holly: #2f6b4a;
-  --ribbon: #b8322d;
-  --gold: #e6b04a;
-  --gold-bright: #ffd27a;
-  --coal: #2a2420;
-  --ink-shadow: 3px 3px 0 var(--ink);
-  --ink-text: 2px 2px 0 var(--ink), -1px -1px 0 var(--ink), 1px -1px 0 var(--ink), -1px 1px 0 var(--ink);
-  --plate-bg: rgba(20, 14, 10, 0.78);
-  --edge: max(14px, env(safe-area-inset-left));
-
-  color: var(--cream);
-  background: var(--night);
-  /* Festive display face for short, large text only (titles, labels, banners); it
-     turns illegible small, so numbers, hints and key caps stay on the clean UI face. */
-  --font-festive: "Mountains of Christmas", "Avenir Next", Avenir, "Segoe UI", sans-serif;
-  --font-ui: "Avenir Next", Avenir, "Segoe UI", sans-serif;
-
-  font-family: var(--font-ui);
-  font-synthesis: none;
-  text-rendering: geometricPrecision;
-}
 
 * {
   box-sizing: border-box;
@@ -805,44 +755,6 @@ kbd {
   margin: 0 0 12px;
   font-weight: 900;
   color: var(--ribbon);
-}
-
-.ink-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px;
-  padding: 10px 18px;
-  min-height: 44px;
-  border: 3px solid var(--ink);
-  border-radius: 6px;
-  background: var(--cream);
-  box-shadow: 3px 3px 0 var(--ink);
-  color: var(--ink);
-  font: 900 0.95rem / 1 inherit;
-  text-transform: uppercase;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.ink-button.primary {
-  background: var(--holly);
-  color: var(--cream);
-  text-shadow: 1px 1px 0 var(--ink);
-}
-
-.ink-button:hover {
-  filter: brightness(1.08);
-}
-
-.ink-button:active {
-  transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0 var(--ink);
-}
-
-.ink-button:focus-visible {
-  outline: 3px solid var(--gold-bright);
-  outline-offset: 2px;
 }
 
 /* ===== Touch controls ===== */

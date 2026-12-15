@@ -1,3 +1,4 @@
+import './theme.css';
 import './styles.css';
 import { loadSleighModels } from './entities/SleighModels';
 import { QA_ENABLED } from './core/qa';

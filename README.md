@@ -20,6 +20,13 @@ the shift ends.
 (accelerate / steer / drift / jump, chase cam). Delivery gameplay (beacons, gift/coal
 throws, scoring, Christmas Spirit) arrives in M2. See `TECH.md` for the milestone plan.
 
+## Make it your city
+
+Santa Sleigh Delivery is meant to be remixed. Fork it, point your coding agent at it, and
+swap in your own streets, landmarks and the little things only locals know. Then add your
+city to **[Santa's Other Stops](https://harpreetsahota204.github.io/xmas_game/gallery.html)**,
+the gallery of hometown versions. [docs/GALLERY.md](docs/GALLERY.md) explains how.
+
 ## Repository layout
 
 ```
