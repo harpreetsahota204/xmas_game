@@ -177,7 +177,7 @@ export async function runStaticChecks(citiesDir: string, slug: string, shown = '
   // 4. Placements, through the engine's own layout.
   const layout = layoutCity(pack, map);
   for (const warning of layout.warnings) bootEchoes.push(warning);
-  items.push(...boundsItems(pack, map, slug));
+  items.push(...boundsItems(pack, map, slug, mapFolder));
   items.push(...modelItems(layout.warnings, slug));
   items.push(...glbItems(citiesDir, shown, own, slug, base, otherEchoes));
   items.push(...spawnItems(pack, map, layout, slug));
@@ -284,8 +284,8 @@ function placements(pack: CityPack): Placed[] {
   return out;
 }
 
-/** Every placement outside the map is a ❌ (the game skips it); otherwise one ✅. */
-function boundsItems(pack: CityPack, map: GameMap, slug: string): CheckItem[] {
+/** Every placement outside the map is a ❌ (the game skips it); otherwise one ✅. `mapFolder` is whose map it is (the base's, for most `extends` packs). */
+function boundsItems(pack: CityPack, map: GameMap, slug: string, mapFolder: string): CheckItem[] {
   const { meta } = map;
   const all = placements(pack);
   const outside = all.filter((point) => !insideMapBounds(meta, point));
@@ -294,11 +294,15 @@ function boundsItems(pack: CityPack, map: GameMap, slug: string): CheckItem[] {
     const what = all.length === 1 ? 'The one placed thing is' : `All ${all.length} placed things are`;
     return [pass('bounds', all.length === 0 ? `Nothing is placed yet; the map covers ${covers}.` : `${what} inside the map (${covers}).`)];
   }
+  const reach =
+    mapFolder === slug
+      ? `The map covers ${covers}; to reach that spot, rebuild the map bigger with npm run new-city -- --slug ${slug} … --size or --bbox.`
+      : `This pack plays on ${mapFolder}'s map, which covers ${covers}; pick a spot inside it.`;
   return outside.map((point) =>
     fail(
       'bounds',
       `${point.label} at ${point.lat}, ${point.lon} is ${offMapBy(map, point)} of the map's edge, so the game skips it.`,
-      `Check its lat/lon (latitude first, both copied from the same spot on a web map). The map covers ${covers}; to reach that spot, rebuild the map bigger with npm run new-city -- --slug ${slug} … --size or --bbox.`,
+      `Check its lat/lon (latitude first, both copied from the same spot on a web map). ${reach}`,
     ),
   );
 }

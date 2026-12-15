@@ -105,6 +105,7 @@ describe('runStaticChecks on fixtures', () => {
     expect(fails[0].message).toContain('unknown field "landmarkz"');
     expect(fails[1].message).toContain('"scale" must be a number from 0.05 to 20');
     expect(fails[2].message).toBe('Landmark "Far Away" at 50.05, -97 is about 5.3 km north of the map\'s edge, so the game skips it.');
+    expect(fails[2].fix).toContain("This pack plays on base's map");
     // Inherited from the base, map included.
     expect(city?.layout.landmarks.map((landmark) => landmark.name)).toEqual(['Old Tower']);
     expect(bootEchoes).toContain('[city remix] cities/remix/city.json: unknown field "landmarkz" (ignored; check the spelling against CityPack.ts)');
