@@ -20,6 +20,9 @@ Playable: the full delivery loop (gift and coal throws, combos, the Christmas Sp
 meter, the shift clock and an end-of-shift grade) on real Winnipeg streets. See `TECH.md`
 for the milestone plan.
 
+Curious how it was built? [docs/BUILD_PROMPT.md](docs/BUILD_PROMPT.md) is the
+self-contained brief a coding agent can follow to build the whole game from an empty repo.
+
 ## Make it your city
 
 Santa Sleigh Delivery is meant to be remixed. Fork it, point your coding agent at it, and
