@@ -23,7 +23,9 @@ import { DeliveryRoute, type DeliveryHouse } from '../world/DeliveryRoute';
 import { GUIDE_LIGHTS_ENABLED, GuideLights, MOBILE_GUIDE_LIGHTS_TUNING } from '../world/GuideLights';
 import { BadSantaRig } from '../world/BadSantaRig';
 import { DEFAULT_DOORSTEP_KIDS_OPTIONS, DoorstepKids } from '../world/DoorstepKids';
+import type { CityLayout } from '../city/CityLayout';
 import type { GameMap } from '../world/MapData';
+import type { PackModels } from '../world/PackModels';
 import type { PropKit } from '../world/PropKit';
 import { Snowfall } from '../world/Snowfall';
 import { StreetDressing, type DressingLandmarks, type DressingStats } from '../world/StreetDressing';
@@ -31,7 +33,6 @@ import { BuildingLights } from '../world/BuildingLights';
 import { ShopWindows } from '../world/ShopWindows';
 import { NeonSigns } from '../world/NeonSigns';
 import { planNeonSigns } from '../world/NeonSignsPlan';
-import { landmarkSuppressedBuildings } from '../world/Landmarks';
 import { ShopChainSigns } from '../world/ShopChainSigns';
 import { buildWorld, type WorldBuild } from '../world/WorldBuilder';
 import { BAD_SANTA_TUNING, BadSantaChase, type ChaseTarget } from './BadSantaChase';
@@ -54,7 +55,7 @@ declare global {
     /** QA only: Bad Santa's chase state; `start` brings him in now (if he isn't about). */
     __THREE_GAME_BAD_SANTA__?: (start?: boolean) => unknown;
     /** QA only: dressing prop counts and set-piece anchor points. */
-    __THREE_GAME_HUMBUG__?: () => { building: number; x: number; y: number; z: number; normal: [number, number]; spawn: boolean }[];
+    __THREE_GAME_HUMBUG__?: () => { text: string; building: number | null; x: number; y: number; z: number; normal: [number, number]; spawn: boolean }[];
     __THREE_GAME_DRESSING__?: () => { stats: DressingStats; landmarks: DressingLandmarks; mallSanta: [number, number] };
   }
 }
@@ -125,7 +126,7 @@ function rightItemFor(household: Household): ThrowItem {
 }
 
 /**
- * Game shell: one delivery shift through real Winnipeg (M2).
+ * Game shell: one delivery shift through a real city, Winnipeg by default (M2; the city pack picks it).
  *
  * Owns the scene, the update order, and the integration of: the world
  * (WorldBuilder + StreetDressing), the articulated vehicle (Sleigh),
@@ -243,19 +244,22 @@ export class Game {
 
   /**
    * @param canvas - The game canvas.
-   * @param map - Processed OSM slice.
+   * @param city - The city pack resolved onto its map (CityLayout's `layoutCity`).
    * @param physics - Initialised static-world physics (Rapier); the Game
    *   registers the building colliders and owns stepping it.
    * @param models - Loaded hero models for the rig; the Sleigh takes ownership.
    * @param props - Loaded street-prop kit; the StreetDressing takes ownership.
+   * @param packModels - The pack's own .glb landmarks and props, placed; the Game takes ownership.
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    map: GameMap,
+    city: CityLayout,
     private readonly physics: PhysicsWorld,
     models: SleighModels,
     props: PropKit,
+    private readonly packModels: PackModels,
   ) {
+    const { map } = city;
     this.sleigh = new Sleigh(DEFAULT_SLEIGH_TUNING, models);
     this.renderer = createRenderer(canvas);
     if (MOBILE_TIER) this.renderer.shadowMap.enabled = false;
@@ -279,14 +283,15 @@ export class Game {
       this.resize(true);
     });
 
-    // World: static Winnipeg geometry + lights + ramp pads.
+    // World: the city's static geometry + lights + ramp pads.
     // Small OSM houses become instanced cottages fitted to their lots.
     // The world ends at the OSM extract's box: walls there, and haze fading
     // everything near and past it (patched into the fog chunks before any compile).
     const bounds = worldBounds(map);
     installEdgeHaze(bounds);
-    this.world = buildWorld(map, props.houseFrame, { viewScale: VIEW_SCALE });
+    this.world = buildWorld(city, props.houseFrame, { viewScale: VIEW_SCALE });
     this.scene.add(this.world.group);
+    this.scene.add(packModels.group);
     this.scene.add(this.world.moonLight.target); // target must be in the graph to follow
     // Mobile pulls the fog in to match its shorter prop view distances, so
     // props fade into haze instead of popping.
@@ -296,25 +301,25 @@ export class Game {
 
     // Street dressing: lamps, strung lights, drifts, park trees, set pieces.
     // Built before toonifyScene so its standard materials get cel-shaded.
-    this.dressing = new StreetDressing(map, props, VIEW_SCALE, this.world.houseSites);
+    this.dressing = new StreetDressing(city, props, VIEW_SCALE, this.world.houseSites);
     this.scene.add(this.dressing.group);
     // Interior-mapped shop windows on every painted storefront (PBR, kept out of toon and ink);
-    // it also plans the Academy Optical clinics, whose glass shows the optical rooms.
-    this.shopWindows = new ShopWindows(map, VIEW_SCALE, this.world.houseSites);
+    // it also plans the pack's chain shops (an optician's glass shows the optical rooms).
+    this.shopWindows = new ShopWindows(map, VIEW_SCALE, this.world.houseSites, city.suppressed, city.shopChains);
     this.scene.add(this.shopWindows.group);
     this.pipeline.setEdgeExcluded(this.shopWindows.group, true);
-    // Building lights and wreaths (bulbs are Points, which take no ink), kept off the clinic signs.
-    this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites, this.shopWindows.chainShops);
+    // Building lights and wreaths (bulbs are Points, which take no ink), kept off the chain signs.
+    this.buildingLights = new BuildingLights(map, VIEW_SCALE, this.world.houseSites, city.suppressed, this.shopWindows.chainShops);
     this.scene.add(this.buildingLights.group);
-    // Academy Optical signs over the clinic storefronts (lettering, lenses and neon take no ink).
-    this.chainSigns = new ShopChainSigns(this.shopWindows.chainShops);
+    // Chain signs over their storefronts (lettering, lenses and neon take no ink).
+    this.chainSigns = new ShopChainSigns(this.shopWindows.chainShops, city.shopChains);
     this.scene.add(this.chainSigns.group);
     for (const object of this.chainSigns.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
-    // HUMBUG rooftop neon signs, off landmarks, cottages and clinics (the neon takes no ink).
-    const signSkip = landmarkSuppressedBuildings(map);
+    // The pack's rooftop neon signs, off landmarks, cottages and chain shops (the neon takes no ink).
+    const signSkip = new Set(city.suppressed);
     for (const site of this.world.houseSites) if (site.buildingIndex >= 0) signSkip.add(site.buildingIndex);
-    for (const clinic of this.shopWindows.chainShops) signSkip.add(clinic.building);
-    this.neonSigns = new NeonSigns(planNeonSigns(map, signSkip));
+    for (const shop of this.shopWindows.chainShops) signSkip.add(shop.building);
+    this.neonSigns = new NeonSigns(planNeonSigns(map, city.neon, signSkip));
     this.scene.add(this.neonSigns.group);
     for (const object of this.neonSigns.inkExcluded) this.pipeline.setEdgeExcluded(object, true);
 
@@ -357,6 +362,7 @@ export class Game {
     // Cottages replaced their extruded houses: each gets a box collider.
     this.physics.addStaticBoxes(this.world.houseSites.map((site) => site.collider));
     this.physics.addStaticBoxes(this.world.landmarks.colliders);
+    this.physics.addStaticBoxes(packModels.colliders);
     // Solid set pieces (market stalls/trees, stables, plows); small props are breakable instead.
     this.physics.addStaticBoxes(this.dressing.colliders);
     this.physics.addStaticBoxes(boundaryWalls(bounds));
@@ -364,6 +370,7 @@ export class Game {
     const chaseWorld = createChaseWorld(map, [
       ...this.world.houseSites.map((site) => site.collider),
       ...this.world.landmarks.colliders,
+      ...packModels.colliders,
       ...this.dressing.colliders,
     ]);
     this.badSanta = new BadSantaChase(BAD_SANTA_TUNING, this.routeSeed, chaseWorld.blocked, chaseWorld.sightClear);
@@ -432,9 +439,9 @@ export class Game {
         this.buildingLights.update(this.sleigh.position);
         this.shopWindows.update(this.sleigh.position);
       };
-      // QA: where the HUMBUG signs went (for screenshot probes).
+      // QA: where the neon signs went (for screenshot probes; the hook keeps the name of Winnipeg's HUMBUG signs).
       window.__THREE_GAME_HUMBUG__ = () =>
-        this.neonSigns.signs.map(({ building, x, y, z, normal, spawn }) => ({ building, x, y, z, normal, spawn }));
+        this.neonSigns.signs.map(({ text, building, x, y, z, normal, spawn }) => ({ text, building, x, y, z, normal, spawn }));
       window.__THREE_GAME_DRESSING__ = () => ({ stats: this.dressing.stats, landmarks: this.dressing.landmarks, mallSanta: this.dressing.mallSantaAt() });
       // QA: the shift's delivery list (doorstep targets, home boxes, delivered/locked flags) for scripted throw tests.
       window.__THREE_GAME_ROUTE__ = () =>
@@ -504,6 +511,7 @@ export class Game {
     this.sfx.dispose();
     this.world.groundDressing.dispose();
     this.world.landmarks.dispose();
+    this.packModels.dispose();
     disposeObject3D(this.world.group);
     this.dressing.dispose();
     this.buildingLights.dispose();

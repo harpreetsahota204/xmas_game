@@ -1,16 +1,23 @@
+import type { NeonLayout, PlacedNeonSign } from '../city/CityLayout';
 import { createPlanContext, facadeRuns, facesStreet, runPoint, type FacadeRun, type PlanContext } from './BuildingLightsPlan';
 import type { GameMap } from './MapData';
 import { hash01, pointInPolygon } from './MapSpatial';
 
 /**
- * Where the "HUMBUG" rooftop neon signs stand: a local joke for
- * Winnipeggers, built like a 1930s rooftop sign (a dark board on an iron
- * frame, the word in red neon tube letters). Drawing: NeonSigns.ts.
+ * Where the rooftop neon signs stand. The word comes from the city pack
+ * (`neonSigns` in city.json; Winnipeg's is "HUMBUG", a local joke), built
+ * like a 1930s rooftop sign: a dark board on an iron frame, the word in red
+ * neon tube letters. Drawing: NeonSigns.ts.
  *
- * Each sign stands on a flat roof just behind a straight front wall, facing
- * out over the street. One is chosen where the chase camera sees the whole
- * sign from the spawn; the rest are spread over the district. Every choice
- * is a deterministic hash of the map.
+ * Scattered (`auto`) signs stand on a flat roof just behind a straight front
+ * wall, facing out over the street. One is chosen where the chase camera
+ * sees the whole sign from the spawn; the rest are spread over the
+ * district. Every choice is a deterministic hash of the map. Pinned
+ * (`placed`) signs stand exactly where the pack says: on the roof of the
+ * building there, or on their own posts on open ground.
+ *
+ * The letters are hand-bent tubes in a 4 × 6 grid ({@link neonStrokes}),
+ * covering A–Z, 0–9, space and basic punctuation.
  *
  * Coordinates: local metres, +x east, +z south, y up (as MapData).
  */
@@ -19,7 +26,7 @@ import { hash01, pointInPolygon } from './MapSpatial';
 // Tuning
 // =============================================================================
 
-/** Signs in the district, the spawn sign included. */
+/** Scattered signs in the district when the pack gives no count, the spawn sign included. */
 const SIGN_COUNT = 3;
 /** Minimum distance between two signs (m). */
 const MIN_SPACING = 450;
@@ -42,6 +49,10 @@ export const SIGN_LEGS = 0.6;
 /** Board set back from the front wall (m), and how much roof its raking stays need behind it (m). */
 const SETBACK = 0.8;
 export const STAY_DEPTH = 1.4;
+/** A pinned sign on open ground stands this high on its posts (m): a billboard, clear of a parked car. */
+const GROUND_LEGS = 2.4;
+/** A pinned sign's board is at most this wide (m); short words get the full letter unit. */
+const PLACED_MAX_WIDTH = 14;
 
 /**
  * Spawn sign: the whole sign must sit in the chase camera's first frame
@@ -67,42 +78,141 @@ const SALT = 0x4b06;
 /** One neon tube: a polyline in letter grid units (x right, y up). */
 export type Stroke = [number, number][];
 
-/** Letters in a 4 × 6 grid, as neon tube strokes. */
-const GLYPHS: Record<string, Stroke[]> = {
-  H: [
-    [[0, 0], [0, 6]],
-    [[4, 0], [4, 6]],
-    [[0, 3], [4, 3]],
-  ],
-  U: [[[0, 6], [0, 1.2], [0.5, 0.25], [1.4, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 6]]],
-  M: [[[0, 0], [0, 6], [2, 2.6], [4, 6], [4, 0]]],
-  B: [
+/** A character: its tubes, and how wide it is in grid units (letters are 4). */
+interface Glyph {
+  width: number;
+  strokes: Stroke[];
+}
+
+/** The O's rounded box, shared by O, Q and 0. */
+const OVAL: Stroke = [[1.4, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 4.8], [3.5, 5.75], [2.6, 6], [1.4, 6], [0.5, 5.75], [0, 4.8], [0, 1.2], [0.5, 0.25], [1.4, 0]];
+/** The P's bowl and stem, shared with R. */
+const P_BOWL: Stroke = [[0, 0], [0, 6], [2.8, 6], [3.6, 5.7], [4, 4.9], [4, 3.9], [3.6, 3.1], [2.8, 2.8], [0, 2.8]];
+/** The 6's tube; the 9 is the same turned half round. */
+const SIX: Stroke = [[3.8, 5.4], [3, 6], [1.4, 6], [0.5, 5.6], [0, 4.4], [0, 1.2], [0.5, 0.25], [1.4, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 2.2], [3.5, 3.2], [2.6, 3.5], [1.4, 3.5], [0.4, 3], [0, 2.2]];
+/** The 2's tube without its foot, shared with the question mark's hook. */
+const HOOK: Stroke = [[0, 4.8], [0.5, 5.75], [1.4, 6], [2.6, 6], [3.5, 5.75], [4, 4.8], [3.8, 3.8]];
+
+/** A dot: a short tube, since a point would have no direction to bend a tube along. */
+function dot(x: number, y: number): Stroke {
+  return [[x, y], [x, y + 0.45]];
+}
+
+/** A full-width (4-unit) character. */
+function letter(...strokes: Stroke[]): Glyph {
+  return { width: 4, strokes };
+}
+
+/**
+ * The stroke font, bent the way a sign shop bends glass: straight runs and
+ * a few chamfers for the curves. H, U, M, B and G are the original HUMBUG
+ * letters, unchanged.
+ */
+const GLYPHS: Readonly<Record<string, Glyph>> = {
+  A: letter([[0, 0], [0, 4.6], [0.5, 5.6], [1.4, 6], [2.6, 6], [3.5, 5.6], [4, 4.6], [4, 0]], [[0, 2.8], [4, 2.8]]),
+  B: letter(
     [[0, 0], [0, 6], [2.7, 6], [3.5, 5.6], [3.7, 4.6], [3.4, 3.4], [2.6, 3.1], [0, 3.1]],
     [[2.6, 3.1], [3.6, 2.7], [4, 1.9], [3.8, 0.6], [3, 0], [0, 0]],
-  ],
-  G: [[[4, 5.1], [3.4, 5.85], [2.5, 6], [1.5, 6], [0.5, 5.75], [0, 4.8], [0, 1.2], [0.5, 0.25], [1.5, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 2.8], [2.3, 2.8]]],
+  ),
+  C: letter([[4, 4.8], [3.5, 5.75], [2.6, 6], [1.4, 6], [0.5, 5.75], [0, 4.8], [0, 1.2], [0.5, 0.25], [1.4, 0], [2.6, 0], [3.5, 0.25], [4, 1.2]]),
+  D: letter([[0, 0], [0, 6], [2.2, 6], [3.3, 5.6], [4, 4.6], [4, 1.4], [3.3, 0.4], [2.2, 0], [0, 0]]),
+  E: letter([[4, 6], [0, 6], [0, 0], [4, 0]], [[0, 3.1], [3, 3.1]]),
+  F: letter([[4, 6], [0, 6], [0, 0]], [[0, 3.1], [3, 3.1]]),
+  G: letter([[4, 5.1], [3.4, 5.85], [2.5, 6], [1.5, 6], [0.5, 5.75], [0, 4.8], [0, 1.2], [0.5, 0.25], [1.5, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 2.8], [2.3, 2.8]]),
+  H: letter([[0, 0], [0, 6]], [[4, 0], [4, 6]], [[0, 3], [4, 3]]),
+  I: { width: 0.6, strokes: [[[0.3, 0], [0.3, 6]]] },
+  J: letter([[4, 6], [4, 1.2], [3.5, 0.25], [2.6, 0], [1.4, 0], [0.5, 0.25], [0, 1.2], [0, 1.8]]),
+  K: letter([[0, 0], [0, 6]], [[4, 6], [0, 2.4]], [[1.3, 3.4], [4, 0]]),
+  L: letter([[0, 6], [0, 0], [4, 0]]),
+  M: letter([[0, 0], [0, 6], [2, 2.6], [4, 6], [4, 0]]),
+  N: letter([[0, 0], [0, 6], [4, 0], [4, 6]]),
+  O: letter(OVAL),
+  P: letter(P_BOWL),
+  Q: letter(OVAL, [[2.5, 1.5], [4, 0]]),
+  R: letter(P_BOWL, [[2.2, 2.8], [4, 0]]),
+  S: letter([[4, 4.9], [3.5, 5.75], [2.6, 6], [1.4, 6], [0.5, 5.75], [0, 4.8], [0.3, 3.7], [1.2, 3.2], [2.8, 2.8], [3.7, 2.3], [4, 1.2], [3.5, 0.25], [2.6, 0], [1.4, 0], [0.5, 0.25], [0, 1.1]]),
+  T: letter([[0, 6], [4, 6]], [[2, 6], [2, 0]]),
+  U: letter([[0, 6], [0, 1.2], [0.5, 0.25], [1.4, 0], [2.6, 0], [3.5, 0.25], [4, 1.2], [4, 6]]),
+  V: letter([[0, 6], [2, 0], [4, 6]]),
+  W: letter([[0, 6], [0.9, 0], [2, 3.6], [3.1, 0], [4, 6]]),
+  X: letter([[0, 0], [4, 6]], [[0, 6], [4, 0]]),
+  Y: letter([[0, 6], [2, 3], [4, 6]], [[2, 3], [2, 0]]),
+  Z: letter([[0, 6], [4, 6], [0, 0], [4, 0]]),
+  '0': letter(OVAL, [[0.7, 1], [3.3, 5]]),
+  '1': letter([[0.9, 4.8], [2.2, 6], [2.2, 0]], [[0.9, 0], [3.5, 0]]),
+  '2': letter([...HOOK, [0, 0], [4, 0]]),
+  '3': letter(
+    [[0, 5.4], [0.7, 6], [2.7, 6], [3.5, 5.6], [3.7, 4.6], [3.4, 3.4], [2.6, 3.1], [1.4, 3.1]],
+    [[2.6, 3.1], [3.6, 2.7], [4, 1.9], [3.8, 0.6], [3, 0], [0.8, 0], [0, 0.6]],
+  ),
+  '4': letter([[3, 0], [3, 6], [0, 1.8], [4, 1.8]]),
+  '5': letter([[4, 6], [0.4, 6], [0.1, 3.3], [2.6, 3.5], [3.6, 3.1], [4, 2], [3.8, 0.7], [3, 0], [0.8, 0], [0, 0.6]]),
+  '6': letter(SIX),
+  '7': letter([[0, 6], [4, 6], [1.4, 0]]),
+  '8': letter(
+    [[2, 3.3], [1, 3.6], [0.35, 4.3], [0.35, 5.3], [1.1, 6], [2.9, 6], [3.65, 5.3], [3.65, 4.3], [3, 3.6], [2, 3.3]],
+    [[2, 3.3], [0.8, 2.9], [0, 2], [0, 1], [0.7, 0.15], [1.6, 0], [2.4, 0], [3.3, 0.15], [4, 1], [4, 2], [3.2, 2.9], [2, 3.3]],
+  ),
+  '9': letter(SIX.map(([x, y]): [number, number] => [4 - x, 6 - y])),
+  ' ': { width: 2.4, strokes: [] },
+  '.': { width: 0.6, strokes: [dot(0.3, 0)] },
+  ',': { width: 0.6, strokes: [[[0.5, 0.5], [0.1, -0.8]]] },
+  '!': { width: 0.6, strokes: [[[0.3, 6], [0.3, 1.8]], dot(0.3, 0)] },
+  '?': letter([...HOOK, [2, 2.6], [2, 1.6]], dot(2, 0)),
+  "'": { width: 0.6, strokes: [[[0.3, 6], [0.3, 4.4]]] },
+  '"': { width: 1.6, strokes: [[[0.3, 6], [0.3, 4.4]], [[1.3, 6], [1.3, 4.4]]] },
+  '&': letter([[4, 0], [0.9, 4.2], [0.7, 5.2], [1.3, 5.9], [2.3, 5.9], [2.9, 5.2], [2.7, 4.3], [0.4, 2.7], [0, 1.6], [0.3, 0.5], [1.2, 0], [2.4, 0.1], [3.4, 1], [4, 2.2]]),
+  ':': { width: 0.6, strokes: [dot(0.3, 3.8), dot(0.3, 0)] },
+  '/': { width: 3, strokes: [[[0, 0], [3, 6]]] },
+  '#': letter([[1.1, 0.4], [1.5, 5.6]], [[2.5, 0.4], [2.9, 5.6]], [[0.2, 2], [3.8, 2]], [[0.4, 4], [4, 4]]),
+  '+': letter([[2, 1], [2, 5]], [[0, 3], [4, 3]]),
+  '(': { width: 1.6, strokes: [[[1.6, 6], [0.6, 4.6], [0.2, 3], [0.6, 1.4], [1.6, 0]]] },
+  ')': { width: 1.6, strokes: [[[0, 6], [1, 4.6], [1.4, 3], [1, 1.4], [0, 0]]] },
+  '-': { width: 3, strokes: [[[0.3, 3], [2.7, 3]]] },
 };
-const WORD = 'HUMBUG';
-const LETTER_WIDTH = 4;
 const LETTER_HEIGHT = 6;
 const LETTER_GAP = 1.6;
-/** Word size in grid units. */
-const WORD_UNITS = WORD.length * LETTER_WIDTH + (WORD.length - 1) * LETTER_GAP;
-const BOARD_UNITS_W = WORD_UNITS + 2 * BOARD_PAD;
+
+/**
+ * True when the stroke font can draw every character of `text`.
+ *
+ * @param text - Upper-case sign text.
+ */
+export function neonCanDraw(text: string): boolean {
+  return [...text].every((char) => char in GLYPHS);
+}
+
+/** Width of `text` in grid units: its characters plus the gaps between them. */
+function wordUnits(text: string): number {
+  const chars = [...text];
+  return chars.reduce((sum, char) => sum + GLYPHS[char].width, 0) + (chars.length - 1) * LETTER_GAP;
+}
+
+/** Board width in grid units for `text`. */
+function boardUnitsWide(text: string): number {
+  return wordUnits(text) + 2 * BOARD_PAD;
+}
 const BOARD_UNITS_H = LETTER_HEIGHT + 2 * BOARD_PAD;
 
 /**
  * The word's tube strokes in sign-local metres: origin at the board centre,
  * x to the right of someone facing the sign, y up.
+ *
+ * @param text - The sign's word; every character must be drawable ({@link neonCanDraw}).
+ * @param unit - Letter grid unit (m).
+ * @returns One polyline per tube, left to right.
  */
-export function neonStrokes(unit: number): Stroke[] {
-  const left = -(WORD_UNITS * unit) / 2;
+export function neonStrokes(text: string, unit: number): Stroke[] {
+  const left = -(wordUnits(text) * unit) / 2;
   const bottom = -(LETTER_HEIGHT * unit) / 2;
   const strokes: Stroke[] = [];
-  [...WORD].forEach((letter, i) => {
-    const x0 = left + i * (LETTER_WIDTH + LETTER_GAP) * unit;
-    for (const stroke of GLYPHS[letter]) strokes.push(stroke.map(([gx, gy]) => [x0 + gx * unit, bottom + gy * unit]));
-  });
+  let advance = 0;
+  for (const char of text) {
+    const glyph = GLYPHS[char];
+    const x0 = left + advance * unit;
+    for (const stroke of glyph.strokes) strokes.push(stroke.map(([gx, gy]) => [x0 + gx * unit, bottom + gy * unit]));
+    advance += glyph.width + LETTER_GAP;
+  }
   return strokes;
 }
 
@@ -110,9 +220,12 @@ export function neonStrokes(unit: number): Stroke[] {
 // Plan
 // =============================================================================
 
-/** One HUMBUG rooftop sign. */
+/** One neon sign. */
 export interface NeonSign {
-  building: number;
+  /** The word on the board. */
+  text: string;
+  /** Building whose roof it stands on, or null for a pinned sign on open ground. */
+  building: number | null;
   /** Board front-face centre (m): on the roof, set back from the front wall. */
   x: number;
   y: number;
@@ -122,7 +235,7 @@ export interface NeonSign {
   /** Board size (m). */
   width: number;
   height: number;
-  /** Roof height the legs stand on (m). */
+  /** Height the legs stand on (m): the roof, or 0 on open ground. */
   roof: number;
   /** Letter grid unit (m); letters are 6 units tall. */
   unit: number;
@@ -130,14 +243,15 @@ export interface NeonSign {
   spawn: boolean;
 }
 
-type Candidate = Omit<NeonSign, 'spawn'>;
+type Candidate = Omit<NeonSign, 'spawn' | 'building'> & { building: number };
 
 /**
- * The best HUMBUG spot on one building: behind the widest straight wall
+ * The best spot for `text` on one building: behind the widest straight wall
  * segment (street-facing unless `anyWall`) whose roof holds the sign and
  * its stays, or null.
  */
 function candidateFor(
+  text: string,
   building: GameMap['buildings'][number],
   index: number,
   context: PlanContext,
@@ -145,19 +259,20 @@ function candidateFor(
   accept: (candidate: Candidate) => boolean = () => true,
 ): Candidate | null {
   if (building.footprint.length < 3 || building.height < MIN_BUILDING_HEIGHT || building.height > MAX_BUILDING_HEIGHT) return null;
+  const boardUnitsW = boardUnitsWide(text);
   let best: Candidate | null = null;
   for (const run of facadeRuns(building.footprint)) {
     if (!anyWall && !facesStreet(run, context)) continue;
     for (let s = 0; s < run.normals.length; s++) {
       const length = run.along[s + 1] - run.along[s];
-      const unit = Math.min(UNIT_MAX, (length * MAX_WALL_SHARE) / BOARD_UNITS_W);
+      const unit = Math.min(UNIT_MAX, (length * MAX_WALL_SHARE) / boardUnitsW);
       if (unit < UNIT_MIN || (best && unit <= best.unit)) continue;
       const centre = run.along[s] + length / 2;
-      const width = BOARD_UNITS_W * unit;
+      const width = boardUnitsW * unit;
       if (!roofUnder(run, centre, width / 2, building.footprint)) continue;
       const [x, z, nx, nz] = runPoint(run, centre, -SETBACK);
       const height = BOARD_UNITS_H * unit;
-      const candidate: Candidate = { building: index, x, y: building.height + SIGN_LEGS + height / 2, z, normal: [nx, nz], width, height, roof: building.height, unit };
+      const candidate: Candidate = { text, building: index, x, y: building.height + SIGN_LEGS + height / 2, z, normal: [nx, nz], width, height, roof: building.height, unit };
       if (accept(candidate)) best = candidate;
     }
   }
@@ -230,15 +345,8 @@ function inSight(candidate: Candidate, map: GameMap, context: PlanContext, spawn
   return true;
 }
 
-/**
- * Plans the HUMBUG signs.
- *
- * @param map - The processed OSM slice (spawn and heading from its meta).
- * @param skip - Buildings that must keep their own look (landmarks, cottages, clinics).
- * @returns The signs, spawn sign first.
- */
-export function planNeonSigns(map: GameMap, skip: ReadonlySet<number> = new Set()): NeonSign[] {
-  const context = createPlanContext(map);
+/** Scatters `count` signs reading `text`: the spawn sign first, the rest spread over the district. */
+function scatterSigns(text: string, count: number, map: GameMap, context: PlanContext, skip: ReadonlySet<number>): NeonSign[] {
   let minX = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
@@ -256,7 +364,7 @@ export function planNeonSigns(map: GameMap, skip: ReadonlySet<number> = new Set(
   const all: Candidate[] = [];
   map.buildings.forEach((building, index) => {
     if (skip.has(index)) return;
-    const candidate = candidateFor(building, index, context, false);
+    const candidate = candidateFor(text, building, index, context, false);
     if (candidate && inCore(candidate)) all.push(candidate);
   });
 
@@ -266,19 +374,21 @@ export function planNeonSigns(map: GameMap, skip: ReadonlySet<number> = new Set(
   const inView = (candidate: Candidate): boolean => spawnScore(candidate, spawn, spawnHeading) > -Infinity;
   let best: Candidate | null = null;
   let bestScore = -Infinity;
-  map.buildings.forEach((building, index) => {
-    if (skip.has(index)) return;
-    const candidate = candidateFor(building, index, context, true, inView);
-    if (!candidate) return;
-    const score = spawnScore(candidate, spawn, spawnHeading);
-    if (score > bestScore && inSight(candidate, map, context, spawn, spawnHeading)) {
-      best = candidate;
-      bestScore = score;
-    }
-  });
+  if (count > 0) {
+    map.buildings.forEach((building, index) => {
+      if (skip.has(index)) return;
+      const candidate = candidateFor(text, building, index, context, true, inView);
+      if (!candidate) return;
+      const score = spawnScore(candidate, spawn, spawnHeading);
+      if (score > bestScore && inSight(candidate, map, context, spawn, spawnHeading)) {
+        best = candidate;
+        bestScore = score;
+      }
+    });
+  }
   if (best) chosen.push({ ...(best as Candidate), spawn: true });
 
-  while (chosen.length < SIGN_COUNT) {
+  while (chosen.length < count) {
     let pick: Candidate | null = null;
     let pickScore = -Infinity;
     for (const candidate of all) {
@@ -295,4 +405,77 @@ export function planNeonSigns(map: GameMap, skip: ReadonlySet<number> = new Set(
     chosen.push({ ...pick, spawn: false });
   }
   return chosen;
+}
+
+/** Outward normal (unit, xz) of the footprint wall nearest (x, z). */
+function nearestWallNormal(footprint: [number, number][], x: number, z: number): [number, number] {
+  let best: [number, number] = [0, -1];
+  let bestDistance = Infinity;
+  for (let i = 0; i < footprint.length; i++) {
+    const [ax, az] = footprint[i];
+    const [bx, bz] = footprint[(i + 1) % footprint.length];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const length = Math.hypot(dx, dz);
+    if (length < 1e-6) continue;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (length * length)));
+    const distance = Math.hypot(ax + t * dx - x, az + t * dz - z);
+    if (distance >= bestDistance) continue;
+    bestDistance = distance;
+    // Either perpendicular; keep the one that steps off the footprint (winding varies by building).
+    const nx = -dz / length;
+    const nz = dx / length;
+    const outside = !pointInPolygon(ax + dx / 2 + nx * 0.5, az + dz / 2 + nz * 0.5, footprint);
+    best = outside ? [nx, nz] : [-nx, -nz];
+  }
+  return best;
+}
+
+/**
+ * Stands one pinned sign: on the roof of the (non-skipped) building under
+ * it, else on its own posts. It faces the pack's heading, else out of the
+ * nearest wall (on a roof) or towards the nearest road, else the spawn.
+ */
+function pinSign(placed: PlacedNeonSign, map: GameMap, context: PlanContext, skip: ReadonlySet<number>): NeonSign {
+  const { text, x, z } = placed;
+  let building: number | null = null;
+  context.buildings.forEachHit(x, z, 0, (id) => {
+    if (building === null && !skip.has(id) && map.buildings[id].footprint.length >= 3 && pointInPolygon(x, z, map.buildings[id].footprint)) building = id;
+  });
+  const footprint = building === null ? null : map.buildings[building].footprint;
+  let normal = placed.normal;
+  if (!normal && footprint) normal = nearestWallNormal(footprint, x, z);
+  if (!normal) {
+    const { distance } = context.roads.nearest(x, z, context.nearest);
+    const dx = context.nearest[0] - x;
+    const dz = context.nearest[1] - z;
+    const reach = Math.hypot(dx, dz);
+    if (Number.isFinite(distance) && reach > 0.5) normal = [dx / reach, dz / reach];
+  }
+  if (!normal) {
+    const [sx, sz] = map.meta.spawn;
+    const reach = Math.hypot(sx - x, sz - z);
+    normal = reach > 0.5 ? [(sx - x) / reach, (sz - z) / reach] : [0, -1];
+  }
+  const boardUnitsW = boardUnitsWide(text);
+  const unit = Math.min(UNIT_MAX, PLACED_MAX_WIDTH / boardUnitsW);
+  const height = BOARD_UNITS_H * unit;
+  const roof = building === null ? 0 : map.buildings[building].height;
+  const legs = building === null ? GROUND_LEGS : SIGN_LEGS;
+  return { text, building, x, y: roof + legs + height / 2, z, normal, width: boardUnitsW * unit, height, roof, unit, spawn: false };
+}
+
+/**
+ * Plans the city's neon signs.
+ *
+ * @param map - The processed OSM slice (spawn and heading from its meta).
+ * @param neon - The pack's signs: the word to scatter (and how many), plus any pinned ones.
+ * @param skip - Buildings that must keep their own look (landmarks, cottages, shop chains).
+ * @returns The signs: scattered ones first (spawn sign leading), then pinned ones.
+ */
+export function planNeonSigns(map: GameMap, neon: NeonLayout, skip: ReadonlySet<number> = new Set()): NeonSign[] {
+  const context = createPlanContext(map);
+  const signs = neon.autoText === null ? [] : scatterSigns(neon.autoText, neon.autoCount ?? SIGN_COUNT, map, context, skip);
+  for (const placed of neon.placed) signs.push(pinSign(placed, map, context, skip));
+  return signs;
 }

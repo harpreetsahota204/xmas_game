@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { InteriorMappingMaterial } from 'three-fenestra';
+import type { ShopChainLayout } from '../city/CityLayout';
 import { keepStandardMaterial } from '../render/ToonMaterials';
 import type { HouseSite } from './HouseSites';
-import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { cellKey } from './MapSpatial';
 import { chainBayKeys, planShopChains, type ChainShop } from './ShopChainsPlan';
@@ -14,7 +14,8 @@ import { planShopWindows, planStorefronts, SHOP_LIT_RATIO, type ShopPane } from 
  * depth (three-fenestra's `InteriorMappingMaterial`, Joost van Dongen's
  * interior mapping). Placement lives in ShopWindowsPlan.ts.
  *
- * The Academy Optical clinics (ShopChainsPlan.ts) show their own rooms
+ * Shops of a `spectacles` chain (ShopChainsPlan.ts; Winnipeg's Academy
+ * Optical) show an optician's own rooms
  * (exam rooms, frame showroom, dispensary) from an atlas of their own, always
  * lit. A separate atlas rather than reserved cells of the shop atlas: the
  * GPU's float rounding of the library's cell hash can differ from the CPU
@@ -234,7 +235,7 @@ export class ShopWindows {
   /** Both pane layers; add to the scene (and keep it out of the ink pass). */
   readonly group = new THREE.Group();
   readonly stats: ShopWindowsStats;
-  /** The Academy Optical clinics whose glass shows the optical rooms (spawn clinic first). */
+  /** Every chain shop (spawn shop first); a spectacles chain's glass shows the optical rooms. */
   readonly chainShops: readonly ChainShop[];
   private readonly shops: PaneLayer;
   private readonly clinicPanes: PaneLayer;
@@ -245,15 +246,19 @@ export class ShopWindows {
    * @param map - The processed OSM slice.
    * @param viewScale - Detail/view-distance scale (mobile passes < 1).
    * @param houseSites - Houses drawn as cottages: left alone.
+   * @param suppressed - Buildings landmarks replace (CityLayout's `suppressed`): left alone.
+   * @param chains - The pack's shop chains (CityLayout's `shopChains`).
    */
-  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[]) {
-    const skip = landmarkSuppressedBuildings(map);
+  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[], suppressed: ReadonlySet<number>, chains: readonly ShopChainLayout[]) {
+    const skip = new Set(suppressed);
     for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
     const storefronts = planStorefronts(map, skip);
-    this.chainShops = planShopChains(map, storefronts);
+    this.chainShops = planShopChains(map, storefronts, chains, (message) => console.warn(`[city] ${message}`));
+    // The optical rooms only make sense behind an optician's glass; other chains keep the shop atlas.
+    const opticians = this.chainShops.filter((shop) => chains[shop.chain].motif === 'spectacles');
     const panes = planShopWindows(
       map,
-      { cells: SHOP_ATLAS.columns * SHOP_ATLAS.rows, clinicBays: chainBayKeys(this.chainShops), clinicCells: CLINIC_ATLAS.columns * CLINIC_ATLAS.rows },
+      { cells: SHOP_ATLAS.columns * SHOP_ATLAS.rows, clinicBays: chainBayKeys(opticians), clinicCells: CLINIC_ATLAS.columns * CLINIC_ATLAS.rows },
       storefronts,
     );
     this.radius = VIEW_RADIUS * viewScale;

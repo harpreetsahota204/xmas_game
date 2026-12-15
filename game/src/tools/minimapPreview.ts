@@ -1,12 +1,14 @@
+import { layoutCity } from '../city/CityLayout';
+import { loadCity } from '../city/loadCity';
 import { Minimap, type MinimapMarker } from '../systems/Minimap';
 import { DeliveryRoute } from '../world/DeliveryRoute';
-import { loadGameMap } from '../world/MapData';
 
 /**
  * Dev tool: renders the minimap at several real spots (spawn facing down
  * the street, facing east, and near a few delivery houses) so map styling,
  * rotation, markers and street lookup can be checked without playing.
- * Open http://127.0.0.1:5188/minimap-preview.html while `npm run dev` runs.
+ * Open http://127.0.0.1:5188/minimap-preview.html while `npm run dev` runs
+ * (add `?city=<slug>` to preview another city pack).
  * Publishes the street names found on `window.__MINIMAP_PREVIEW__`.
  */
 
@@ -17,7 +19,9 @@ declare global {
 }
 
 async function main(): Promise<void> {
-  const map = await loadGameMap(`${import.meta.env.BASE_URL}data/map.json`);
+  const city = await loadCity(window.location.search, import.meta.env.BASE_URL);
+  // The layout's map carries the pack's spawn.
+  const { map } = layoutCity(city.pack, city.map);
   const route = new DeliveryRoute(map, 7);
   const markers: MinimapMarker[] = route.houses.map((h) => ({ x: h.target.x, z: h.target.z, household: h.household }));
   const [sx, sz] = map.meta.spawn;

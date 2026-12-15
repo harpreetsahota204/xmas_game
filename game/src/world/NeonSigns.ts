@@ -3,9 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { neonStrokes, SIGN_LEGS, STAY_DEPTH, type NeonSign } from './NeonSignsPlan';
 
 /**
- * The "HUMBUG" rooftop neon signs (placement: NeonSignsPlan.ts): a dark
- * board in a cream frame on iron legs and raking stays, the word in red
- * neon tube letters, ringed by a red neon border, as a 1930s rooftop sign.
+ * The city pack's neon signs (placement: NeonSignsPlan.ts; Winnipeg's say
+ * "HUMBUG"): a dark board in a cream frame on iron legs and raking stays,
+ * the word in red neon tube letters, ringed by a red neon border, as a 1930s
+ * rooftop sign. A pinned sign on open ground stands on taller legs.
  *
  * Draw cost: two draw calls for every sign in the city. The board and
  * ironwork merge into one cel-shaded, inked mesh (vertex colours); the neon
@@ -108,7 +109,7 @@ function addStroke(points: [number, number][], cy: number, unit: number, frame: 
   for (const [x, y] of points) glow.add(new THREE.SphereGeometry(radius, 6, 4), at(frame, x, cy + y, TUBE_STANDOFF), NEON);
 }
 
-/** One rooftop sign into the toon (board, ironwork) and glow (neon) batches. */
+/** One sign into the toon (board, ironwork) and glow (neon) batches. */
 function addSign(sign: NeonSign, toon: Batch, glow: Batch): void {
   const frame = signFrame(sign);
   const { width: W, height: H, y, unit, roof } = sign;
@@ -118,12 +119,12 @@ function addSign(sign: NeonSign, toon: Batch, glow: Batch): void {
   toon.add(new THREE.BoxGeometry(W, H, BOARD_DEPTH), at(frame, 0, y, -BOARD_DEPTH / 2 + 0.002), linear(COLOR.board));
 
   // Neon: the word, then a border just inside the board edge.
-  for (const stroke of neonStrokes(unit)) addStroke(stroke, y, unit, frame, glow);
+  for (const stroke of neonStrokes(sign.text, unit)) addStroke(stroke, y, unit, frame, glow);
   const bx = W / 2 - BORDER_INSET * unit;
   const by = H / 2 - BORDER_INSET * unit;
   addStroke([[-bx, -by], [bx, -by], [bx, by], [-bx, by], [-bx, -by]], y, unit * 0.7, frame, glow);
 
-  // Legs from the roof to the board top, raking stays back to the roof, a brace under the board.
+  // Legs from the roof (or ground) to the board top, raking stays back to the roof, a brace under the board.
   const bottom = y - H / 2;
   const legs = Math.max(3, Math.round(W / 3) + 1);
   for (let k = 0; k < legs; k++) {

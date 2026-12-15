@@ -1,4 +1,3 @@
-import { landmarkPlacements } from './Landmarks';
 import type { BuildingRecord, GameMap } from './MapData';
 import { hash01, PointIndex, PolygonIndex, polygonArea, RoadSurfaceIndex } from './MapSpatial';
 
@@ -127,6 +126,11 @@ const ROAD_SEARCH = 30;
 export interface HouseSiteOptions {
   /** Also add infill homes on open frontage (default true). */
   infill?: boolean;
+  /**
+   * Circles `[x, z, radius]` (m) infill homes keep out of: the city's set
+   * pieces and landmark grounds (CityLayout `homeKeepOuts`).
+   */
+  keepOut?: readonly (readonly [number, number, number])[];
 }
 
 /**
@@ -140,7 +144,7 @@ export interface HouseSiteOptions {
  */
 export function findHouseSites(map: GameMap, frame: HouseModelFrame, options: HouseSiteOptions = {}): HouseSite[] {
   const lots = findLotSites(map, frame);
-  return options.infill === false ? lots : lots.concat(findInfillSites(map, frame, lots));
+  return options.infill === false ? lots : lots.concat(findInfillSites(map, frame, lots, options.keepOut));
 }
 
 /** Converts small OSM house buildings into cottage sites (see module doc). */
@@ -268,13 +272,8 @@ const INFILL_ROAD_GAP = 1.0;
 const INFILL_WATER_GAP = 3;
 /** Minimum centre distance (m) between any two cottages (8 m houses with side yards). */
 const INFILL_MIN_SPACING = 13;
-/** Keep-outs (m): spawn street, the Old Market Square market, The Forks rink lawn, landmark grounds. */
+/** Keep-out (m) round spawn: the spawn street stays a downtown street (set pieces and landmarks come from the pack). */
 const INFILL_SPAWN_CLEAR = 200;
-const INFILL_KEEP_OUT: readonly [number, number, number][] = [
-  [-363, -599, 30], // Old Market Square market (StreetDressing MARKET_CENTRE)
-  [340, 640, 90], // The Forks rink + Santa's stable corner (StreetDressing RINK_POSITION)
-];
-const INFILL_LANDMARK_CLEAR = 75;
 /** Upper bound on infill homes (instance and collider budget). */
 const INFILL_CAP = 900;
 
@@ -288,18 +287,20 @@ const INFILL_CAP = 900;
  * @param map - Processed OSM slice.
  * @param frame - The cottage model's footprint at scale 1.
  * @param existing - Sites already placed (converted lots); infill keeps its distance.
+ * @param keepOut - Circles `[x, z, radius]` (m) to leave open: set pieces and landmark grounds.
  * @returns New sites (deterministic): road order, or nearest-to-spawn first when capped.
  */
-export function findInfillSites(map: GameMap, frame: HouseModelFrame, existing: readonly HouseSite[]): HouseSite[] {
+export function findInfillSites(
+  map: GameMap,
+  frame: HouseModelFrame,
+  existing: readonly HouseSite[],
+  keepOut: readonly (readonly [number, number, number])[] = [],
+): HouseSite[] {
   const [spawnX, spawnZ] = map.meta.spawn;
   const roads = new RoadSurfaceIndex(map.roads);
   const buildings = new PolygonIndex(map.buildings.map((building) => building.footprint), 20, INFILL_BUILDING_GAP);
   const parks = new PolygonIndex(map.parks.map((park) => park.points), 50, 1);
   const water = new PolygonIndex(map.water.map((area) => area.points), 50, INFILL_WATER_GAP);
-  const keepOut: [number, number, number][] = [...INFILL_KEEP_OUT];
-  for (const landmark of landmarkPlacements(map)) {
-    if (landmark.insideBounds) keepOut.push([landmark.x, landmark.z, INFILL_LANDMARK_CLEAR]);
-  }
   const homes = new PointIndex(INFILL_MIN_SPACING);
   for (const site of existing) homes.add(site.x, site.z);
 

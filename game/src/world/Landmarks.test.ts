@@ -1,41 +1,35 @@
-import { readFileSync } from 'node:fs';
 import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { buildLandmarks, landmarkPlacements, landmarkSuppressedBuildings, projectLatLon } from './Landmarks';
-import type { GameMap } from './MapData';
+import type { PlacedLandmark } from '../city/CityLayout';
+import { loadPackFromDisk } from '../city/testing';
+import { buildLandmarks } from './Landmarks';
 import { pointInPolygon } from './MapSpatial';
 
-const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
+// Winnipeg facts: load its pack explicitly, whatever the default city is.
+const { map, layout } = loadPackFromDisk('winnipeg');
+const placements = layout.landmarks;
+/** `winnipeg/<id>` → `<id>`. */
+const idOf = (placement: PlacedLandmark): string => placement.model.split('/')[1];
 
 describe('Landmarks placement', () => {
-  it('projects like the offline map pipeline (origin → 0, north → -z, east → +x)', () => {
-    const [x0, z0] = projectLatLon(map.meta, map.meta.originLat, map.meta.originLon);
-    expect(Math.abs(x0)).toBeLessThan(1e-9);
-    expect(Math.abs(z0)).toBeLessThan(1e-9);
-    const [, zn] = projectLatLon(map.meta, map.meta.originLat + 0.001, map.meta.originLon);
-    const [xe] = projectLatLon(map.meta, map.meta.originLat, map.meta.originLon + 0.001);
-    expect(zn).toBeCloseTo(-110.54, 2);
-    expect(xe).toBeGreaterThan(70);
-  });
-
   it('places every landmark inside the map on its own OSM footprint', () => {
-    const placements = landmarkPlacements(map);
     expect(placements).toHaveLength(15);
+    expect(layout.warnings).toEqual([]);
     for (const placement of placements) {
-      expect(placement.insideBounds, placement.id).toBe(true);
+      const id = idOf(placement);
       // Each replaces at least one generic extrusion whose footprint holds the origin
       // (the bridge's claim is its pod, offset from the mid-span origin).
-      expect(placement.suppressed.length, placement.id).toBeGreaterThan(0);
-      if (placement.id !== 'esplanade-riel' && placement.id !== 'bank-of-montreal') {
+      expect(placement.suppressed.length, id).toBeGreaterThan(0);
+      if (id !== 'esplanade-riel' && id !== 'bank-of-montreal') {
         const holds = placement.suppressed.some((i) => pointInPolygon(placement.x, placement.z, map.buildings[i].footprint));
-        expect(holds, placement.id).toBe(true);
+        expect(holds, id).toBe(true);
       }
     }
   });
 
   it('suppresses exactly the landmark lots (and the small canopies on the station front)', () => {
-    const suppressed = landmarkSuppressedBuildings(map);
-    const byId = Object.fromEntries(landmarkPlacements(map).map((p) => [p.id, p.suppressed.map((i) => map.buildings[i])]));
+    const suppressed = layout.suppressed;
+    const byId = Object.fromEntries(placements.map((p) => [idOf(p), p.suppressed.map((i) => map.buildings[i])]));
     // One big building per landmark, of the right size class.
     expect(byId['richardson-building'].map((b) => b.height)).toEqual([60]);
     expect(byId['ashdown-warehouse'].map((b) => b.height)).toEqual([26]);
@@ -61,7 +55,7 @@ describe('Landmarks placement', () => {
 describe('Landmarks build', () => {
   it('stays inside the triangle and draw-call budget, desktop and mobile', () => {
     for (const viewScale of [1, 0.55]) {
-      const landmarks = buildLandmarks(map, { viewScale });
+      const landmarks = buildLandmarks(placements, { viewScale });
       expect(landmarks.stats.triangles).toBeLessThanOrEqual(75000);
       // 15 landmark meshes + cables + bulbs (signs need a DOM canvas, absent here).
       expect(landmarks.stats.drawCalls).toBeLessThanOrEqual(25);
@@ -76,18 +70,18 @@ describe('Landmarks build', () => {
   });
 
   it('gives every landmark solid colliders on its own lot', () => {
-    const landmarks = buildLandmarks(map);
+    const landmarks = buildLandmarks(placements);
     for (const placement of landmarks.placements) {
       const near = landmarks.colliders.filter((c) => Math.hypot(c.x - placement.x, c.z - placement.z) < 70);
-      expect(near.length, placement.id).toBeGreaterThan(0);
+      expect(near.length, idOf(placement)).toBeGreaterThan(0);
     }
     landmarks.dispose();
   });
 
   it('tops the Legislative Building with the Golden Boy (~74 m) and the Fort Garry with its roof sign', () => {
-    const landmarks = buildLandmarks(map);
+    const landmarks = buildLandmarks(placements);
     const top = (id: string): number => {
-      const mesh = landmarks.group.getObjectByName(`Landmark(${id})`) as THREE.Mesh;
+      const mesh = landmarks.group.getObjectByName(`Landmark(winnipeg/${id})`) as THREE.Mesh;
       return mesh.geometry.boundingBox?.max.y ?? 0;
     };
     expect(top('manitoba-legislature')).toBeGreaterThan(70);
@@ -98,8 +92,8 @@ describe('Landmarks build', () => {
   });
 
   it('is deterministic', () => {
-    const a = buildLandmarks(map);
-    const b = buildLandmarks(map);
+    const a = buildLandmarks(placements);
+    const b = buildLandmarks(placements);
     expect(a.stats).toEqual(b.stats);
     expect(a.colliders).toEqual(b.colliders);
     a.dispose();

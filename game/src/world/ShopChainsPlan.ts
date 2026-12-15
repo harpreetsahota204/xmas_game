@@ -1,24 +1,30 @@
+import type { ShopChainLayout } from '../city/CityLayout';
 import { blockedAt, createPlanContext, runPoint, type PlanContext } from './BuildingLightsPlan';
 import type { GameMap } from './MapData';
 import { hash01 } from './MapSpatial';
 import { segmentAt, storefrontKey, type Storefront } from './ShopWindowsPlan';
 
 /**
- * Where the Academy Optical clinics are (pure placement; ShopChainSigns.ts
- * draws their signs, ShopWindows shows the optical interiors behind their
- * glass).
+ * Where the city pack's shop chains have their shops (pure placement;
+ * ShopChainSigns.ts draws their signs, ShopWindows shows an optician's
+ * interior behind a spectacles chain's glass). Winnipeg's one chain is
+ * Academy Optical.
  *
- * A clinic takes over one to three neighbouring painted storefront bays on a
+ * A shop takes over one to three neighbouring painted storefront bays on a
  * street-facing wall: a painted fascia board with the name runs over their
- * glass, and a projecting iron bracket at one end hangs the optician's
- * classic giant spectacles and a double-sided name board out over the
- * pavement, so the shop reads from up and down the street, not only head on.
+ * glass, and a projecting iron bracket at one end hangs a double-sided name
+ * board (and, for an optician, the trade's classic giant spectacles) out
+ * over the pavement, so the shop reads from up and down the street, not
+ * only head on.
  *
- * One clinic is chosen for the spawn: a storefront the chase camera sees on
- * the first frame (ahead of the sleigh, facing it, inside a 16:9 frame). The rest are spread over
- * the district at least {@link MIN_SPACING} apart, mixing one-storey shop
- * blocks with ground-floor shops under taller buildings. Every choice is a
- * deterministic hash of the map, so the clinics are the same on every load.
+ * The first chain gets the spawn shop: a storefront the chase camera sees
+ * on the first frame (ahead of the sleigh, facing it, inside a 16:9 frame).
+ * A chain's other scattered shops are spread over the district at least its
+ * `minSpacing` apart ({@link MIN_SPACING} by default), mixing one-storey shop
+ * blocks with ground-floor shops under taller buildings. Pinned shops take
+ * the storefront nearest their spot. Later chains keep off buildings an
+ * earlier chain took. Every choice is a deterministic hash of the map, so
+ * the shops are the same on every load.
  *
  * Coordinates: local metres, +x east, +z south, y up (as MapData).
  */
@@ -27,17 +33,17 @@ import { segmentAt, storefrontKey, type Storefront } from './ShopWindowsPlan';
 // Tuning
 // =============================================================================
 
-/** Clinics in the district, spawn clinic included. */
-const CLINIC_COUNT = 12;
-/** Minimum distance between two clinics (m). */
+/** Default minimum distance between two shops of a chain (m); the pack's `auto.minSpacing` overrides it. */
 export const MIN_SPACING = 200;
-/** Spacing (m) past which a farther candidate is no longer preferred: spreads clinics without pushing them all to the map edge. */
+/** A pinned shop takes the best storefront within this distance of its spot (m). */
+const PIN_REACH = 30;
+/** Spacing (m) past which a farther candidate is no longer preferred: spreads shops without pushing them all to the map edge. */
 const SPREAD_CAP = 520;
-/** Clinics stay this far inside the building extent (m): the map edge sinks into night haze. */
+/** Shops stay this far inside the building extent (m): the map edge sinks into night haze. */
 const EDGE_MARGIN = 260;
-/** A clinic's glass should span at least this much (m): enough frontage for a fascia that reads. */
+/** A shop's glass should span at least this much (m): enough frontage for a fascia that reads. */
 const MIN_FRONTAGE = 5;
-/** At most this many bays per clinic. */
+/** At most this many bays per shop. */
 const MAX_BAYS = 3;
 /** Fascia board: gap over the glass, tallest board, shortest usable board (m). */
 const FASCIA_GAP = 0.1;
@@ -57,7 +63,7 @@ const BLADE_MIN_SCALE = 0.7;
 /**
  * Spawn view: the chase camera at rest sits ~6.5 m behind and 2.6 m above
  * the sleigh with a 50° vertical FOV, so a 16:9 screen sees ±0.69 rad. The
- * spawn clinic's fascia centre must sit comfortably inside that.
+ * spawn shop's fascia centre must sit comfortably inside that.
  */
 const CAMERA_BACK = 6.5;
 const SPAWN_AHEAD_MIN = 15;
@@ -69,7 +75,7 @@ const SPAWN_MAX_ANGLE = 0.62;
 /** The fascia must face the camera at least this much (cosine of the viewing angle). */
 const SPAWN_MIN_FACING = 0.35;
 /**
- * Score bonus for a one-storey shop block: it reads as the clinic itself,
+ * Score bonus for a one-storey shop block: it reads as the shop itself,
  * and at Old Market Square the market stalls stand in front of the taller
  * blocks' shop floors (dressing the plan cannot see).
  */
@@ -82,21 +88,23 @@ const SALT = { pick: 0x0c1f, blade: 0x0c20 } as const;
 // Public types
 // =============================================================================
 
-/** Kind of clinic: its own one-storey shop block, or the shop floor of a taller building. */
+/** Kind of shop: its own one-storey shop block, or the shop floor of a taller building. */
 export type ChainShopKind = 'standalone' | 'ground-floor';
 
-/** One Academy Optical clinic and its signage. */
+/** One chain shop and its signage. */
 export interface ChainShop {
+  /** Index of its chain in the layout's `shopChains`. */
+  chain: number;
   building: number;
   runIndex: number;
   /** Storefront bays it occupies (consecutive, along the run). */
   bays: number[];
   kind: ChainShopKind;
-  /** The clinic the game starts in front of. */
+  /** The shop the game starts in front of. */
   spawn: boolean;
   /** Fascia board centre on the wall face (m; y is the board centre). */
   fascia: { x: number; y: number; z: number; width: number; height: number };
-  /** Outward wall normal at the clinic (unit, xz) and the wall direction (unit, xz; increasing u). */
+  /** Outward wall normal at the shop (unit, xz) and the wall direction (unit, xz; increasing u). */
   normal: [number, number];
   along: [number, number];
   /** Blade sign bracket root on the wall (m) and the scale of the hanging sign (1: full {@link BLADE_DROP}). */
@@ -107,7 +115,7 @@ export interface ChainShop {
 // Candidates
 // =============================================================================
 
-/** A run of neighbouring glazed bays that could become a clinic. */
+/** A run of neighbouring glazed bays that could become a shop. */
 interface Candidate extends ChainShop {
   /** Centre of the fascia (xz), for spacing. */
   cx: number;
@@ -127,7 +135,7 @@ function groupRuns(storefronts: readonly Storefront[]): Storefront[][] {
 }
 
 /**
- * Tries to make a clinic out of `bays` (consecutive storefronts of one run):
+ * Tries to make a shop out of `bays` (consecutive storefronts of one run):
  * every bay must be glazed, the fascia must fit over the glass on one flat
  * wall segment below the next storey, and the bracket must have wall to
  * hang from.
@@ -161,6 +169,7 @@ function makeCandidate(bays: Storefront[], context: PlanContext): Candidate | nu
   const width = Math.hypot(bx - ax, bz - az);
   const kind: ChainShopKind = first.upperFloors > 0 ? 'ground-floor' : 'standalone';
   return {
+    chain: 0,
     building: first.building,
     runIndex: first.runIndex,
     bays: bays.map((front) => front.bay),
@@ -198,7 +207,7 @@ function bladeAt(
 }
 
 /**
- * Every possible clinic: on each glazed run, the shortest stretch of
+ * Every possible shop: on each glazed run, the shortest stretch of
  * neighbouring bays (up to {@link MAX_BAYS}) starting at each bay whose glass
  * makes {@link MIN_FRONTAGE}.
  */
@@ -225,7 +234,7 @@ function candidates(storefronts: readonly Storefront[], context: PlanContext): C
 // Selection
 // =============================================================================
 
-/** Scores a candidate as the spawn clinic (higher is better), or -Infinity where the first frame would not show it well. */
+/** Scores a candidate as the spawn shop (higher is better), or -Infinity where the first frame would not show it well. */
 export function spawnScore(candidate: ChainShop, spawn: readonly [number, number], heading: number): number {
   const fx = Math.sin(heading);
   const fz = -Math.cos(heading);
@@ -244,7 +253,7 @@ export function spawnScore(candidate: ChainShop, spawn: readonly [number, number
   return facing - Math.abs(ahead - SPAWN_AHEAD_BEST) / 40 - angle * 0.5 + (candidate.kind === 'standalone' ? SPAWN_STANDALONE_BONUS : 0);
 }
 
-/** True if no building stands between the spawn camera and the clinic's fascia. */
+/** True if no building stands between the spawn camera and the shop's fascia. */
 function inSight(candidate: Candidate, spawn: readonly [number, number], heading: number, context: PlanContext): boolean {
   const fx = Math.sin(heading);
   const fz = -Math.cos(heading);
@@ -286,30 +295,8 @@ function inCore(candidate: Candidate, bounds: [number, number, number, number]):
   return candidate.cx > minX + EDGE_MARGIN && candidate.cx < maxX - EDGE_MARGIN && candidate.cz > minZ + EDGE_MARGIN && candidate.cz < maxZ - EDGE_MARGIN;
 }
 
-/**
- * Plans the Academy Optical clinics.
- *
- * @param map - The processed OSM slice (spawn and heading come from its meta).
- * @param storefronts - ShopWindowsPlan's {@link planStorefronts} (landmarks and cottages already skipped).
- * @returns The clinics, spawn clinic first.
- */
-export function planShopChains(map: GameMap, storefronts: readonly Storefront[]): ChainShop[] {
-  const context = createPlanContext(map);
-  const all = candidates(storefronts, context);
-  const { spawn, spawnHeading } = map.meta;
-
-  let best: Candidate | null = null;
-  let bestScore = -Infinity;
-  for (const candidate of all) {
-    const score = spawnScore(candidate, spawn, spawnHeading);
-    if (score > bestScore && inSight(candidate, spawn, spawnHeading, context)) {
-      best = candidate;
-      bestScore = score;
-    }
-  }
-  const chosen: Candidate[] = [];
-  if (best) chosen.push({ ...bladeAwayFromSpawn(best, storefronts, spawn, context), spawn: true });
-
+/** Building extent [minX, minZ, maxX, maxZ] (m). */
+function buildingBounds(map: GameMap): [number, number, number, number] {
   let minX = Infinity;
   let minZ = Infinity;
   let maxX = -Infinity;
@@ -322,38 +309,110 @@ export function planShopChains(map: GameMap, storefronts: readonly Storefront[])
       maxZ = Math.max(maxZ, z);
     }
   }
-  const pool = all.filter((candidate) => inCore(candidate, [minX, minZ, maxX, maxZ]));
-  // Greedy spread: each pick is the candidate farthest from the clinics so far
-  // (capped, so beyond SPREAD_CAP the hash decides), alternating standalone
-  // shop blocks and ground-floor shops.
-  while (chosen.length < CLINIC_COUNT) {
-    const standalone = chosen.filter((clinic) => clinic.kind === 'standalone').length;
-    const want: ChainShopKind = standalone * 2 <= chosen.length ? 'standalone' : 'ground-floor';
-    let pick: Candidate | null = null;
-    let pickScore = -Infinity;
-    for (const candidate of pool) {
-      let spacing = Infinity;
-      for (const clinic of chosen) spacing = Math.min(spacing, Math.hypot(candidate.cx - clinic.cx, candidate.cz - clinic.cz));
-      if (spacing < MIN_SPACING) continue;
-      const score =
-        Math.min(spacing, SPREAD_CAP) +
-        160 * hash01(candidate.building, candidate.runIndex * 64 + candidate.bays[0], SALT.pick) +
-        (candidate.kind === want ? 400 : 0);
-      if (score > pickScore) {
-        pick = candidate;
-        pickScore = score;
-      }
-    }
-    if (!pick) break;
-    chosen.push(pick);
-  }
-  return chosen.map(({ cx: _cx, cz: _cz, ...clinic }) => clinic);
+  return [minX, minZ, maxX, maxZ];
 }
 
-/** Storefront keys (ShopWindowsPlan's {@link storefrontKey}) of every clinic bay. */
-export function chainBayKeys(clinics: readonly ChainShop[]): Set<string> {
+/**
+ * Plans every chain's shops.
+ *
+ * @param map - The processed OSM slice (spawn and heading come from its meta).
+ * @param storefronts - ShopWindowsPlan's {@link planStorefronts} (landmarks and cottages already skipped).
+ * @param chains - The pack's chains (CityLayout's `shopChains`).
+ * @param onSkip - Told about each pinned shop with no usable storefront near it.
+ * @returns The shops, chain by chain; the first is the spawn shop when one was found.
+ */
+export function planShopChains(
+  map: GameMap,
+  storefronts: readonly Storefront[],
+  chains: readonly ShopChainLayout[],
+  onSkip: (message: string) => void = () => {},
+): ChainShop[] {
+  const context = createPlanContext(map);
+  const all = candidates(storefronts, context);
+  const bounds = buildingBounds(map);
+  const pool = all.filter((candidate) => inCore(candidate, bounds));
+  const { spawn, spawnHeading } = map.meta;
+  const taken = new Set<number>();
+  const shops: Candidate[] = [];
+
+  chains.forEach((layout, chain) => {
+    const own: Candidate[] = [];
+    const claim = (candidate: Candidate): void => {
+      own.push(candidate);
+      taken.add(candidate.building);
+    };
+    // Earlier chains' buildings are off limits; within a chain, spacing keeps shops apart.
+    const free = (candidate: Candidate): boolean => !taken.has(candidate.building);
+
+    for (const [px, pz] of layout.placed) {
+      let pin: Candidate | null = null;
+      let pinDistance = PIN_REACH;
+      for (const candidate of all) {
+        const distance = Math.hypot(candidate.cx - px, candidate.cz - pz);
+        if (distance <= pinDistance && free(candidate)) {
+          pin = candidate;
+          pinDistance = distance;
+        }
+      }
+      if (pin) claim({ ...pin, chain });
+      else onSkip(`shop "${layout.name}" at (${px.toFixed(0)}, ${pz.toFixed(0)}) has no free painted storefront within ${PIN_REACH} m, skipped`);
+    }
+
+    let picked = 0;
+    if (chain === 0 && layout.autoCount > 0) {
+      let best: Candidate | null = null;
+      let bestScore = -Infinity;
+      for (const candidate of all) {
+        if (!free(candidate)) continue;
+        const score = spawnScore(candidate, spawn, spawnHeading);
+        if (score > bestScore && inSight(candidate, spawn, spawnHeading, context)) {
+          best = candidate;
+          bestScore = score;
+        }
+      }
+      if (best) {
+        claim({ ...bladeAwayFromSpawn(best, storefronts, spawn, context), chain, spawn: true });
+        picked++;
+      }
+    }
+
+    // Greedy spread: each pick is the candidate farthest from the chain's
+    // shops so far (capped, so beyond SPREAD_CAP the hash decides),
+    // alternating standalone shop blocks and ground-floor shops.
+    while (picked < layout.autoCount) {
+      const standalone = own.filter((shop) => shop.kind === 'standalone').length;
+      const want: ChainShopKind = standalone * 2 <= own.length ? 'standalone' : 'ground-floor';
+      let pick: Candidate | null = null;
+      let pickScore = -Infinity;
+      for (const candidate of pool) {
+        if (!free(candidate)) continue;
+        let spacing = Infinity;
+        for (const shop of own) spacing = Math.min(spacing, Math.hypot(candidate.cx - shop.cx, candidate.cz - shop.cz));
+        if (spacing < layout.minSpacing) continue;
+        const score =
+          Math.min(spacing, SPREAD_CAP) +
+          160 * hash01(candidate.building, candidate.runIndex * 64 + candidate.bays[0], SALT.pick) +
+          (candidate.kind === want ? 400 : 0);
+        if (score > pickScore) {
+          pick = candidate;
+          pickScore = score;
+        }
+      }
+      if (!pick) break;
+      claim({ ...pick, chain });
+      picked++;
+    }
+    // The spawn shop leads the list (Game and the QA hooks look for it first).
+    own.sort((a, b) => Number(b.spawn) - Number(a.spawn));
+    shops.push(...own);
+  });
+  return shops.map(({ cx: _cx, cz: _cz, ...shop }) => shop);
+}
+
+/** Storefront keys (ShopWindowsPlan's {@link storefrontKey}) of every chain shop bay. */
+export function chainBayKeys(shops: readonly ChainShop[]): Set<string> {
   const keys = new Set<string>();
-  for (const clinic of clinics) for (const bay of clinic.bays) keys.add(storefrontKey(clinic.building, clinic.runIndex, bay));
+  for (const shop of shops) for (const bay of shop.bays) keys.add(storefrontKey(shop.building, shop.runIndex, bay));
   return keys;
 }
 
@@ -361,11 +420,11 @@ export function chainBayKeys(clinics: readonly ChainShop[]): Set<string> {
 const FASCIA_CLEAR = { along: 0.6, vertical: 0.7, out: 0.8 } as const;
 
 /**
- * True if (x, y, z) lies on or just around a clinic's fascia board: a bulb
+ * True if (x, y, z) lies on or just around a chain shop's fascia board: a bulb
  * string anchored there would hang across the lettering.
  */
-export function nearChainFascia(x: number, y: number, z: number, clinics: readonly ChainShop[]): boolean {
-  for (const { fascia, normal, along } of clinics) {
+export function nearChainFascia(x: number, y: number, z: number, shops: readonly ChainShop[]): boolean {
+  for (const { fascia, normal, along } of shops) {
     const dx = x - fascia.x;
     const dz = z - fascia.z;
     const out = dx * normal[0] + dz * normal[1];

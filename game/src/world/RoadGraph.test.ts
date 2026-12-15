@@ -135,7 +135,7 @@ describe('RoadGraph junction repair', () => {
 });
 
 describe('RoadGraph on the real Winnipeg map', () => {
-  const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
+  const map = JSON.parse(readFileSync(new URL('../../public/cities/winnipeg/map.json', import.meta.url), 'utf8')) as GameMap;
   const graph = new RoadGraph(map.roads);
   const route = new DeliveryRoute(map, 7);
 

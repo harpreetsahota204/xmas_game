@@ -9,7 +9,6 @@ import {
   type LightStrand,
   type WreathSpot,
 } from './BuildingLightsPlan';
-import { landmarkSuppressedBuildings } from './Landmarks';
 import type { GameMap } from './MapData';
 import { cellKey } from './MapSpatial';
 import type { HouseSite } from './HouseSites';
@@ -169,15 +168,16 @@ export class BuildingLights {
    * @param map - The processed OSM slice.
    * @param viewScale - Detail/view-distance scale (mobile passes < 1).
    * @param houseSites - Houses drawn as cottages (they bring their own lights): left alone.
-   * @param clinics - Academy Optical clinics: no bulb string runs across their fascia signs.
+   * @param suppressed - Buildings landmarks replace (CityLayout's `suppressed`): left alone.
+   * @param chainShops - Chain shops: no bulb string runs across their fascia signs.
    */
-  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[], clinics: readonly ChainShop[] = []) {
+  constructor(map: GameMap, viewScale: number, houseSites: readonly HouseSite[], suppressed: ReadonlySet<number>, chainShops: readonly ChainShop[] = []) {
     this.viewScale = viewScale;
     this.group.name = 'BuildingLights';
-    const skip = landmarkSuppressedBuildings(map);
+    const skip = new Set(suppressed);
     for (const site of houseSites) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
     const plan = planBuildingLights(map, { skip });
-    plan.strands = plan.strands.filter((strand) => strand.anchors.every(([x, y, z]) => !nearChainFascia(x, y, z, clinics)));
+    plan.strands = plan.strands.filter((strand) => strand.anchors.every(([x, y, z]) => !nearChainFascia(x, y, z, chainShops)));
     this.wreaths = plan.wreaths;
 
     const pitchScale = viewScale < 1 ? MOBILE_PITCH_SCALE : 1;

@@ -1,19 +1,19 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import type { ShopChainLayout } from '../city/CityLayout';
+import { loadPackFromDisk } from '../city/testing';
 import { findHouseSites, type HouseModelFrame } from './HouseSites';
-import { landmarkSuppressedBuildings } from './Landmarks';
-import type { GameMap } from './MapData';
 import { ringDistance } from './MapSpatial';
 import { chainBayKeys, MIN_SPACING, nearChainFascia, planShopChains, spawnScore } from './ShopChainsPlan';
 import { planShopWindows, planStorefronts } from './ShopWindowsPlan';
 
-const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
+// Winnipeg facts (Academy Optical): load its pack explicitly, whatever the default city is.
+const { map, layout } = loadPackFromDisk('winnipeg');
 /** The clipped elf cottage at scale 1 (as HouseSites.test). */
 const FRAME: HouseModelFrame = { width: 8.1, depth: 9.6, ridgeHeight: 7.1 };
-const skip = landmarkSuppressedBuildings(map);
-for (const site of findHouseSites(map, FRAME)) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
+const skip = new Set(layout.suppressed);
+for (const site of findHouseSites(map, FRAME, { keepOut: layout.homeKeepOuts })) if (site.buildingIndex >= 0) skip.add(site.buildingIndex);
 const storefronts = planStorefronts(map, skip);
-const clinics = planShopChains(map, storefronts);
+const clinics = planShopChains(map, storefronts, layout.shopChains);
 
 describe('planShopChains', () => {
   it('places ten to twelve clinics, at least MIN_SPACING apart', () => {
@@ -85,7 +85,42 @@ describe('planShopChains', () => {
   });
 
   it('is deterministic', () => {
-    expect(planShopChains(map, planStorefronts(map, skip))).toEqual(clinics);
+    expect(planShopChains(map, planStorefronts(map, skip), layout.shopChains)).toEqual(clinics);
+  });
+});
+
+describe('planShopChains with several chains and pinned shops', () => {
+  const academy = layout.shopChains[0];
+  const hardware: ShopChainLayout = { name: "BOB'S HARDWARE", tagline: '', motif: 'none', autoCount: 4, minSpacing: 300, placed: [] };
+  const shops = planShopChains(map, storefronts, [academy, hardware]);
+  const byChain = (chain: number) => shops.filter((shop) => shop.chain === chain);
+
+  it('keeps the first chain exactly as it was planned alone', () => {
+    expect(byChain(0)).toEqual(clinics);
+  });
+
+  it('keeps later chains off the buildings earlier chains took, and gives them no spawn shop', () => {
+    const academyBuildings = new Set(byChain(0).map((shop) => shop.building));
+    expect(byChain(1)).toHaveLength(4);
+    for (const shop of byChain(1)) {
+      expect(academyBuildings.has(shop.building)).toBe(false);
+      expect(shop.spawn).toBe(false);
+    }
+  });
+
+  it('puts a pinned shop on the storefront at its spot, and reports one with no storefront near it', () => {
+    const target = byChain(1)[0];
+    const skipped: string[] = [];
+    const pinned = planShopChains(
+      map,
+      storefronts,
+      [academy, { ...hardware, autoCount: 0, placed: [[target.fascia.x + 2, target.fascia.z + 2], [1e6, 1e6]] }],
+      (message) => skipped.push(message),
+    ).filter((shop) => shop.chain === 1);
+    expect(pinned).toHaveLength(1);
+    expect(pinned[0].building).toBe(target.building);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toContain("BOB'S HARDWARE");
   });
 });
 
