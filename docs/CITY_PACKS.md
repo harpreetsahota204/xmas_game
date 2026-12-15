@@ -1,8 +1,9 @@
 # City packs: make the game your city
 
-> **Status: in progress.** This is the design contract the implementation is
-> being built against (`game/src/city/CityPack.ts` is the source of truth for
-> field names). Sections marked *(planned)* aren't wired up yet.
+> **Status:** the pack format, the loader and the Winnipeg pack are live; the
+> game boots from `game/public/cities/`. `game/src/city/CityPack.ts` is the
+> source of truth for field names. Sections marked *(planned)* aren't wired
+> up yet.
 
 Everything that makes Santa Sleigh Delivery *Winnipeg* lives in a **city pack**:
 one folder of data. Swap the pack and you have your own city, without touching
@@ -45,7 +46,7 @@ game/src/cities/<slug>/ optional code-built (Tier 3) landmarks, registered by id
   `shopChains` gives a local chain its own painted fascia, optionally with the
   giant spectacles over the door (Winnipeg's is Academy Optical).
 - **Tier 1: kit props and set pieces (just data).** `props` places anything
-  from the shared kit (`kit/christmas-tree`, …). `setPieces` drops in a
+  from the shared kit (`kit/xmas-tree`, …). `setPieces` drops in a
   Christmas market, a rink, Santa's stable or ice fishing.
 - **Tier 1½: reuse a Winnipeg landmark (just data).** `landmarks` with
   `"model": "winnipeg/union-bank-tower"` stands the Union Bank Tower on any lot.
@@ -66,3 +67,68 @@ compass degrees (0 = north, 90 = east).
   and the game boots with it.
 - `npm run shot -- --city halifax --at "City Hall"` screenshots the game at a
   named landmark (or `--lat/--lon`) so you, or your agent, can see the result.
+
+## What the game does with your pack
+
+- Anything placed outside the map (landmarks, props, set pieces, signs,
+  pinned shops) is skipped with a console warning, never a crash. So is an
+  unknown model.
+- The spawn snaps to the nearest road point within 30 m. With no `heading`
+  the sleigh faces along that road.
+- A landmark with no `replaces` takes out the generic buildings whose
+  footprint holds its lat/lon. New infill homes keep clear of landmarks and
+  set pieces.
+- A pinned neon sign stands on the roof of the building at its spot, or on
+  posts on open ground. With no `heading` it faces out of the nearest wall
+  (on a roof) or towards the nearest road.
+- A pinned shop takes the painted storefront nearest its spot (within 30 m).
+  The first chain gets the shop in the opening shot. Later chains keep off
+  buildings an earlier chain took. Up to 5 chains.
+- `?city=<slug>` naming a pack that doesn't exist shows the reason on the
+  loading screen.
+
+## Model ids
+
+### `winnipeg/<id>`: Winnipeg's hand-built landmarks
+
+Each is built in code (`game/src/world/Landmarks.ts`, registered by
+`game/src/cities/winnipeg/`). Scale 1 is real size. The Hotel Fort Garry and
+the Legislature bring festival grounds (market stalls, rinks, trees) with
+them wherever you put them.
+
+| id | Landmark |
+| --- | --- |
+| `cmhr` | Canadian Museum for Human Rights |
+| `esplanade-riel` | Esplanade Riel |
+| `union-bank-tower` | Union Bank Tower |
+| `ashdown-warehouse` | J. H. Ashdown Warehouse |
+| `pantages-playhouse` | Pantages Playhouse Theatre |
+| `richardson-building` | Richardson Building |
+| `bank-of-montreal` | Bank of Montreal (335 Main) |
+| `union-station` | Winnipeg Union Station |
+| `electric-railway-chambers` | Winnipeg Electric Railway Chambers |
+| `confederation-building` | Confederation Building (457 Main) |
+| `hotel-fort-garry` | Hotel Fort Garry |
+| `manitoba-legislature` | Manitoba Legislative Building |
+| `forks-market` | The Forks Market |
+| `johnston-terminal` | Johnston Terminal |
+| `st-boniface-cathedral` | Saint-Boniface Cathedral |
+
+### `kit/<id>`: the shared prop kit
+
+Scale 1 is the size the game already draws each prop at on its own streets
+(a lamp post is about 3 m tall, whatever size the source model is).
+
+`lamp-post`, `xmas-tree`, `pine`, `snowman`, `mailbox`, `market-stall`,
+`snow-drift`, `ice-star`, `rink`, `elf-cottage`, `igloo-house`,
+`reindeer-stable`, `north-pole-signpost`, `ice-block`,
+`ice-fishing-hole-kit`, `nutcracker`, `realistic-snowman`, `display-sleigh`,
+`snowmobile`, `hay-bale`, `snow-plow`, `sack`, `hex-tile`
+
+### `glb:<file>`: your own models
+
+Put the file in your pack's `models/` folder. Model it in metres, +Y up,
+with its front facing +Z (glTF's forward). The game centres its footprint on
+your lat/lon, stands its lowest point on the ground, and gives it a box
+collider. Meshopt-compressed files load too. A file that fails to load is
+skipped with a console warning.

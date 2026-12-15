@@ -54,7 +54,7 @@ export interface SpawnSpec extends LatLon {
  * - `<slug>/<id>`: a hand-built landmark registered by another pack's code in
  *   `game/src/cities/<slug>/` (Tier 3);
  * - `kit/<id>`: a prop from the shared prop kit (world/PropKit.ts), e.g.
- *   `kit/christmas-tree`;
+ *   `kit/xmas-tree`;
  * - `glb:<file>`: a .glb in this pack's `models/` folder (Tier 2).
  */
 export type ModelRef = string;
