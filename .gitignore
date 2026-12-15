@@ -25,7 +25,6 @@ image_*.md
 # Secrets (API keys for asset generation) — never commit
 .env
 .env.*
-!.env.example
 
 # Raw source models dropped in the repo root (optimized copies live in game/public/models/)
 /*.glb
