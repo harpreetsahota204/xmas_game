@@ -71,6 +71,19 @@ describe('new-city', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('counts the sea in the summary and prints water it had to leave out', async () => {
+    const coast = standardFixture();
+    coast.way({ natural: 'coastline' }, [[-300, 150], [300, 150]]);
+    writeFileSync(join(root, 'coast.json'), JSON.stringify(coast));
+    expect(await run([...ARGS, '--from-raw', 'coast.json'])).toBe(0);
+    expect(output.join('\n')).toContain('Water       2 areas (1 sea)');
+    const broken = standardFixture();
+    broken.way({ natural: 'coastline' }, [[-300, 150], [0, 150]]);
+    writeFileSync(join(root, 'broken.json'), JSON.stringify(broken));
+    expect(await run([...ARGS, '--from-raw', 'broken.json'])).toBe(0);
+    expect(output.join('\n')).toContain('Note: Sea left out: a coastline stops inside the map area');
+  });
+
   it('fails clearly when the area has no streets', async () => {
     writeFileSync(join(root, 'empty.json'), JSON.stringify(new FixtureDump()));
     expect(await run([...ARGS, '--from-raw', 'empty.json'])).toBe(1);

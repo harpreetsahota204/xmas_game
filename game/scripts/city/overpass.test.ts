@@ -19,7 +19,7 @@ const GOOD = () => new Response(JSON.stringify({ elements: [{ type: 'node', id: 
 const quiet = { log: () => {}, sleep: async () => {} };
 
 describe('buildQuery', () => {
-  it("is the Python tool's query, character for character", () => {
+  it("is the Python tool's query plus coastline ways and water relations, in one request", () => {
     expect(buildQuery({ south: 49.883, west: -97.148, north: 49.905, east: -97.118 })).toBe(
       '[out:json][timeout:180];\n(\n' +
         '  way["building"](49.883,-97.148,49.905,-97.118);\n' +
@@ -27,6 +27,10 @@ describe('buildQuery', () => {
         '  way["leisure"](49.883,-97.148,49.905,-97.118);\n' +
         '  way["natural"="water"](49.883,-97.148,49.905,-97.118);\n' +
         '  way["waterway"](49.883,-97.148,49.905,-97.118);\n' +
+        '  way["natural"="coastline"](49.883,-97.148,49.905,-97.118);\n' +
+        '  relation["type"="multipolygon"]["natural"="water"](49.883,-97.148,49.905,-97.118);\n' +
+        '  relation["type"="multipolygon"]["waterway"="riverbank"](49.883,-97.148,49.905,-97.118);\n' +
+        '  relation["type"="multipolygon"]["water"](49.883,-97.148,49.905,-97.118);\n' +
         ');\nout body;\n>;\nout skel qt;\n',
     );
   });

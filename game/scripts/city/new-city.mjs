@@ -141,6 +141,7 @@ export async function runNewCity(argv, io = {}) {
     spawnAnchor: options.spawn ?? options.center,
     rivers: options.rivers,
   });
+  for (const warning of stats.warnings) err(`Note: ${warning}`);
   if (map.roads.length === 0) {
     err(
       `\nNo drivable streets in ${formatBBox(options.bbox)}, so there is nowhere to drive. ` +
@@ -174,7 +175,7 @@ export async function runNewCity(argv, io = {}) {
     `  Area        ${describeExtent(options.extent)}`,
     `  Buildings   ${fmt(map.buildings.length)} (${stats.buildingsDropped} slivers dropped)`,
     `  Roads       ${fmt(map.roads.length)} streets, ${stats.roadKm.toFixed(1)} km`,
-    `  Water       ${map.water.length} areas    Parks  ${map.parks.length}`,
+    `  Water       ${map.water.length} areas${describeWaterSources(stats)}    Parks  ${map.parks.length}`,
     `  map.json    ${kb(mapBytes)} (Winnipeg's is ${kb(WINNIPEG_REFERENCE.mapBytes)})`,
     `  Spawn       ${stats.spawnLatLon.lat.toFixed(6)},${stats.spawnLatLon.lon.toFixed(6)} on ` +
       `${stats.spawnStreet || 'an unnamed road'}, facing ${Math.round(stats.spawnHeadingDeg)}° (${compassPoint(stats.spawnHeadingDeg)})`,
@@ -308,6 +309,20 @@ function riverNames(dump) {
 function describeExtent(extent) {
   const km2 = (extent.widthM * extent.heightM) / 1e6;
   return `${(extent.widthM / 1000).toFixed(2)} km x ${(extent.heightM / 1000).toFixed(2)} km, ${km2.toFixed(2)} km²`;
+}
+
+/**
+ * Where the lake and sea polygons came from, when there are any, e.g.
+ * " (2 from lake/river relations, 1 sea)".
+ *
+ * @param {{ relationWaterAreas: number, seaAreas: number }} stats - Build stats.
+ * @returns {string} The note, or "" when all water came from plain ways.
+ */
+function describeWaterSources(stats) {
+  const parts = [];
+  if (stats.relationWaterAreas > 0) parts.push(`${stats.relationWaterAreas} from lake/river relations`);
+  if (stats.seaAreas > 0) parts.push(`${stats.seaAreas} sea`);
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
 }
 
 /**
