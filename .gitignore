@@ -7,8 +7,9 @@ dist/
 *.log
 .DS_Store
 
-# Evidence captures (regenerable via the QA scripts)
-artifacts/captures/
+# Internal build notes, QA evidence and look-dev pages (kept locally, not in the public repo)
+/artifacts/
+/lookdev/
 
 # Vite / TypeScript caches
 .vite/
@@ -24,16 +25,12 @@ image_*.md
 # Secrets (API keys for asset generation) — never commit
 .env
 .env.*
-!.env.example
 
 # Raw source models dropped in the repo root (optimized copies live in game/public/models/)
 /*.glb
 /glbs/
 # Model pipeline download cache (regenerable via game/scripts/build-models.mjs)
 game/assets/.cache/
-
-# Canvas-inspector reports (regenerable via npm run inspect:canvas)
-artifacts/canvas-inspection/
 
 # Raw music downloads (processed copies live in game/public/music/)
 /music/
