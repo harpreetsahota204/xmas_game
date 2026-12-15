@@ -17,7 +17,16 @@ export const BBOX = {
   east: ORIGIN.lon + 200 / SCALE.lon,
 };
 
-type Element = { type: string; id: number; lat?: number; lon?: number; nodes?: number[]; tags?: Record<string, string> };
+type Member = { type: string; ref: number; role: string };
+type Element = {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  nodes?: number[];
+  members?: Member[];
+  tags?: Record<string, string>;
+};
 
 /** Builds a tiny Overpass dump from ways drawn in local metres. */
 export class FixtureDump {
@@ -36,6 +45,24 @@ export class FixtureDump {
     const refs = points.map(([x, z]) => this.node(x, z));
     if (closed) refs.push(refs[0]);
     this.elements.push({ type: 'way', id, nodes: refs, tags });
+    return id;
+  }
+
+  /** Adds nodes at local points and returns their ids, for ways that must share nodes. */
+  nodes(points: [number, number][]): number[] {
+    return points.map(([x, z]) => this.node(x, z));
+  }
+
+  /** Adds a way through existing node ids and returns its id. */
+  wayRefs(tags: Record<string, string>, refs: number[], id = this.nextId++): number {
+    this.elements.push({ type: 'way', id, nodes: refs, tags });
+    return id;
+  }
+
+  /** Adds a relation whose members are `[role, wayId]` pairs and returns its id. */
+  relation(tags: Record<string, string>, members: [string, number][]): number {
+    const id = this.nextId++;
+    this.elements.push({ type: 'relation', id, members: members.map(([role, ref]) => ({ type: 'way', ref, role })), tags });
     return id;
   }
 

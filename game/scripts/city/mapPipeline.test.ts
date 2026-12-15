@@ -7,7 +7,8 @@
  *   This is what proves the Node port matches the Python original.
  * - Behaviour: a tiny hand-built Overpass fixture exercises each rule
  *   (road allowlist, link widths, names, height chain, slivers, areas,
- *   spawn choice) where a failure points straight at the broken rule.
+ *   spawn choice, lake relations, the sea from coastlines) where a failure
+ *   points straight at the broken rule.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +57,8 @@ describe('Winnipeg parity with the Python pipeline', () => {
     expect(stats.buildingsDropped).toBe(10);
     // The Assiniboine's banks are mapped, so nothing is flagged as dry.
     expect(stats.unbuiltRivers).toEqual([]);
+    // The dump predates the relation and coastline query: no extra water.
+    expect([stats.relationWaterAreas, stats.seaAreas, stats.warnings]).toEqual([0, 0, []]);
   });
 });
 
@@ -135,5 +138,187 @@ describe('buildGameMap on a fixture', () => {
     expect(Object.keys(parsed)).toEqual(['meta', 'roads', 'buildings', 'water', 'parks']);
     expect(parsed.meta.originLat).toBe(50);
     expect(serializeGameMap(map).endsWith('}\n')).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Lakes from relations and the sea from the coastline
+// ---------------------------------------------------------------------------
+//
+// The fixture map is the 400 m square BBOX, so its edges are x, z = +-200.
+// Coastlines keep the land on their left: one heading east (+x) has the
+// sea to its south (+z).
+
+/** Unsigned area of an output ring, in m^2. */
+function area(points: [number, number][]): number {
+  let total = 0;
+  points.forEach(([x1, z1], i) => {
+    const [x2, z2] = points[(i + 1) % points.length];
+    total += x1 * z2 - x2 * z1;
+  });
+  return Math.abs(total) / 2;
+}
+
+/** Builds a dump drawn by `draw` and returns its map and stats. */
+function buildWater(draw: (dump: FixtureDump) => void) {
+  const dump = new FixtureDump();
+  draw(dump);
+  return buildGameMap(dump, { bbox: BBOX });
+}
+
+describe('water from multipolygon relations', () => {
+  it('stitches split and reversed outer members, and reports the island it cannot cut out', () => {
+    const { map, stats } = buildWater((dump) => {
+      const [nw, ne, se, sw] = dump.nodes([[-100, -100], [100, -100], [100, 100], [-100, 100]]);
+      const top = dump.wayRefs({}, [nw, ne, se]);
+      const bottomReversed = dump.wayRefs({}, [sw, se]);
+      const west = dump.wayRefs({}, [sw, nw]);
+      const island = dump.square({}, -20, -20, 40);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', top], ['outer', west], ['inner', island], ['', bottomReversed]]);
+    });
+    expect(map.water).toHaveLength(1);
+    expect(area(map.water[0].points)).toBe(40000);
+    expect(stats.relationWaterAreas).toBe(1);
+    expect(stats.warnings.join(' ')).toMatch(/1 island\(s\) inside lakes or the sea are drawn as water/);
+  });
+
+  it('clips a lake to the map, and fills the map when it lies inside one', () => {
+    const overEdge = buildWater((dump) => {
+      const lake = dump.square({}, -100, -100, 500);
+      dump.relation({ type: 'multipolygon', water: 'lake' }, [['outer', lake]]);
+    });
+    expect(overEdge.map.water.map((w) => area(w.points))).toEqual([300 * 300]);
+    const surrounding = buildWater((dump) => {
+      const lake = dump.square({}, -1000, -1000, 2000);
+      dump.relation({ type: 'multipolygon', waterway: 'riverbank' }, [['outer', lake]]);
+    });
+    expect(surrounding.map.water.map((w) => area(w.points))).toEqual([400 * 400]);
+  });
+
+  it('cuts out an island that crosses the map edge, and keeps a map on an island dry', () => {
+    const crossing = buildWater((dump) => {
+      const lake = dump.square({}, -1000, -1000, 2000);
+      const island = dump.way({}, [[0, -100], [500, -100], [500, 100], [0, 100]], true);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', lake], ['inner', island]]);
+    });
+    expect(crossing.map.water.map((w) => area(w.points))).toEqual([400 * 400 - 200 * 200]);
+    expect(crossing.stats.warnings).toEqual([]);
+    const onIsland = buildWater((dump) => {
+      const lake = dump.square({}, -1000, -1000, 2000);
+      const island = dump.square({}, -500, -500, 1000);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', lake], ['inner', island]]);
+    });
+    expect(onIsland.map.water).toEqual([]);
+  });
+
+  it('skips non-water relations and does not draw a tagged water way twice', () => {
+    const { map } = buildWater((dump) => {
+      const pond = dump.square({ natural: 'water' }, 0, 0, 50);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', pond]]);
+      const wood = dump.square({}, -150, -150, 50);
+      dump.relation({ type: 'multipolygon', natural: 'wood' }, [['outer', wood]]);
+    });
+    expect(map.water).toHaveLength(1);
+  });
+});
+
+describe('the sea from coastline ways', () => {
+  it('fills the water side of a coastline crossing the map once, joining its split ways', () => {
+    const { map, stats } = buildWater((dump) => {
+      const [west, middle, east] = dump.nodes([[-300, 50], [0, 50], [300, 50]]);
+      // Out of order in the file, so the chain must grow backwards too.
+      dump.wayRefs({ natural: 'coastline' }, [middle, east]);
+      dump.wayRefs({ natural: 'coastline' }, [west, middle]);
+    });
+    expect(map.water.map((w) => w.points)).toEqual([[[-200, 50], [200, 50], [200, 200], [-200, 200]]]);
+    expect([stats.seaAreas, stats.warnings]).toEqual([1, []]);
+    // Drawn the other way, the land is to the south and the sea to the north.
+    const flipped = buildWater((dump) => dump.way({ natural: 'coastline' }, [[300, 50], [-300, 50]]));
+    expect(flipped.map.water.map((w) => area(w.points))).toEqual([400 * 250]);
+  });
+
+  it('builds one sea polygon per side of a peninsula that crosses the map edge twice', () => {
+    const { map } = buildWater((dump) =>
+      dump.way({ natural: 'coastline' }, [[-300, -100], [-100, -100], [-100, 300], [100, 300], [100, -100], [300, -100]]),
+    );
+    expect(map.water.map((w) => w.points)).toEqual([
+      [[-200, -100], [-100, -100], [-100, 200], [-200, 200]],
+      [[100, 200], [100, -100], [200, -100], [200, 200]],
+    ]);
+  });
+
+  it('leaves an island in the sea as water and says so', () => {
+    const { map, stats } = buildWater((dump) => {
+      dump.way({ natural: 'coastline' }, [[-300, 50], [300, 50]]);
+      // Land on the left: anticlockwise on a north-up map.
+      dump.way({ natural: 'coastline' }, [[-50, 100], [-50, 150], [50, 150], [50, 100]], true);
+    });
+    expect(map.water.map((w) => area(w.points))).toEqual([400 * 150]);
+    expect(stats.warnings.join(' ')).toMatch(/1 island\(s\)/);
+    // A 5 m rock is not worth a warning.
+    const rock = buildWater((dump) => {
+      dump.way({ natural: 'coastline' }, [[-300, 50], [300, 50]]);
+      dump.way({ natural: 'coastline' }, [[0, 100], [0, 105], [5, 105], [5, 100]], true);
+    });
+    expect([rock.map.water.length, rock.stats.warnings]).toEqual([1, []]);
+  });
+
+  it('fills the whole map when its only coastline is an island inside it', () => {
+    const { map, stats } = buildWater((dump) =>
+      dump.way({ natural: 'coastline' }, [[-50, -50], [-50, 50], [50, 50], [50, -50]], true),
+    );
+    expect(map.water.map((w) => w.points)).toEqual([[[-200, -200], [200, -200], [200, 200], [-200, 200]]]);
+    expect(stats.seaAreas).toBe(1);
+  });
+
+  it('draws a closed water-inside coastline ring as it is, and no sea without a coastline', () => {
+    const lagoon = buildWater((dump) => dump.way({ natural: 'coastline' }, [[-50, -50], [50, -50], [50, 50], [-50, 50]], true));
+    expect(lagoon.map.water.map((w) => area(w.points))).toEqual([100 * 100]);
+    expect(buildWater((dump) => dump.way({ highway: 'residential' }, [[-50, 0], [50, 0]])).map.water).toEqual([]);
+  });
+
+  it('skips the sea with a warning, never a crash, on broken coastline data', () => {
+    const cases: [string, (dump: FixtureDump) => void, RegExp][] = [
+      ['stops inside the map', (d) => d.way({ natural: 'coastline' }, [[-300, 50], [0, 50]]), /stops inside the map/],
+      [
+        'two shores disagree',
+        (d) => {
+          d.way({ natural: 'coastline' }, [[-300, -50], [300, -50]]);
+          d.way({ natural: 'coastline' }, [[-300, 50], [300, 50]]);
+        },
+        /opposite sides/,
+      ],
+      ['a node is missing', (d) => d.wayRefs({ natural: 'coastline' }, [d.node(-300, 0), 999999, d.node(300, 0)]), /missing/],
+    ];
+    for (const [, draw, message] of cases) {
+      const { map, stats } = buildWater(draw);
+      expect(map.water).toEqual([]);
+      expect(stats.warnings.join(' ')).toMatch(message);
+    }
+    // Too short to mean anything: ignored quietly.
+    const stub = buildWater((d) => {
+      d.wayRefs({ natural: 'coastline' }, []);
+      d.wayRefs({ natural: 'coastline' }, [d.node(0, 0)]);
+    });
+    expect([stub.map.water, stub.stats.warnings]).toEqual([[], []]);
+  });
+
+  it('leaves out a lake whose outline has a gap, with a warning', () => {
+    const { map, stats } = buildWater((dump) => {
+      const [a, b, c] = dump.nodes([[-100, -100], [100, -100], [100, 100]]);
+      const open = dump.wayRefs({}, [a, b, c]);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', open], ['outer', 424242]]);
+    });
+    expect(map.water).toEqual([]);
+    expect(stats.warnings.join(' ')).toMatch(/do not join into a closed ring/);
+  });
+
+  it('is deterministic', () => {
+    const draw = (dump: FixtureDump) => {
+      dump.way({ natural: 'coastline' }, [[-300, -100], [-100, -100], [-100, 300], [100, 300], [100, -100], [300, -100]]);
+      const lake = dump.square({}, -150, -180, 60);
+      dump.relation({ type: 'multipolygon', natural: 'water' }, [['outer', lake]]);
+    };
+    expect(serializeGameMap(buildWater(draw).map)).toBe(serializeGameMap(buildWater(draw).map));
   });
 });

@@ -20,11 +20,16 @@
  *
  * Three Winnipeg-specific choices in the Python script became options:
  * the bbox (was a summary file), the spawn anchor (was Old Market Square),
- * and which rivers to rebuild from their centre lines (was "Red River").
+ * and which rivers to rebuild from their centre lines (was "Red River"). *
+ * One addition goes beyond the Python: water from multipolygon relations
+ * (lakes, harbours, river areas) and the sea from coastline ways, built
+ * with waterGeometry.mjs. Dumps fetched with the old ways-only query
+ * contain neither, so for them the output is unchanged.
  */
 
 import { createHash } from 'node:crypto';
 import { pyDegrees, pyDist, pyHypot, pyJsonDumps, pyRadians, pyRound } from './pyCompat.mjs';
+import { clipWaterToRect, joinCoastline, pointInRing, signedArea, stitchRings } from './waterGeometry.mjs';
 
 /** @typedef {import('../../src/world/MapData').GameMap} GameMap */
 /** @typedef {import('../../src/world/MapData').RoadSegment} RoadSegment */
@@ -42,9 +47,23 @@ import { pyDegrees, pyDist, pyHypot, pyJsonDumps, pyRadians, pyRound } from './p
  * @property {Tags} [tags]
  */
 /**
- * @typedef {object} OverpassDump A raw Overpass JSON response.
- * @property {Array<{ type: string, id: number, lat?: number, lon?: number, nodes?: number[], tags?: Tags }>} elements
+ * @typedef {object} RelationMember One member of a raw Overpass relation.
+ * @property {string} type - "node", "way" or "relation".
+ * @property {number} ref - The member's id.
+ * @property {string} role - e.g. "outer" or "inner" in a multipolygon.
  */
+/**
+ * @typedef {object} OverpassRelation A raw Overpass relation element.
+ * @property {'relation'} type
+ * @property {number} id
+ * @property {RelationMember[]} [members]
+ * @property {Tags} [tags]
+ */
+/**
+ * @typedef {object} OverpassDump A raw Overpass JSON response.
+ * @property {Array<{ type: string, id: number, lat?: number, lon?: number, nodes?: number[], members?: RelationMember[], tags?: Tags }>} elements
+ */
+/** @typedef {import('./waterGeometry.mjs').Rect} Rect */
 
 // ---------------------------------------------------------------------------
 // Tunables (all distances in metres unless noted). Values match the Python.
@@ -122,6 +141,16 @@ const MAX_HEIGHT = 60.0;
 
 /** Footprints under 4 m^2 are kiosks, switch boxes or digitising slivers. */
 const MIN_FOOTPRINT_AREA_M2 = 4.0;
+/**
+ * Clipped lake and sea polygons under 4 m^2 are corner slivers where a shore
+ * grazes the map edge; there is nothing there to see.
+ */
+const MIN_CLIPPED_WATER_AREA_M2 = 4.0;
+/**
+ * Islands this big or bigger are reported when they end up drawn as water;
+ * smaller ones (a rock, a mooring dolphin) are not worth a warning.
+ */
+const MIN_REPORTED_ISLAND_M2 = 100.0;
 
 /** `leisure` values drawn as parkland. */
 const PARK_LEISURE_VALUES = new Set(['park', 'garden', 'pitch', 'playground', 'nature_reserve']);
@@ -351,27 +380,32 @@ function tag(tags, key) {
 }
 
 /**
- * Splits an Overpass dump into a node lookup and the ways in file order
- * (order is kept so the output is deterministic). Relations are ignored:
- * the game has no multipolygon support.
+ * Splits an Overpass dump into a node lookup, the ways and the relations,
+ * in file order (order is kept so the output is deterministic). A way can
+ * appear twice, once with tags and again untagged as a relation member;
+ * the untagged copy matches no layer, so the duplicate is harmless.
  *
  * @param {OverpassDump} dump - Parsed Overpass JSON.
- * @returns {{ nodes: Map<number, [number, number]>, ways: OverpassWay[] }}
- *   Node id -> [lat, lon], and the way elements.
+ * @returns {{ nodes: Map<number, [number, number]>, ways: OverpassWay[], relations: OverpassRelation[] }}
+ *   Node id -> [lat, lon], the way elements and the relation elements.
  */
 function indexOverpass(dump) {
   /** @type {Map<number, [number, number]>} */
   const nodes = new Map();
   /** @type {OverpassWay[]} */
   const ways = [];
+  /** @type {OverpassRelation[]} */
+  const relations = [];
   for (const element of dump.elements) {
     if (element.type === 'node' && element.lat !== undefined && element.lon !== undefined) {
       nodes.set(element.id, [element.lat, element.lon]);
     } else if (element.type === 'way') {
       ways.push(/** @type {OverpassWay} */ (element));
+    } else if (element.type === 'relation') {
+      relations.push(/** @type {OverpassRelation} */ (element));
     }
   }
-  return { nodes, ways };
+  return { nodes, ways, relations };
 }
 
 /**
@@ -565,14 +599,205 @@ function extractAreas(ways, nodes, proj, tagKey, accept) {
 }
 
 // ---------------------------------------------------------------------------
+// Lakes from multipolygon relations, and the sea from the coastline
+// ---------------------------------------------------------------------------
+//
+// Dumps fetched before relations and coastlines were queried (Winnipeg's)
+// contain neither, so these layers come out empty and older maps rebuild
+// unchanged. Both are clipped to the map rectangle, because a relation's
+// members arrive whole (a lake can be far bigger than the map) and the sea
+// has no outline of its own until the map edge closes it.
+
+/**
+ * Whether a relation is a water area: a multipolygon tagged `natural=water`,
+ * `waterway=riverbank` (the older river-area tag), or `water=*` alone.
+ *
+ * @param {Tags | undefined} tags - The relation's tags.
+ * @returns {boolean} True for water.
+ */
+function isWaterRelation(tags) {
+  if (tag(tags, 'type') !== 'multipolygon') return false;
+  const natural = tag(tags, 'natural');
+  return natural === 'water' || tag(tags, 'waterway') === 'riverbank' || (natural === undefined && tag(tags, 'water') !== undefined);
+}
+
+/**
+ * Projects a ring or chain of node ids.
+ *
+ * @param {number[]} ids - Node ids.
+ * @param {Map<number, [number, number]>} nodes - Node lookup.
+ * @param {LocalProjection} proj - The slice projection.
+ * @returns {Point[] | null} De-duplicated points, or null when a node is
+ *   missing from the dump.
+ */
+function idsToPoints(ids, nodes, proj) {
+  /** @type {Point[]} */
+  const points = [];
+  for (const id of ids) {
+    const latlon = nodes.get(id);
+    if (latlon === undefined) return null;
+    points.push(proj.toLocal(latlon[0], latlon[1]));
+  }
+  return dedupeConsecutive(points);
+}
+
+/**
+ * Snaps a clipped water polygon to the output grid and simplifies it like
+ * every other area outline.
+ *
+ * @param {Point[]} ring - Open ring, possibly with unsnapped clip points.
+ * @returns {AreaRecord | null} The record, or null for a sliver.
+ */
+function toAreaRecord(ring) {
+  const snapped = openRing(dedupeConsecutive(ring.map((p) => /** @type {Point} */ ([snap(p[0]), snap(p[1])]))));
+  if (snapped.length < 3) return null;
+  const points = simplifyPolyline(snapped, AREA_TURN_THRESHOLD_DEG);
+  return shoelaceArea(points) < MIN_CLIPPED_WATER_AREA_M2 ? null : { points };
+}
+
+/**
+ * Water areas from multipolygon relations. Each relation's member ways are
+ * stitched into rings, outer rings turned clockwise and inner rings
+ * (islands) anticlockwise, so the water is on the right of every ring, and
+ * the whole relation is clipped to the map in one go. An island that
+ * crosses the map edge is cut out properly that way, and a map standing on
+ * an island inside a big lake or river stays dry. Only islands wholly
+ * inside the map are lost (AreaRecord has no holes); they are counted.
+ *
+ * @param {OverpassRelation[]} relations - All relations.
+ * @param {OverpassWay[]} ways - All ways (members are looked up by id).
+ * @param {Map<number, [number, number]>} nodes - Node lookup.
+ * @param {LocalProjection} proj - The slice projection.
+ * @param {Rect} rect - The map rectangle in local metres.
+ * @param {ReadonlySet<number>} drawnWayIds - Ways already drawn as
+ *   `natural=water` areas. A relation whose every outer ring is one of
+ *   them is not drawn twice.
+ * @param {string[]} warnings - Collects problems for the CLI to print.
+ * @returns {{ areas: AreaRecord[], islands: number }} New water polygons and
+ *   how many sizeable islands inside the map are drawn as water.
+ */
+function extractRelationWater(relations, ways, nodes, proj, rect, drawnWayIds, warnings) {
+  /** @type {Map<number, number[]>} */
+  const wayNodes = new Map();
+  for (const way of ways) if (!wayNodes.has(way.id) && way.nodes) wayNodes.set(way.id, way.nodes);
+  /** @type {AreaRecord[]} */
+  const areas = [];
+  let islands = 0;
+  for (const relation of relations) {
+    if (!isWaterRelation(relation.tags)) continue;
+    /** @type {{ outer: import('./waterGeometry.mjs').WayNodes[], inner: import('./waterGeometry.mjs').WayNodes[] }} */
+    const byRole = { outer: [], inner: [] };
+    for (const member of relation.members ?? []) {
+      if (member.type !== 'way') continue;
+      // An empty role is an outer ring by the multipolygon convention.
+      const role = member.role === 'inner' ? 'inner' : member.role === 'outer' || member.role === '' ? 'outer' : null;
+      if (role === null) continue;
+      byRole[role].push({ id: member.ref, nodes: wayNodes.get(member.ref) ?? [] });
+    }
+    const outer = stitchRings(byRole.outer);
+    // A partial outline cannot say where the water is (its islands alone
+    // would flood the map), so the whole relation is left out.
+    if (outer.unclosed > 0) {
+      warnings.push(`Water relation ${relation.id}: ${outer.unclosed} outline piece(s) do not join into a closed ring; left out.`);
+      continue;
+    }
+    if (outer.rings.length === 0) continue;
+    if (outer.rings.every((ring) => ring.wayIds.length === 1 && drawnWayIds.has(ring.wayIds[0]))) continue;
+    // An inner ring that will not close only costs an island, so it is dropped quietly.
+    const inner = stitchRings(byRole.inner).rings;
+    /** @type {Point[][]} */
+    const rings = [];
+    let missing = false;
+    for (const [list, clockwise] of /** @type {const} */ ([[outer.rings, true], [inner, false]])) {
+      for (const ring of list) {
+        const points = idsToPoints(ring.nodes, nodes, proj);
+        if (points === null) {
+          missing = true;
+          continue;
+        }
+        const open = openRing(points);
+        if (open.length < 3) continue;
+        // Members can run either way; orient so the water is on the right.
+        rings.push(signedArea(open) > 0 === clockwise ? open : [...open].reverse());
+      }
+    }
+    if (missing) {
+      warnings.push(`Water relation ${relation.id}: an outline refers to nodes missing from the download; left out.`);
+      continue;
+    }
+    try {
+      const clipped = clipWaterToRect(rings, [], rect);
+      for (const polygon of clipped.polygons) {
+        const record = toAreaRecord(polygon);
+        if (record !== null) areas.push(record);
+      }
+      islands += clipped.islands.filter((ring) => shoelaceArea(ring) >= MIN_REPORTED_ISLAND_M2).length;
+    } catch (error) {
+      warnings.push(`Water relation ${relation.id}: ${error instanceof Error ? error.message : String(error)}; left out.`);
+    }
+  }
+  return { areas, islands };
+}
+
+/**
+ * The sea, from `natural=coastline` ways (land on the left, water on the
+ * right): ways are joined into chains, clipped to the map, and each region
+ * closed clockwise along the map edge. No coastline means no sea. On data
+ * that cannot be closed consistently the whole sea is left out with a
+ * warning, since a half-built sea would flood the wrong side of the map.
+ *
+ * @param {OverpassWay[]} ways - All ways.
+ * @param {Map<number, [number, number]>} nodes - Node lookup.
+ * @param {LocalProjection} proj - The slice projection.
+ * @param {Rect} rect - The map rectangle in local metres.
+ * @param {string[]} warnings - Collects problems for the CLI to print.
+ * @returns {{ areas: AreaRecord[], islands: number }} Sea polygons and how
+ *   many sizeable islands inside the map are drawn as sea.
+ */
+function extractSea(ways, nodes, proj, rect, warnings) {
+  /** @type {import('./waterGeometry.mjs').WayNodes[]} */
+  const coastlines = [];
+  const seen = new Set();
+  for (const way of ways) {
+    if (tag(way.tags, 'natural') !== 'coastline' || seen.has(way.id)) continue;
+    seen.add(way.id);
+    coastlines.push({ id: way.id, nodes: way.nodes ?? [] });
+  }
+  if (coastlines.length === 0) return { areas: [], islands: 0 };
+  try {
+    const { closed, open } = joinCoastline(coastlines);
+    /** @param {number[]} ids @returns {Point[]} The projected chain. */
+    const project = (ids) => {
+      const points = idsToPoints(ids, nodes, proj);
+      if (points === null) throw new Error('a coastline refers to nodes missing from the download');
+      return points;
+    };
+    const rings = closed.map((ids) => openRing(project(ids)));
+    const { polygons, islands } = clipWaterToRect(rings, open.map(project), rect);
+    /** @type {AreaRecord[]} */
+    const areas = [];
+    for (const polygon of polygons) {
+      const record = toAreaRecord(polygon);
+      if (record !== null) areas.push(record);
+    }
+    return { areas, islands: islands.filter((ring) => shoelaceArea(ring) >= MIN_REPORTED_ISLAND_M2).length };
+  } catch (error) {
+    // Untrusted map data must never stop the build: skip the sea, say why.
+    warnings.push(`Sea left out: ${error instanceof Error ? error.message : String(error)}.`);
+    return { areas: [], islands: 0 };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Rivers mapped only as a centre line
 // ---------------------------------------------------------------------------
 //
-// Big rivers' banks are usually OSM multipolygon relations, which the query
-// (ways only) does not fetch; only the waterway=river centre line arrives.
-// Without a polygon, bridges stand over dry land. So named rivers can be
-// rebuilt from the centre line: widened to a typical bank width, pulled in
-// wherever buildings or streets come close.
+// Big rivers' banks are usually OSM multipolygon relations. Dumps from
+// before relations were queried have only the waterway=river centre line,
+// and some rivers are mapped with no banks at all. Without a polygon,
+// bridges stand over dry land. So named rivers can be rebuilt from the
+// centre line: widened to a typical bank width, pulled in wherever
+// buildings or streets come close.
 
 /** Half-width of the open river (Winnipeg's Red River is ~120-140 m wide). */
 const RIVER_HALF_WIDTH = 64.0;
@@ -616,26 +841,6 @@ function resample(points, step) {
     }
   }
   return out;
-}
-
-/**
- * Even-odd point-in-polygon test.
- *
- * @param {number} x - Probe x.
- * @param {number} z - Probe z.
- * @param {Point[]} ring - Polygon ring.
- * @returns {boolean} Whether the point is inside.
- */
-function pointInRing(x, z, ring) {
-  let inside = false;
-  let j = ring.length - 1;
-  for (let i = 0; i < ring.length; i++) {
-    const [xi, zi] = ring[i];
-    const [xj, zj] = ring[j];
-    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-    j = i;
-  }
-  return inside;
 }
 
 /**
@@ -1053,6 +1258,11 @@ function chooseSpawn(roads, anchor) {
  * @property {string} spawnStreet - Name of the spawn road ("" if unnamed).
  * @property {string[]} unbuiltRivers - Rivers present only as centre lines
  *   and not rebuilt (candidates for `rivers`).
+ * @property {number} relationWaterAreas - Water polygons from multipolygon
+ *   relations (lakes, harbours, river areas).
+ * @property {number} seaAreas - Sea polygons built from the coastline.
+ * @property {string[]} warnings - Water the build had to leave out or
+ *   simplify, for the CLI to print.
  */
 
 /**
@@ -1066,7 +1276,7 @@ function chooseSpawn(roads, anchor) {
 export function buildGameMap(dump, options) {
   const { bbox } = options;
   const riverNames = new Set(options.rivers ?? []);
-  const { nodes, ways } = indexOverpass(dump);
+  const { nodes, ways, relations } = indexOverpass(dump);
   // The origin is the bbox centre, so [0, 0] means "middle of the slice".
   const lat0 = (bbox.south + bbox.north) / 2.0;
   const lon0 = (bbox.west + bbox.east) / 2.0;
@@ -1079,6 +1289,24 @@ export function buildGameMap(dump, options) {
   const ne = proj.toLocal(bbox.north, bbox.east);
   /** @type {[number, number, number, number]} */
   const bboxLocal = [Math.min(sw[0], ne[0]), Math.min(sw[1], ne[1]), Math.max(sw[0], ne[0]), Math.max(sw[1], ne[1])];
+  const rect = { minX: bboxLocal[0], minZ: bboxLocal[1], maxX: bboxLocal[2], maxZ: bboxLocal[3] };
+  /** @type {string[]} */
+  const warnings = [];
+  const waterWayIds = new Set(ways.filter((way) => tag(way.tags, 'natural') === 'water').map((way) => way.id));
+  const lakes = extractRelationWater(relations, ways, nodes, proj, rect, waterWayIds, warnings);
+  const sea = extractSea(ways, nodes, proj, rect, warnings);
+  // After the mapped ways, so a dump without relations or coastline (every
+  // older download) keeps its water list, and its bytes, unchanged.
+  water.push(...lakes.areas, ...sea.areas);
+  const islands = lakes.islands + sea.islands;
+  if (islands > 0) {
+    warnings.push(
+      `${islands} island(s) inside lakes or the sea are drawn as water: map.json areas cannot have holes. ` +
+        'Their streets and buildings still appear, standing on the ice.',
+    );
+  }
+  // Checked after the lakes and sea, so a river whose banks arrived as a
+  // relation is not reported as dry.
   const unbuiltRivers = dryRivers(ways, nodes, proj, water, bboxLocal, riverNames);
   // Rebuilt rivers go after the mapped water, so earlier indices are stable.
   water.push(...synthesizeRivers(ways, nodes, proj, roads, buildings, bboxLocal, riverNames));
@@ -1116,6 +1344,9 @@ export function buildGameMap(dump, options) {
       spawnHeadingDeg: ((pyDegrees(heading) % 360) + 360) % 360,
       spawnStreet: street,
       unbuiltRivers,
+      relationWaterAreas: lakes.areas.length,
+      seaAreas: sea.areas.length,
+      warnings,
     },
   };
 }
