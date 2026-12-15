@@ -77,6 +77,45 @@ npm run shot -- --city <slug> --at "<landmark name>"     # or --lat <lat> --lon 
 When they're happy, make it the default: set `"default": "<slug>"` in
 `game/public/cities/index.json`.
 
+## Checking and looking: `check-city` and `shot`
+
+Both start their own copy of the game on a free port (never 5188), so they work
+whether or not `npm run dev` is running, and they shut it down when they finish.
+If the headless browser is missing, run `npx playwright install chromium` once.
+
+```bash
+npm run check-city -- <slug>             # file checks, then boot the game headless (about 10 s)
+npm run check-city -- <slug> --no-boot   # file checks only (about a second)
+npm run check-city -- <slug> --json      # the same report as JSON: { slug, ok, counts, boot, items }
+```
+
+It prints one line per finding: ✅ fine, ⚠️ worth a look, ❌ must be fixed. Every
+⚠️ and ❌ has a `Fix:` line in plain words; pass those on in your own words, then
+fix them. The exit code is 1 if anything is ❌ (or the arguments are wrong), else 0.
+It checks, with the engine's own code: the pack folder; `city.json` (every field,
+plus the pack it `extends`); `map.json` and its size against `new-city`'s budget;
+that every landmark, prop, set piece, pinned sign and shop, and the spawn lie inside
+the map; that every model id exists; that each `glb:` file is in `models/`, really a
+.glb, and under 5 MB; and that the spawn is within 30 m of a road. Then it boots
+the game with the pack and reports any console error (❌) or warning (⚠️) it
+hasn't already explained.
+
+```bash
+npm run shot -- --city <slug> --at "<landmark name>"    # aerial view by default
+npm run shot -- --city <slug> --lat <lat> --lon <lon>   # street view by default
+npm run shot -- --city <slug> --spawn                   # what the player sees first
+# add --view aerial|street to choose, --out <file.png> to pick the file
+```
+
+It prints the path of the PNG: `game/artifacts/shots/<slug>-<target>.png` unless
+`--out` says otherwise (a relative `--out` starts in `game/`; `artifacts/` is
+gitignored). The HUD is hidden. **Open the image and look at it yourself before
+you show them.** `--at` takes any part of a landmark's name in any case,
+including landmarks inherited through `extends`; when it matches none or several,
+it lists the names. *Aerial* is up high and pulled back to fit the whole thing;
+*street* is at eye height behind the sleigh. The exit code is 0 when the
+screenshot was saved, 1 otherwise.
+
 `new-city` tips: `--size` defaults to 2000 m (a 2 km square); keep it at or under
 3000 m. If Overpass (the OpenStreetMap download service) is busy, wait a minute and
 run again; the download is cached. `--spawn <lat,lon>` picks where the sleigh
@@ -114,7 +153,7 @@ Headings are compass degrees (0 = north, 90 = east). The id lists for
 | `game/src/city/` | Pack contract, loader, validator, model registry |
 | `game/src/cities/<slug>/` | Code-built (Tier 3) landmarks for a pack |
 | `game/src/world/` | The engine's world generation: façades, streets, houses, landmarks |
-| `game/scripts/city/` | The OpenStreetMap → `map.json` pipeline behind `new-city` |
+| `game/scripts/city/` | `new-city` (the OpenStreetMap → `map.json` pipeline), `check-city` and `shot` |
 | `game/src/gallery/`, `game/public/gallery/` | The community gallery page |
 | `docs/` | City packs, gallery, asset licences |
 | `DESIGN.md`, `TECH.md` | Game design and technical notes |

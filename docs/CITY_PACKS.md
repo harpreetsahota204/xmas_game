@@ -1,9 +1,9 @@
 # City packs: make the game your city
 
-> **Status:** the pack format, the loader and the Winnipeg pack are live; the
-> game boots from `game/public/cities/`. `game/src/city/CityPack.ts` is the
-> source of truth for field names. Sections marked *(planned)* aren't wired
-> up yet.
+> **Status:** the pack format, the loader, the Winnipeg pack and the tools
+> (`new-city`, `check-city`, `shot`) are live; the game boots from
+> `game/public/cities/`. `game/src/city/CityPack.ts` is the source of truth
+> for field names.
 
 Everything that makes Santa Sleigh Delivery *Winnipeg* lives in a **city pack**:
 one folder of data. Swap the pack and you have your own city, without touching
@@ -67,11 +67,27 @@ compass degrees (0 = north, 90 = east).
   `city.json` if there isn't one, and prints what to do next. `--from-raw`
   builds offline from a saved download. `--help` lists every option, and
   TECH.md ("Map pipeline") explains the size budget and the rules.
-- *(planned)* `npm run check-city -- halifax` checks the pack: valid fields, everything
-  inside the map, spawn on a road, models exist, map within the size budget,
-  and the game boots with it.
-- *(planned)* `npm run shot -- --city halifax --at "City Hall"` screenshots the game at a
-  named landmark (or `--lat/--lon`) so you, or your agent, can see the result.
+- `npm run check-city -- halifax` checks the pack with the engine's own code:
+  valid fields (including the pack it `extends`), `map.json` within the size
+  budget, everything placed inside the map, known model ids, `glb:` files
+  present, real .glb and under 5 MB, and the spawn within 30 m of a road. Then
+  it boots the game with the pack in a headless browser and reports any console
+  error or warning. It prints a ✅/⚠️/❌ list with a plain-words fix for each
+  problem and exits 1 if anything is ❌. `--no-boot` skips the browser; `--json`
+  prints the report as JSON (`{ slug, ok, counts, boot, items }`, each item
+  `{ status, check, message, fix }`).
+- `npm run shot -- --city halifax --at "City Hall"` saves a screenshot (HUD
+  hidden) framing a landmark, matched by any part of its name in any case,
+  inherited ones included. `--lat <lat> --lon <lon>` frames a spot instead and
+  `--spawn` the start. `--view aerial` (the default for landmarks) is up high and
+  pulled back; `--view street` (the default otherwise) is at eye height behind
+  the sleigh. It prints the path: `game/artifacts/shots/<slug>-<target>.png`
+  (gitignored) unless `--out <file.png>` says otherwise. Exits 1 if it couldn't
+  take the shot.
+
+  Both start their own copy of the game on a free port, so they work whether or
+  not `npm run dev` is running. If the headless browser is missing, run
+  `npx playwright install chromium` once.
 
 ## What the game does with your pack
 
