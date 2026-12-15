@@ -3,9 +3,10 @@
  * Downloads raw OpenStreetMap data for a map slice from the Overpass API.
  *
  * Place in the system: the network half of `npm run new-city`
- * (new-city.mjs). It sends the same Overpass query the original Python tool
- * (map/verify_slice.py) used, so a dump fetched here feeds mapPipeline.mjs
- * exactly like the committed Winnipeg dump does.
+ * (new-city.mjs). The query started as the original Python tool's
+ * (map/verify_slice.py) and has since grown to fetch water relations and
+ * the coastline. Dumps from the old query still build: they just have no
+ * lake or sea polygons beyond the plain water ways.
  *
  * Overpass is a free, shared, volunteer-run service, so this client is
  * deliberately polite: one request at a time, a generic User-Agent, a
@@ -45,9 +46,15 @@ const HEARTBEAT_MS = 15_000;
 /** @typedef {import('./mapPipeline.mjs').OverpassDump} OverpassDump */
 
 /**
- * The Overpass QL query for a slice: every way tagged as a building,
- * highway, leisure area, water body or waterway, plus their nodes. Identical
- * text to map/verify_slice.py's, so old and new dumps are interchangeable.
+ * The Overpass QL query for a slice, as a single request:
+ * - every way tagged as a building, highway, leisure area, water body or
+ *   waterway (the Python tool's original five);
+ * - `natural=coastline` ways, from which the sea is built;
+ * - water multipolygon relations (`natural=water`, `waterway=riverbank` or
+ *   any `water=*`), the usual mapping for big lakes, harbours and wide
+ *   rivers. `>` then pulls in their member ways and every node.
+ * Relations come back whole, so a slice touching a huge lake downloads
+ * that lake's entire shore; the pipeline clips it to the slice.
  *
  * @param {BBox} bbox - The slice in degrees.
  * @returns {string} The query.
@@ -62,6 +69,10 @@ export function buildQuery(bbox) {
     `  way["leisure"](${bb});\n` +
     `  way["natural"="water"](${bb});\n` +
     `  way["waterway"](${bb});\n` +
+    `  way["natural"="coastline"](${bb});\n` +
+    `  relation["type"="multipolygon"]["natural"="water"](${bb});\n` +
+    `  relation["type"="multipolygon"]["waterway"="riverbank"](${bb});\n` +
+    `  relation["type"="multipolygon"]["water"](${bb});\n` +
     ');\n' +
     'out body;\n' +
     '>;\n' +
