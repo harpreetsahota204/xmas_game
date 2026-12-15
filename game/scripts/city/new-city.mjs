@@ -26,10 +26,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  DEV_SERVER_PORT,
   USAGE,
   WINNIPEG_REFERENCE,
   compassPoint,
   formatBBox,
+  isHeavyMap,
   parseNewCityArgs,
   starterCityPack,
 } from './cityArgs.mjs';
@@ -185,8 +187,7 @@ export async function runNewCity(argv, io = {}) {
     `    ${show(cityPath)}  (${cityNote})`,
     `    ${source}  (raw OSM data, not shipped)`,
   ];
-  const heavy = mapBytes > 2 * WINNIPEG_REFERENCE.mapBytes || map.buildings.length > 2 * WINNIPEG_REFERENCE.buildings;
-  if (heavy) {
+  if (isHeavyMap(mapBytes, map.buildings.length)) {
     lines.push(
       '',
       `  Heads up: this map is over twice as heavy as Winnipeg's (${km2.toFixed(1)} km²). It will load more slowly, ` +
@@ -205,10 +206,12 @@ export async function runNewCity(argv, io = {}) {
     '',
     'Next steps',
     '  1. Start the game:   cd game && npm run dev',
-    `  2. Open it with ?city=${options.slug} on the end of the address, e.g. http://127.0.0.1:5173/?city=${options.slug}`,
+    `  2. Open it with ?city=${options.slug} on the end of the address, e.g. http://127.0.0.1:${DEV_SERVER_PORT}/?city=${options.slug}`,
     `  3. Make it yours: edit ${show(cityPath)} (landmarks, signs, set pieces, spawn).`,
     '     docs/CITY_PACKS.md explains every field.',
-    `  4. To make it the game's default city, set "default": "${options.slug}" in game/public/cities/index.json.`,
+    `  4. Check it and look at it:   npm run check-city -- ${options.slug}`,
+    `                                npm run shot -- --city ${options.slug} --spawn`,
+    `  5. To make it the game's default city, set "default": "${options.slug}" in game/public/cities/index.json.`,
   );
   out(lines.join('\n'));
   return 0;

@@ -4,13 +4,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CITY_PACK_SCHEMA_VERSION as CONTRACT_VERSION, type CityPack } from '../../src/city/CityPack';
+import viteConfig from '../../vite.config';
 import {
   CITY_PACK_SCHEMA_VERSION,
+  DEV_SERVER_PORT,
   SIZE_LIMITS,
+  WINNIPEG_REFERENCE,
   bboxAround,
   bboxExtent,
   checkSizeBudget,
   compassPoint,
+  isHeavyMap,
   parseNewCityArgs,
   starterCityPack,
 } from './cityArgs.mjs';
@@ -96,6 +100,16 @@ describe('slice geometry', () => {
     expect(extent.widthM).toBeCloseTo(1000, 0);
     expect(extent.heightM).toBeCloseTo(1000, 0);
     expect(checkSizeBudget(extent, false).level).toBe('ok');
+  });
+
+  it('calls a map heavy past twice Winnipeg\'s bytes or buildings', () => {
+    expect(isHeavyMap(WINNIPEG_REFERENCE.mapBytes, WINNIPEG_REFERENCE.buildings)).toBe(false);
+    expect(isHeavyMap(2 * WINNIPEG_REFERENCE.mapBytes + 1, 10)).toBe(true);
+    expect(isHeavyMap(1000, 2 * WINNIPEG_REFERENCE.buildings + 1)).toBe(true);
+  });
+
+  it('names the dev server port vite.config.ts really uses', () => {
+    expect(DEV_SERVER_PORT).toBe(viteConfig.server?.port);
   });
 
   it('names compass points', () => {

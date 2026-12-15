@@ -43,7 +43,9 @@ describe('new-city', () => {
     const text = output.join('\n');
     expect(text).toContain('Buildings   5 (1 slivers dropped)');
     expect(text).toContain('on Main Street, facing 90° (E)');
-    expect(text).toContain('?city=testville');
+    // The dev server's real port (vite.config.ts), not Vite's usual 5173.
+    expect(text).toContain('http://127.0.0.1:5188/?city=testville');
+    expect(text).toContain('npm run check-city -- testville');
   });
 
   it('keeps an edited city.json unless --force', async () => {

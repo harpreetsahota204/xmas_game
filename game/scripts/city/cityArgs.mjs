@@ -39,6 +39,25 @@ export const SIZE_LIMITS = {
 /** Winnipeg's built map, the yardstick for the post-build size notice. */
 export const WINNIPEG_REFERENCE = { mapBytes: 500_464, buildings: 2604, areaKm2: 5.26 };
 
+/**
+ * The port `npm run dev` serves on (vite.config.ts `server.port`; a test
+ * keeps the two equal). Printed in the next steps, so it must be the real one.
+ */
+export const DEV_SERVER_PORT = 5188;
+
+/**
+ * Whether a built map is heavy enough to warn about: over twice Winnipeg's
+ * map.json bytes or building count. Shared by new-city's summary and
+ * check-city's size check, so both draw the line in the same place.
+ *
+ * @param {number} mapBytes - Size of map.json in bytes.
+ * @param {number} buildings - Number of buildings in it.
+ * @returns {boolean} True when the map will load noticeably slower than Winnipeg's.
+ */
+export function isHeavyMap(mapBytes, buildings) {
+  return mapBytes > 2 * WINNIPEG_REFERENCE.mapBytes || buildings > 2 * WINNIPEG_REFERENCE.buildings;
+}
+
 /** Folder-name rule from CityPack.slug: lowercase letters, digits, single hyphens. */
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Display text stays short so it fits the HUD and the gallery cards. */
