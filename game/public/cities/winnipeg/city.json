@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "slug": "winnipeg",
+  "name": "Winnipeg",
+  "region": "Manitoba, Canada",
+  "map": "map.json",
+  "spawn": {"lat": 49.89935914601049, "lon": -97.13843836278318, "heading": 28.481731995953222},
+  "sky": {"aurora": true},
+  "landmarks": [
+    {
+      "name": "Canadian Museum for Human Rights",
+      "model": "winnipeg/cmhr",
+      "lat": 49.890613,
+      "lon": -97.131017,
+      "heading": 180,
+      "replaces": [{"x": 0, "z": 0, "halfX": 68, "halfZ": 62}]
+    },
+    {
+      "name": "Esplanade Riel",
+      "model": "winnipeg/esplanade-riel",
+      "lat": 49.890689,
+      "lon": -97.127131,
+      "heading": 180,
+      "replaces": [{"x": -0.5, "z": 13, "halfX": 18, "halfZ": 12}]
+    },
+    {
+      "name": "Union Bank Tower",
+      "model": "winnipeg/union-bank-tower",
+      "lat": 49.898874,
+      "lon": -97.139576,
+      "heading": 114.89920052476891,
+      "replaces": [{"x": 0, "z": 0, "halfX": 10, "halfZ": 18.8}]
+    },
+    {
+      "name": "J. H. Ashdown Warehouse",
+      "model": "winnipeg/ashdown-warehouse",
+      "lat": 49.898011,
+      "lon": -97.137185,
+      "heading": 199.1954676000529,
+      "replaces": [{"x": 0, "z": 0, "halfX": 39.1, "halfZ": 20.7}]
+    },
+    {
+      "name": "Pantages Playhouse Theatre",
+      "model": "winnipeg/pantages-playhouse",
+      "lat": 49.898841,
+      "lon": -97.138132,
+      "heading": 27.00065470344407,
+      "replaces": [{"x": 0, "z": 0, "halfX": 29.5, "halfZ": 31.5}]
+    },
+    {
+      "name": "Richardson Building",
+      "model": "winnipeg/richardson-building",
+      "lat": 49.895978,
+      "lon": -97.137889,
+      "heading": 201.0457408127127,
+      "replaces": [{"x": 0, "z": 0, "halfX": 21.2, "halfZ": 21.6}]
+    },
+    {
+      "name": "Bank of Montreal (335 Main)",
+      "model": "winnipeg/bank-of-montreal",
+      "lat": 49.89515,
+      "lon": -97.137632,
+      "heading": 296.565051177078,
+      "replaces": [{"x": 0, "z": 0, "halfX": 13.6, "halfZ": 25.8}]
+    },
+    {
+      "name": "Winnipeg Union Station",
+      "model": "winnipeg/union-station",
+      "lat": 49.888954,
+      "lon": -97.134282,
+      "heading": 250.42327443475602,
+      "replaces": [{"x": 0, "z": 0.5, "halfX": 56, "halfZ": 23.5}]
+    },
+    {
+      "name": "Winnipeg Electric Railway Chambers",
+      "model": "winnipeg/electric-railway-chambers",
+      "lat": 49.895639,
+      "lon": -97.140308,
+      "heading": 206.69322944090152,
+      "replaces": [{"x": 0, "z": 0, "halfX": 13.4, "halfZ": 16.4}]
+    },
+    {
+      "name": "Confederation Building (457 Main)",
+      "model": "winnipeg/confederation-building",
+      "lat": 49.898539,
+      "lon": -97.13864,
+      "heading": 275.1633068143735,
+      "replaces": [{"x": 0, "z": 0, "halfX": 14.2, "halfZ": 19.2}]
+    },
+    {
+      "name": "Hotel Fort Garry",
+      "model": "winnipeg/hotel-fort-garry",
+      "lat": 49.887955,
+      "lon": -97.136739,
+      "heading": 341.0397489165845,
+      "replaces": [{"x": 0, "z": 0, "halfX": 29.4, "halfZ": 24.5}]
+    },
+    {
+      "name": "Manitoba Legislative Building",
+      "model": "winnipeg/manitoba-legislature",
+      "lat": 49.884465,
+      "lon": -97.146849,
+      "heading": 340.67751762094406,
+      "replaces": [{"x": 0, "z": 0, "halfX": 53, "halfZ": 64}]
+    },
+    {
+      "name": "The Forks Market",
+      "model": "winnipeg/forks-market",
+      "lat": 49.887068,
+      "lon": -97.131486,
+      "heading": 116.28331291382021,
+      "replaces": [
+        {"x": 0, "z": 0, "halfX": 45.2, "halfZ": 39.8},
+        {"x": 5.45, "z": 41.25, "halfX": 4.6, "halfZ": 4.6},
+        {"x": 1.8, "z": 48, "halfX": 8.8, "halfZ": 8.6},
+        {"x": 18.25, "z": 69.5, "halfX": 13.6, "halfZ": 13.6}
+      ]
+    },
+    {
+      "name": "Johnston Terminal",
+      "model": "winnipeg/johnston-terminal",
+      "lat": 49.887183,
+      "lon": -97.129837,
+      "heading": 51.411744352500506,
+      "replaces": [{"x": 0, "z": 0, "halfX": 41.2, "halfZ": 20}]
+    },
+    {
+      "name": "Saint-Boniface Cathedral",
+      "model": "winnipeg/st-boniface-cathedral",
+      "lat": 49.889343,
+      "lon": -97.121677,
+      "heading": 265.81229548771654,
+      "replaces": [{"x": 0, "z": 0, "halfX": 25, "halfZ": 46.2}]
+    }
+  ],
+  "setPieces": [
+    {"kind": "christmas-market", "lat": 49.89941885290393, "lon": -97.13806186074434},
+    {"kind": "rink", "lat": 49.88821024063687, "lon": -97.12825886321465, "heading": 194.61042377583598},
+    {
+      "kind": "santa-stable",
+      "lat": 49.888005541731516,
+      "lon": -97.12857439168256,
+      "heading": 223.98715836250707
+    },
+    {"kind": "ice-fishing", "lat": 49.88594861588565, "lon": -97.12839830841423}
+  ],
+  "neonSigns": {"auto": {"text": "HUMBUG"}},
+  "shopChains": [
+    {
+      "name": "ACADEMY OPTICAL",
+      "tagline": "EYES EXAMINED  ·  GLASSES FITTED",
+      "motif": "spectacles",
+      "auto": {"count": 12, "minSpacing": 200}
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 /**
  * Map data types and loader for the processed OpenStreetMap slice.
  *
- * This module is the only place that knows the on-disk schema of
- * `game/public/data/map.json`, which is produced offline by
- * `map/build_game_map.py` (see TECH.md, "Map pipeline"). Everything downstream
+ * This module is the only place that knows the on-disk schema of a city
+ * pack's `map.json` (`game/public/cities/<slug>/map.json`, loaded by
+ * city/loadCity.ts), which is produced offline by the map pipeline (see
+ * TECH.md, "Map pipeline"). Everything downstream
  * of the loader works with these typed records in local metre coordinates:
  * +x is east, +z is south (north is -z), and the origin sits at the centre of
  * the extracted bounding box.

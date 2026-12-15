@@ -1,14 +1,12 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { loadPackFromDisk } from '../city/testing';
 import { facadeLayout } from './BuildingLightsPlan';
-import { landmarkSuppressedBuildings } from './Landmarks';
-import type { GameMap } from './MapData';
 import { ringDistance } from './MapSpatial';
 import { bayPaneSpans, imHash, hasStorefront, pickWindowId, planShopWindows, SHOP_LIT_RATIO } from './ShopWindowsPlan';
 import { buildingSeed, buildingSeed2, buildingStyle } from './WorldBuilder';
 
-const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
-const skip = landmarkSuppressedBuildings(map);
+const { map, layout } = loadPackFromDisk('winnipeg');
+const skip = layout.suppressed;
 const panes = planShopWindows(map, { skip });
 
 describe('bayPaneSpans', () => {

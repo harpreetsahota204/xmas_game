@@ -5,7 +5,7 @@ import type { GameMap } from './MapData';
 import { DEFAULT_DELIVERY_ROUTE_TUNING, DeliveryRoute } from './DeliveryRoute';
 import { findHouseSites } from './HouseSites';
 
-const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
+const map = JSON.parse(readFileSync(new URL('../../public/cities/winnipeg/map.json', import.meta.url), 'utf8')) as GameMap;
 
 describe('DeliveryRoute on the real Winnipeg map', () => {
   const route = new DeliveryRoute(map, 7);

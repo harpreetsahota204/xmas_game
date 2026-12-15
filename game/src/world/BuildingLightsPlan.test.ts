@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { loadPackFromDisk } from '../city/testing';
 import { FacadeStyle } from '../render/ToonMaterials';
 import {
   facadeHash,
@@ -13,11 +13,9 @@ import {
   strandPoint,
   type LightStrand,
 } from './BuildingLightsPlan';
-import { landmarkSuppressedBuildings } from './Landmarks';
-import type { GameMap } from './MapData';
 import { pointInPolygon, PolygonIndex } from './MapSpatial';
 
-const map = JSON.parse(readFileSync('public/data/map.json', 'utf8')) as GameMap;
+const { map, layout } = loadPackFromDisk('winnipeg');
 
 /** Wall quads of an extruded footprint, as WorldBuilder builds them: [ax, az, bx, bz] per quad. */
 function extrudedWallQuads(footprint: [number, number][]): number[][] {
@@ -134,7 +132,7 @@ describe('strand sampling', () => {
 });
 
 describe('planBuildingLights', () => {
-  const skip = landmarkSuppressedBuildings(map);
+  const skip = layout.suppressed;
   const plan = planBuildingLights(map, { skip });
 
   it('decorates a share of the city, not every building', () => {

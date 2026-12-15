@@ -3,12 +3,13 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createFacadeMaterial, FacadeStyle } from '../render/ToonMaterials';
 import { buildFacadeDressing, type DressedBuilding } from './FacadeDressing';
 import { buildGroundDressing, type GroundDressing } from './GroundDressing';
-import { buildLandmarks, landmarkSuppressedBuildings, type Landmarks } from './Landmarks';
+import type { CityLayout } from '../city/CityLayout';
+import { buildLandmarks, type Landmarks } from './Landmarks';
 import { findHouseSites, type HouseModelFrame, type HouseSite } from './HouseSites';
 import type { AreaRecord, BuildingRecord, GameMap, RoadSegment } from './MapData';
 
 /**
- * Builds the playable Winnipeg world from the processed OSM slice.
+ * Builds the playable world from the city pack's processed OSM slice.
  *
  * Input is the typed {@link GameMap} document (local metres: +x east, +z
  * south). Output is a single scene subtree — gradient night sky, the
@@ -120,7 +121,7 @@ export interface WorldBuild {
   rampLights: THREE.InstancedMesh;
   /** Ground, roads, sidewalks and snowbanks; call `update(position)` each frame to cull far bank chunks. */
   groundDressing: GroundDressing;
-  /** Hand-built Winnipeg landmarks: the Game adds their box colliders and ink exclusions. */
+  /** The pack's code-built landmarks: the Game adds their box colliders and ink exclusions. */
   landmarks: Landmarks;
   /**
    * Small OSM houses replaced by instanced cottages (see HouseSites.ts):
@@ -168,27 +169,30 @@ const RAMP_PLANK_LENGTH = 8;
 const RAMP_PLANK_WIDTH = 5;
 
 /**
- * Builds the whole static world from the map document.
+ * Builds the whole static world from the city's layout.
  *
- * @param map - The processed OSM slice (see `map/build_game_map.py`).
+ * @param city - The pack laid out on its map (CityLayout.ts): the map, the
+ *   code-built landmarks and the buildings they replace, the home keep-outs
+ *   and the sky.
  * @param houseFrame - Footprint of the cottage model that replaces small
  *   houses (from the loaded prop kit); omit to extrude every building.
  * @param options.viewScale - Detail scale for the ground dressing and landmarks (mobile passes < 1).
  * @returns The world group plus the runtime handles listed on {@link WorldBuild}.
  */
-export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: { viewScale?: number } = {}): WorldBuild {
+export function buildWorld(city: CityLayout, houseFrame?: HouseModelFrame, options: { viewScale?: number } = {}): WorldBuild {
+  const { map } = city;
   const viewScale = options.viewScale ?? 1;
   const group = new THREE.Group();
-  const sky = createSkyDome();
+  const sky = createSkyDome(city.aurora);
   group.add(sky);
   // Snow ground, rutted roads, sidewalks and snowbanks (one cel-shaded system).
   const groundDressing = buildGroundDressing(map, { viewScale });
   group.add(groundDressing.group);
-  const houseSites = houseFrame ? findHouseSites(map, houseFrame) : [];
+  const houseSites = houseFrame ? findHouseSites(map, houseFrame, { keepOut: city.homeKeepOuts }) : [];
   // Hand-built landmarks replace their generic OSM extrusions (and so drop out of the building collider too).
-  const landmarks = buildLandmarks(map, { viewScale });
+  const landmarks = buildLandmarks(city.landmarks, { viewScale });
   group.add(landmarks.group);
-  const replaced = landmarkSuppressedBuildings(map);
+  const replaced = new Set(city.suppressed);
   for (const site of houseSites) replaced.add(site.buildingIndex);
   const { mesh: buildings, dressed } = createBuildingsMesh(map.buildings, replaced);
   group.add(buildings);
@@ -206,8 +210,11 @@ export function buildWorld(map: GameMap, houseFrame?: HouseModelFrame, options: 
   return { group, moonLight: lights.moon, sky, buildingGeometry: buildings.geometry, ramps: pads, rampLights, houseSites, groundDressing, landmarks };
 }
 
-/** Creates the gradient night-sky dome (unlit shader, ignores fog). */
-function createSkyDome(): THREE.Mesh {
+/**
+ * Creates the gradient night-sky dome (unlit shader, ignores fog). The
+ * aurora is compiled in only when the pack keeps it (`sky.aurora`).
+ */
+function createSkyDome(aurora: boolean): THREE.Mesh {
   const uniforms = {
     top: { value: new THREE.Color(SKY_TOP_COLOR) },
     bottom: { value: new THREE.Color(SKY_BOTTOM_COLOR) },
@@ -216,6 +223,7 @@ function createSkyDome(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    defines: aurora ? { AURORA: '' } : {},
     uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vWorld;
@@ -265,6 +273,7 @@ function createSkyDome(): THREE.Mesh {
         vec2 inCell = fract(starUv) - 0.5;
         color += vec3(1.0, 0.97, 0.88) * starMask * smoothstep(0.32, 0.0, length(inCell)) * 1.4;
 
+        #ifdef AURORA
         // ---- Aurora borealis over the NORTHERN horizon (-z), as Winnipeg sees it.
         // One continuous ribbon whose lower edge snakes across the sky in
         // S-folds. Like the real thing: the lower edge is the sharp, brightest
@@ -313,6 +322,7 @@ function createSkyDome(): THREE.Mesh {
         vec3 auroraColor = mix(vec3(0.08, 0.78, 0.36), vec3(0.04, 0.5, 0.46), smoothstep(0.15, 0.55, h));
         auroraColor = mix(auroraColor, vec3(0.42, 0.12, 0.48), smoothstep(0.5, 0.95, h));
         color += auroraColor * level * 0.4;
+        #endif
 
         gl_FragColor = vec4(color, 1.0);
         // Uniform colours are linear (three's colour management); without

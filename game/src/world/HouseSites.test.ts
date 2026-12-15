@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { loadPackFromDisk } from '../city/testing';
 import { findHouseSites, orientedBox, type HouseModelFrame } from './HouseSites';
 import type { GameMap } from './MapData';
 
@@ -90,12 +90,19 @@ describe('findHouseSites', () => {
 });
 
 describe('findHouseSites on the real Winnipeg map', () => {
-  const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
-  const sites = findHouseSites(map, FRAME);
+  const { map, layout } = loadPackFromDisk('winnipeg');
+  const sites = findHouseSites(map, FRAME, { keepOut: layout.homeKeepOuts });
 
   it('converts hundreds of houses, deterministically', () => {
     expect(sites.length).toBeGreaterThan(400);
-    expect(findHouseSites(map, FRAME)).toEqual(sites);
+    expect(findHouseSites(map, FRAME, { keepOut: layout.homeKeepOuts })).toEqual(sites);
+  });
+
+  it('keeps new infill homes out of the set pieces and landmark grounds', () => {
+    for (const site of sites) {
+      if (site.buildingIndex >= 0) continue;
+      for (const [x, z, radius] of layout.homeKeepOuts) expect(Math.hypot(site.x - x, site.z - z)).toBeGreaterThanOrEqual(radius);
+    }
   });
 
   it('keeps every cottage house-sized', () => {

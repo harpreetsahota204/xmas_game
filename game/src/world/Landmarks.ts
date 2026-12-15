@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+import type { PlacedLandmark } from '../city/CityLayout';
+import { codeLandmark, type CodeLandmark } from '../city/ModelRegistry';
 import { getToonGradient } from '../render/ToonMaterials';
-import type { GameMap, MapMeta } from './MapData';
-import { pointInPolygon, polygonCentroid } from './MapSpatial';
 
 /**
- * Hand-authored, procedural cartoon versions of downtown Winnipeg's landmarks,
- * placed at their real OpenStreetMap positions:
+ * The landmark kit (procedural cartoon buildings sharing one material) and
+ * the hand-built Winnipeg landmark library drawn with it. Which landmarks
+ * stand where is city-pack data (`landmarks` in city.json, resolved by
+ * city/CityLayout.ts); the Winnipeg pack places these at their real
+ * OpenStreetMap lots, and any pack may reuse them anywhere as
+ * `winnipeg/<id>` (registered by cities/winnipeg/index.ts):
  *
  * - Canadian Museum for Human Rights (The Forks): Tyndall-stone "root" walls,
  *   the swooping glass "cloud" and the glowing Tower of Hope.
@@ -38,14 +42,16 @@ import { pointInPolygon, polygonCentroid } from './MapSpatial';
  * vertex colours, marquee chase in the shader) and ONE for every sign. The
  * meshes are in world space (identity transforms).
  *
- * Integration: WorldBuilder leaves out the generic OSM extrusions returned by
- * {@link landmarkSuppressedBuildings}; the Game adds `group`, registers
- * `colliders` with `PhysicsWorld.addStaticBoxes`, and excludes `inkExcluded`
- * from ink outlines.
+ * Integration: WorldBuilder leaves out the generic OSM extrusions the layout
+ * marks as replaced (`CityLayout.suppressed`); the Game adds `group`,
+ * registers `colliders` with `PhysicsWorld.addStaticBoxes`, and excludes
+ * `inkExcluded` from ink outlines.
  *
  * Coordinates: local metres, +x east, +z south, y up (see MapData.ts). Model
  * frames follow HouseSites/StaticBox: yaw rotates model +Z (the landmark's
- * front) to world direction (sin yaw, cos yaw).
+ * front) to world direction (sin yaw, cos yaw). Every builder draws in its
+ * own model frame, so a landmark stands correctly at any position, heading
+ * and scale.
  */
 
 // =============================================================================
@@ -72,7 +78,7 @@ export interface LandmarkCollider {
   readonly yaw: number;
 }
 
-/** Identifier of one landmark. */
+/** Identifier of one landmark in the Winnipeg library (placed as `winnipeg/<id>`). */
 export type LandmarkId =
   | 'cmhr'
   | 'esplanade-riel'
@@ -90,23 +96,6 @@ export type LandmarkId =
   | 'johnston-terminal'
   | 'st-boniface-cathedral';
 
-/** Where one landmark landed on the map. */
-export interface LandmarkPlacement {
-  id: LandmarkId;
-  name: string;
-  /** OSM way the landmark replaces / sits on. */
-  osmWayId: number;
-  /** Model origin in local metres. */
-  x: number;
-  z: number;
-  /** Model yaw (rad), see module doc. */
-  yaw: number;
-  /** True when the origin lies inside the map's bounding box (only these are built). */
-  insideBounds: boolean;
-  /** Indices into `map.buildings` replaced by this landmark. */
-  suppressed: number[];
-}
-
 /** Everything {@link buildLandmarks} hands back. */
 export interface Landmarks {
   /** Root group (world-space meshes, identity transforms). */
@@ -115,280 +104,24 @@ export interface Landmarks {
   colliders: LandmarkCollider[];
   /** Unlit glow meshes (bulbs, signs) that should take no ink outline. */
   inkExcluded: THREE.Object3D[];
-  /** Placement report, one entry per landmark (built or not). */
-  placements: LandmarkPlacement[];
-  /** Build statistics for diagnostics / budgets. */
-  stats: { triangles: number; drawCalls: number; bulbs: number; perLandmark: Partial<Record<LandmarkId, number>> };
+  /** The code-built placements that were drawn, in pack order. */
+  placements: PlacedLandmark[];
+  /** Build statistics for diagnostics / budgets (`perLandmark` is keyed by model ref). */
+  stats: { triangles: number; drawCalls: number; bulbs: number; perLandmark: Record<string, number> };
   /** Frees every geometry, material and texture this module created. */
   dispose(): void;
 }
 
-// =============================================================================
-// Sites: real positions, frames and the OSM buildings each landmark replaces
-// =============================================================================
-
-/** Equirectangular scale used by map/build_game_map.py (metres per degree). */
-const METERS_PER_DEG_LAT = 110540;
-const METERS_PER_DEG_LON = 111320;
-
 /**
- * Projects WGS84 lat/lon to the map's local metres exactly like the offline
- * map pipeline (equirectangular around the map origin, x east, z south).
- *
- * @param meta - Map meta block (origin).
- * @param lat - Latitude in degrees.
- * @param lon - Longitude in degrees.
- * @returns `[x, z]` in metres.
+ * Esplanade Riel deck ends in the bridge's model frame (m; origin mid-span at
+ * the pylon, as authored: +x east and +z south when the bridge faces south,
+ * i.e. heading 180). Measured from the real ends of OSM way 33066632
+ * (49.890384 N 97.128422 W and 49.890994 N 97.125839 W) against the mid-span
+ * (49.890689 N 97.127131 W), so the bridge keeps its real 190 m span and
+ * skew wherever a pack stands it.
  */
-export function projectLatLon(meta: Pick<MapMeta, 'originLat' | 'originLon'>, lat: number, lon: number): [number, number] {
-  const metresPerDegLon = METERS_PER_DEG_LON * Math.cos((meta.originLat * Math.PI) / 180);
-  return [(lon - meta.originLon) * metresPerDegLon, -(lat - meta.originLat) * METERS_PER_DEG_LAT];
-}
-
-/** A rectangle in a landmark's model frame (centre + half extents). */
-interface ClaimBox {
-  x: number;
-  z: number;
-  halfX: number;
-  halfZ: number;
-}
-
-/** Static description of one landmark site. */
-interface SiteSpec {
-  id: LandmarkId;
-  name: string;
-  osmWayId: number;
-  /** Model origin (lat/lon of the OSM footprint's oriented-box centre). */
-  lat: number;
-  lon: number;
-  /** Model +Z (front) direction, as yaw (rad). */
-  yaw: number;
-  /**
-   * Model-frame rectangles: a map building whose centroid falls inside any of
-   * them is replaced by the landmark (WorldBuilder leaves it out).
-   */
-  claims: ClaimBox[];
-}
-
-/** Yaw that turns model +Z toward world direction (fx, fz). */
-function yawToward(fx: number, fz: number): number {
-  return Math.atan2(fx, fz);
-}
-
-/**
- * The landmark sites. Origins/axes are the minimum-area oriented boxes of the
- * named OSM footprints (ways listed per site, from the Overpass slice in
- * map/data), so the models sit exactly on the real lots.
- */
-const SITES: readonly SiteSpec[] = [
-  {
-    id: 'cmhr',
-    name: 'Canadian Museum for Human Rights',
-    osmWayId: 131229325,
-    lat: 49.890613,
-    lon: -97.131017,
-    yaw: 0, // authored world-aligned around the footprint
-    claims: [{ x: 0, z: 0, halfX: 68, halfZ: 62 }],
-  },
-  {
-    id: 'esplanade-riel',
-    name: 'Esplanade Riel',
-    osmWayId: 33066632,
-    // Mid-span (the pylon / pod); the deck runs between its two real ends.
-    lat: 49.890689,
-    lon: -97.127131,
-    yaw: 0,
-    // The pod (OSM way 59986837, "50 Provencher", cone roof) is drawn here.
-    claims: [{ x: -0.5, z: 13, halfX: 18, halfZ: 12 }],
-  },
-  {
-    id: 'union-bank-tower',
-    name: 'Union Bank Tower',
-    osmWayId: 102902554,
-    lat: 49.898874,
-    lon: -97.139576,
-    yaw: yawToward(0.907, 0.421), // short end toward Main Street
-    claims: [{ x: 0, z: 0, halfX: 10, halfZ: 18.8 }], // not the 3-storey annex next door
-  },
-  {
-    id: 'ashdown-warehouse',
-    name: 'J. H. Ashdown Warehouse',
-    osmWayId: 102913051,
-    lat: 49.898011,
-    lon: -97.137185,
-    yaw: yawToward(-0.329, 0.945), // front on Bannatyne Avenue
-    claims: [{ x: 0, z: 0, halfX: 39.1, halfZ: 20.7 }],
-  },
-  {
-    id: 'pantages-playhouse',
-    name: 'Pantages Playhouse Theatre',
-    osmWayId: 33297401,
-    lat: 49.898841,
-    lon: -97.138132,
-    yaw: yawToward(0.454, -0.891), // front on Market Avenue
-    claims: [{ x: 0, z: 0, halfX: 29.5, halfZ: 31.5 }],
-  },
-  {
-    id: 'richardson-building',
-    name: 'Richardson Building',
-    osmWayId: 28072420,
-    lat: 49.895978,
-    lon: -97.137889,
-    yaw: yawToward(-0.359, 0.933), // toward the Portage & Main crossing
-    claims: [{ x: 0, z: 0, halfX: 21.2, halfZ: 21.6 }],
-  },
-  {
-    id: 'bank-of-montreal',
-    name: 'Bank of Montreal (335 Main)',
-    osmWayId: 102589138,
-    lat: 49.89515,
-    lon: -97.137632,
-    yaw: yawToward(-0.894, -0.447), // portico toward Main Street / the crossing
-    claims: [{ x: 0, z: 0, halfX: 13.6, halfZ: 25.8 }],
-  },
-  {
-    id: 'union-station',
-    name: 'Winnipeg Union Station',
-    osmWayId: 103601129,
-    lat: 49.888954,
-    lon: -97.134282,
-    yaw: yawToward(-0.942, 0.335), // front on Main Street
-    // Head house plus the small canopies/shelters along its front.
-    claims: [{ x: 0, z: 0.5, halfX: 56, halfZ: 23.5 }],
-  },
-  {
-    id: 'electric-railway-chambers',
-    name: 'Winnipeg Electric Railway Chambers',
-    osmWayId: 102589134,
-    lat: 49.895639,
-    lon: -97.140308,
-    yaw: yawToward(-0.449, 0.893), // front on Notre Dame Avenue, Albert Street on its west (-X) side
-    claims: [{ x: 0, z: 0, halfX: 13.4, halfZ: 16.4 }],
-  },
-  {
-    id: 'confederation-building',
-    name: 'Confederation Building (457 Main)',
-    osmWayId: 102913009,
-    lat: 49.898539,
-    lon: -97.13864,
-    yaw: yawToward(-0.996, -0.09), // curved front on Main Street
-    claims: [{ x: 0, z: 0, halfX: 14.2, halfZ: 19.2 }],
-  },
-  {
-    id: 'hotel-fort-garry',
-    name: 'Hotel Fort Garry',
-    osmWayId: 32530241,
-    lat: 49.887955,
-    lon: -97.136739,
-    yaw: yawToward(-0.325, -0.946), // front on Broadway
-    claims: [{ x: 0, z: 0, halfX: 29.4, halfZ: 24.5 }],
-  },
-  {
-    id: 'manitoba-legislature',
-    name: 'Manitoba Legislative Building',
-    osmWayId: 26378283,
-    lat: 49.884465,
-    lon: -97.146849,
-    yaw: yawToward(-0.331, -0.944), // portico north toward Broadway / Memorial Boulevard
-    claims: [{ x: 0, z: 0, halfX: 53, halfZ: 64 }],
-  },
-  {
-    id: 'forks-market',
-    name: 'The Forks Market',
-    osmWayId: 27073048,
-    lat: 49.887068,
-    lon: -97.131486,
-    yaw: yawToward(0.897, 0.443), // front range toward the plaza and the Johnston Terminal
-    // The market, then its lookout tower, glass pavilion and The Canopy on the plaza.
-    claims: [
-      { x: 0, z: 0, halfX: 45.2, halfZ: 39.8 },
-      { x: 5.45, z: 41.25, halfX: 4.6, halfZ: 4.6 },
-      { x: 1.8, z: 48, halfX: 8.8, halfZ: 8.6 },
-      { x: 18.25, z: 69.5, halfX: 13.6, halfZ: 13.6 },
-    ],
-  },
-  {
-    id: 'johnston-terminal',
-    name: 'Johnston Terminal',
-    osmWayId: 96899285,
-    lat: 49.887183,
-    lon: -97.129837,
-    yaw: yawToward(0.782, -0.624), // stair towers toward Forks Market Road
-    claims: [{ x: 0, z: 0, halfX: 41.2, halfZ: 20 }],
-  },
-  {
-    id: 'st-boniface-cathedral',
-    name: 'Saint-Boniface Cathedral',
-    osmWayId: 98266108,
-    lat: 49.889343,
-    lon: -97.121677,
-    yaw: yawToward(-0.997, 0.073), // the 1906 façade looks west across the Red River
-    claims: [{ x: 0, z: 0, halfX: 25, halfZ: 46.2 }],
-  },
-];
-
-/** Real ends of the Esplanade Riel deck (OSM way 33066632). */
-const ESPLANADE_WEST = { lat: 49.890384, lon: -97.128422 };
-const ESPLANADE_EAST = { lat: 49.890994, lon: -97.125839 };
-
-/** Resolves one site against the map: origin, bounds check, replaced buildings. */
-function placeSite(map: GameMap, site: SiteSpec): LandmarkPlacement {
-  const { meta } = map;
-  const [x, z] = projectLatLon(meta, site.lat, site.lon);
-  const insideBounds =
-    site.lat > meta.south && site.lat < meta.north && site.lon > meta.west && site.lon < meta.east;
-  const suppressed: number[] = [];
-  if (insideBounds) {
-    const cos = Math.cos(site.yaw);
-    const sin = Math.sin(site.yaw);
-    map.buildings.forEach((building, index) => {
-      const [cx, cz] = polygonCentroid(building.footprint);
-      // World → model frame: inverse of the yaw rotation.
-      const dx = cx - x;
-      const dz = cz - z;
-      const lx = dx * cos - dz * sin;
-      const lz = dx * sin + dz * cos;
-      for (const claim of site.claims) {
-        if (Math.abs(lx - claim.x) <= claim.halfX && Math.abs(lz - claim.z) <= claim.halfZ) {
-          // Guard against a big neighbour whose centroid happens to sit in
-          // the claim but whose bulk is elsewhere: the claim centre must be
-          // inside its footprint or its centroid well inside the claim.
-          const claimX = x + claim.x * cos + claim.z * sin;
-          const claimZ = z - claim.x * sin + claim.z * cos;
-          const inner =
-            Math.abs(lx - claim.x) <= claim.halfX * 0.98 && Math.abs(lz - claim.z) <= claim.halfZ * 0.98;
-          if (inner || pointInPolygon(claimX, claimZ, building.footprint)) suppressed.push(index);
-          break;
-        }
-      }
-    });
-  }
-  return { id: site.id, name: site.name, osmWayId: site.osmWayId, x, z, yaw: site.yaw, insideBounds, suppressed };
-}
-
-/**
- * Resolves every landmark site against the map (pure; no THREE objects).
- *
- * @param map - The processed OSM slice.
- * @returns One placement per landmark, in a fixed order.
- */
-export function landmarkPlacements(map: GameMap): LandmarkPlacement[] {
-  return SITES.map((site) => placeSite(map, site));
-}
-
-/**
- * Indices into `map.buildings` whose generic extrusions the landmarks
- * replace. WorldBuilder must leave these out of the merged building mesh
- * (and therefore out of the building trimesh collider).
- *
- * @param map - The processed OSM slice.
- * @returns The set of replaced building indices.
- */
-export function landmarkSuppressedBuildings(map: GameMap): Set<number> {
-  const set = new Set<number>();
-  for (const placement of landmarkPlacements(map)) for (const index of placement.suppressed) set.add(index);
-  return set;
-}
+const ESPLANADE_WEST: readonly [number, number] = [-92.58117195771018, 33.71470000049089];
+const ESPLANADE_EAST: readonly [number, number] = [92.65288471761716, -33.71469999970543];
 
 // =============================================================================
 // Palette and surface styles
@@ -1113,7 +846,13 @@ class SignBuilder {
   }
 }
 
-/** Everything a landmark builder draws into. */
+/**
+ * Everything a landmark builder draws into (exported as {@link LandmarkKit}
+ * for Tier 3 city modules): `geo` for the cel-shaded body (choose a surface
+ * with `use`, then add boxes, prisms and the like), `fine` for thin parts
+ * drawn without ink, `bulbs` for festive lights, `signs` for lettered boards,
+ * `xf` to nest part transforms, and `collider` boxes for the physics world.
+ */
 interface Kit {
   geo: GeoBuilder;
   /** Thin parts (stay cables) drawn without ink outlines, which would swallow them. */
@@ -1838,13 +1577,12 @@ function buildCmhr(kit: Kit): void {
 }
 
 /** Esplanade Riel: leaning white pylon, fan of lit stay cables, cone-roofed pod. */
-function buildEsplanadeRiel(kit: Kit, west: [number, number], east: [number, number]): void {
+function buildEsplanadeRiel(kit: Kit): void {
   const { geo, bulbs } = kit;
   const high = kit.high;
-  // Model frame here is world-aligned around the mid-span origin; work in
-  // world-relative coordinates via the deck axis.
-  const [wx, wz] = west;
-  const [ex, ez] = east;
+  // Work along the deck axis between the two real ends (see ESPLANADE_WEST).
+  const [wx, wz] = ESPLANADE_WEST;
+  const [ex, ez] = ESPLANADE_EAST;
   const length = Math.hypot(ex - wx, ez - wz);
   const dx = (ex - wx) / length;
   const dz = (ez - wz) / length;
@@ -2959,17 +2697,53 @@ function createSignTexture(): THREE.CanvasTexture | null {
 /** Detail threshold: below this viewScale the low-detail kit is built. */
 const HIGH_DETAIL_MIN_VIEW_SCALE = 0.75;
 
+/** A landmark kit, as Tier 3 builders receive it (see the Kit interface). */
+export type LandmarkKit = Kit;
+
 /**
- * Builds every landmark whose site lies inside the map.
+ * The Winnipeg landmark library, registered as `winnipeg/<id>` by
+ * cities/winnipeg/index.ts. The Hotel Fort Garry and the Legislature bring
+ * their festival grounds with them (their block and the empty lot across
+ * Broadway; the Legislature's whole lawn).
+ */
+export const WINNIPEG_LANDMARKS: Readonly<Record<LandmarkId, CodeLandmark>> = {
+  cmhr: { name: 'Canadian Museum for Human Rights', build: buildCmhr },
+  'esplanade-riel': { name: 'Esplanade Riel', build: buildEsplanadeRiel },
+  'union-bank-tower': { name: 'Union Bank Tower', build: buildUnionBankTower },
+  'ashdown-warehouse': { name: 'J. H. Ashdown Warehouse', build: buildAshdownWarehouse },
+  'pantages-playhouse': { name: 'Pantages Playhouse Theatre', build: buildPantages },
+  'richardson-building': { name: 'Richardson Building', build: buildRichardson },
+  'bank-of-montreal': { name: 'Bank of Montreal (335 Main)', build: buildBankOfMontreal },
+  'union-station': { name: 'Winnipeg Union Station', build: buildUnionStation },
+  'electric-railway-chambers': { name: 'Winnipeg Electric Railway Chambers', build: buildElectricRailwayChambers },
+  'confederation-building': { name: 'Confederation Building (457 Main)', build: buildConfederationBuilding },
+  'hotel-fort-garry': {
+    name: 'Hotel Fort Garry',
+    build: buildHotelFortGarry,
+    festiveGrounds: { radius: 150, core: 36, markets: 2, rinks: 0, homes: 0, fill: 110 },
+  },
+  'manitoba-legislature': {
+    name: 'Manitoba Legislative Building',
+    build: buildManitobaLegislature,
+    festiveGrounds: { radius: 270, core: 78, markets: 3, rinks: 2, homes: 10, fill: 220 },
+  },
+  'forks-market': { name: 'The Forks Market', build: buildForksMarket },
+  'johnston-terminal': { name: 'Johnston Terminal', build: buildJohnstonTerminal },
+  'st-boniface-cathedral': { name: 'Saint-Boniface Cathedral', build: buildStBonifaceCathedral },
+};
+
+/**
+ * Builds the code-built landmarks among `placements` (kit and .glb models are
+ * drawn elsewhere: StreetDressing and PackModels). A reference nothing
+ * registered is skipped (CityLayout already warned about it).
  *
- * @param map - The processed OSM slice.
+ * @param placements - The layout's landmarks (local metres, yaw, scale).
  * @param options - Optional detail scaling (mobile passes viewScale 0.55).
  * @returns The landmark group, colliders, ink exclusions and stats.
  */
-export function buildLandmarks(map: GameMap, options: LandmarkOptions = {}): Landmarks {
+export function buildLandmarks(placements: readonly PlacedLandmark[], options: LandmarkOptions = {}): Landmarks {
   const viewScale = options.viewScale ?? 1;
   const high = viewScale >= HIGH_DETAIL_MIN_VIEW_SCALE;
-  const placements = landmarkPlacements(map);
   const group = new THREE.Group();
   group.name = 'Landmarks';
 
@@ -2979,65 +2753,42 @@ export function buildLandmarks(map: GameMap, options: LandmarkOptions = {}): Lan
   const fine = new GeoBuilder(xf);
   const material = createLandmarkMaterial();
   const colliders: LandmarkCollider[] = [];
-  const perLandmark: Partial<Record<LandmarkId, number>> = {};
+  const perLandmark: Record<string, number> = {};
   const geometries: THREE.BufferGeometry[] = [];
+  const built: PlacedLandmark[] = [];
   let triangles = 0;
 
-  const builders: Record<LandmarkId, (kit: Kit) => void> = {
-    cmhr: buildCmhr,
-    'esplanade-riel': (kit) => {
-      const west = projectLatLon(map.meta, ESPLANADE_WEST.lat, ESPLANADE_WEST.lon);
-      const east = projectLatLon(map.meta, ESPLANADE_EAST.lat, ESPLANADE_EAST.lon);
-      buildEsplanadeRiel(kit, west, east);
-    },
-    'union-bank-tower': buildUnionBankTower,
-    'ashdown-warehouse': buildAshdownWarehouse,
-    'pantages-playhouse': buildPantages,
-    'richardson-building': buildRichardson,
-    'bank-of-montreal': buildBankOfMontreal,
-    'union-station': buildUnionStation,
-    'electric-railway-chambers': buildElectricRailwayChambers,
-    'confederation-building': buildConfederationBuilding,
-    'hotel-fort-garry': buildHotelFortGarry,
-    'manitoba-legislature': buildManitobaLegislature,
-    'forks-market': buildForksMarket,
-    'johnston-terminal': buildJohnstonTerminal,
-    'st-boniface-cathedral': buildStBonifaceCathedral,
-  };
-
   for (const placement of placements) {
-    if (!placement.insideBounds) continue;
-    // The bridge is authored directly in world coordinates (identity root).
-    const worldAuthored = placement.id === 'esplanade-riel';
-    const root = worldAuthored ? new THREE.Matrix4() : placeMatrix(placement.x, 0, placement.z, placement.yaw);
+    const landmark = placement.ref.kind === 'code' ? codeLandmark(placement.ref) : undefined;
+    if (!landmark) continue;
+    built.push(placement);
+    const { scale } = placement;
+    const root = placeMatrix(placement.x, 0, placement.z, placement.yaw);
+    if (scale !== 1) root.multiply(new THREE.Matrix4().makeScale(scale, scale, scale));
     xf.setRoot(root);
     const geo = new GeoBuilder(xf);
     const kit: Kit = { geo, fine, bulbs, signs, xf, high, colliders: [] };
-    builders[placement.id](kit);
+    landmark.build(kit);
     const geometry = geo.build();
     geometries.push(geometry);
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = `Landmark(${placement.id})`;
+    mesh.name = `Landmark(${placement.model})`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
-    perLandmark[placement.id] = geo.triangleCount;
+    perLandmark[placement.model] = (perLandmark[placement.model] ?? 0) + geo.triangleCount;
     triangles += geo.triangleCount;
     // Model-frame colliders → world.
-    if (worldAuthored) {
-      colliders.push(...kit.colliders);
-      continue;
-    }
     const cos = Math.cos(placement.yaw);
     const sin = Math.sin(placement.yaw);
     for (const c of kit.colliders) {
       colliders.push({
-        x: placement.x + c.x * cos + c.z * sin,
-        z: placement.z - c.x * sin + c.z * cos,
-        halfX: c.halfX,
-        halfZ: c.halfZ,
-        height: c.height,
+        x: placement.x + (c.x * cos + c.z * sin) * scale,
+        z: placement.z + (-c.x * sin + c.z * cos) * scale,
+        halfX: c.halfX * scale,
+        halfZ: c.halfZ * scale,
+        height: c.height * scale,
         yaw: c.yaw + placement.yaw,
       });
     }
@@ -3091,7 +2842,7 @@ export function buildLandmarks(map: GameMap, options: LandmarkOptions = {}): Lan
     group,
     colliders,
     inkExcluded,
-    placements,
+    placements: built,
     stats: { triangles: Math.round(triangles), drawCalls, bulbs: bulbs.count, perLandmark },
     dispose(): void {
       for (const geometry of geometries) geometry.dispose();

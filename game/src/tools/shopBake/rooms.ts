@@ -32,7 +32,7 @@ const { C } = P;
  * The shop interiors baked into the shop-window atlas, in atlas order (row
  * by row from the top left): sixteen shops, then the Academy Optical
  * clinic's four rooms (the atlas's fifth row, shown only behind the clinic
- * storefronts; see world/OpticalClinicsPlan.ts). Each recipe dresses the room box
+ * storefronts; see world/ShopChainsPlan.ts). Each recipe dresses the room box
  * (kit.ts `ROOM`) so its trade reads at a glance through a window at chase-
  * cam distance: a hero fixture on the back wall, a signature colour, goods
  * on the side walls, warm pendant lamps and Christmas greenery.
