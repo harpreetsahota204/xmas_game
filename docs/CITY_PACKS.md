@@ -60,7 +60,8 @@ compass degrees (0 = north, 90 = east).
 
 - `npm run new-city -- --slug halifax --name Halifax --region "Nova Scotia, Canada" --center 44.6476,-63.5728`
   (run from `game/`) fetches OpenStreetMap for a square around the centre
-  (`--size`, default 2000 m), builds `map.json`, picks a spawn on the named
+  (`--size`, default 2000 m), builds `map.json` (streets, buildings, parks, and water
+  including lakes and the sea), picks a spawn on the named
   street nearest the centre (or `--spawn <lat,lon>`), writes a starter
   `city.json` if there isn't one, and prints what to do next. `--from-raw`
   builds offline from a saved download. `--help` lists every option, and
