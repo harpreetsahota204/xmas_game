@@ -13,7 +13,8 @@
     "inspect:canvas": "node scripts/inspect-threejs-canvas.mjs",
     "test:unit": "vitest run",
     "new-city": "node scripts/city/new-city.mjs",
-    "check-city": "node scripts/city/check-city.mjs"
+    "check-city": "node scripts/city/check-city.mjs",
+    "shot": "node scripts/city/shot.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
