@@ -6,7 +6,7 @@ import type { GameMap } from '../world/MapData';
 import { DeliveryRoute } from '../world/DeliveryRoute';
 import { Throwables, type ThrowLanding } from './Throwables';
 
-const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
+const map = JSON.parse(readFileSync(new URL('../../public/cities/winnipeg/map.json', import.meta.url), 'utf8')) as GameMap;
 
 /** Steps physics + throwables for `seconds`, collecting landings. */
 function simulate(physics: PhysicsWorld, throwables: Throwables, seconds: number): ThrowLanding[] {

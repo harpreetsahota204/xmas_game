@@ -44,3 +44,12 @@ Screenshot *.png
 
 # Personal style-reference note and image (kept locally, not project content)
 image_9f733148.*
+
+# Raw OpenStreetMap downloads cached by `npm run new-city` (map/data/<slug>/).
+# Several MB each and re-downloadable; the built map.json is what's committed.
+# The original Winnipeg dump in map/data/ itself stays tracked (parity fixture).
+/map/data/*/
+
+# Claude Code agent worktrees and local settings
+.claude/worktrees/
+.claude/settings.local.json

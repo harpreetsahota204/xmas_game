@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GameMap } from '../world/MapData';
-import { projectLatLon } from '../world/Landmarks';
+import { projectLatLon } from '../city/geo';
 
 /**
  * Edge haze: the world ends in fog instead of an empty snowfield.

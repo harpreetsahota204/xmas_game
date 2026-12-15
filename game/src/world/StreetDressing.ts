@@ -7,7 +7,9 @@ import type { GameMap, RoadSegment } from './MapData';
 import { DEFAULT_YETI_OPTIONS, Yeti, type YetiPath, type YetiStroll } from '../entities/Yeti';
 import { BreakableProps, type BreakableKind, type BreakableLayer, type BreakStyle } from './BreakableProps';
 import type { HouseCollider, HouseSite } from './HouseSites';
-import { landmarkPlacements, type LandmarkId } from './Landmarks';
+import type { CityLayout, PlacedLandmark, PlacedSetPiece } from '../city/CityLayout';
+import { headingToYaw } from '../city/geo';
+import { codeLandmark, type FestiveGroundsSpec } from '../city/ModelRegistry';
 import { DEFAULT_YETI_RIDER_OPTIONS, RIDER_BUMP_SPEED_LOSS, YetiRiders, type RiderBump } from './YetiRiders';
 import {
   CellGrid,
@@ -22,18 +24,21 @@ import {
   PolygonIndex,
   RoadSurfaceIndex,
 } from './MapSpatial';
-import type { PropKit, PropModel, PropPart } from './PropKit';
+import type { PropId, PropKit, PropModel, PropPart } from './PropKit';
 
 /**
  * Street dressing: lamp posts, strung lights, snow drifts, park pines,
- * snowmen, mailboxes, the Old Market Square Christmas market (with its
- * nutcracker guards), The Forks rink with Santa's stable corner and ice
- * fishing on the river, the North Pole signpost at spawn, park igloos and
+ * snowmen, mailboxes, the city pack's set pieces (Christmas markets with
+ * their nutcracker guards, rinks, Santa's stable corners, ice fishing on the
+ * river; Winnipeg's are Old Market Square and The Forks) and its kit props,
+ * the North Pole signpost at spawn, park igloos and
  * snowmen, parked snowmobiles and plows, the cottages that stand on small
  * OSM house lots (plus infill homes), extra market clusters and stable
  * corners, wandering park yetis, snowmobile-riding yetis and the mall Santa
  * — placed deterministically from the real OSM map and drawn with
- * instancing (each yeti and the mall Santa is one SkinnedMesh).
+ * instancing (each yeti and the mall Santa is one SkinnedMesh). Set-piece
+ * and prop positions come from the pack (city/CityLayout.ts); everything
+ * else is found on the map.
  *
  * Art target: `docs/art/cartoon-noir-reference.jpg` — a narrow snowy street
  * dense with lamps, coloured bulbs strung across, warm pools of light on the
@@ -65,6 +70,8 @@ import type { PropKit, PropModel, PropPart } from './PropKit';
 // Tuning (real-world reasoning for every number)
 // =============================================================================
 
+/** Yaw of a set piece facing north, the pack's default heading. */
+const NORTH_YAW = headingToYaw(0);
 /** Chunk edge (m): ~a downtown block pair; small enough that off-screen chunks cull. */
 const CHUNK_SIZE = 250;
 /**
@@ -217,15 +224,11 @@ const MAILBOX_CAP = 45;
 const MAILBOX_CORNER_DISTANCE = 10;
 
 /**
- * Old Market Square set piece centre (local m). The map pipeline anchors
- * spawn on Old Market Square at local (-373, -601) (49.8994 N, 97.1382 W);
- * the OSM slice has no square polygon there, so a clearance search on the
- * map (distance to nearest building wall or road edge, 2 m grid) picked the
- * open lot right beside the anchor: (-363, -599) has ≥14 m clear in every
- * direction and sits ~25 m ahead-right of spawn, so the tree is in view as
- * the player sets off.
+ * Christmas market set piece (a pack's `christmas-market`, centred on its
+ * tree): Winnipeg's stands on the open lot beside the Old Market Square
+ * spawn, ~25 m ahead-right of it, so the tree is in view as the player sets
+ * off. With no heading the open side of the stall ring faces spawn.
  */
-const MARKET_CENTRE = new THREE.Vector2(-363, -599);
 /** Centrepiece tree height (m): a 7 m civic tree. */
 const MARKET_TREE_HEIGHT = 7;
 /** Stall ring radius (m) and count: stalls (3.6 m wide) face the tree with walking room. */
@@ -267,19 +270,15 @@ const STAR_POOL_COLOR = 0xffb35c;
 const STAR_POOL_OPACITY = 0.32;
 /** Reserved radius (m) around the market: lamps, drifts, mailboxes and trees keep out. */
 const MARKET_RESERVED_RADIUS = 13;
+/** The market tree's turn (rad): any will do for a round tree; this one shows its best side. */
+const MARKET_TREE_YAW = 0.4;
 
 /**
- * The Forks rink (local m). The Red–Assiniboine confluence is at about
- * (330, 890): the Assiniboine polygon's east tip meets the Forks park (the
- * 283,000 m² park polygon centred at (166, 614), bounded east by the Red).
- * Inside that park, a clearance search (≥15 m from the park edge, nearest to
- * the end of the Forks Market road loop at (330, 700)) found (340, 640): an
- * open lawn 31 m from any building or road, beside the market road so the
- * rink is visible on the drive in.
+ * The pack's `rink` set pieces: Winnipeg's is on The Forks lawn, 31 m from
+ * any building or road beside the Forks Market road so it is visible on the
+ * drive in, its long axis along that road. The rink's heading is the way its
+ * short side faces; with none it lies east–west.
  */
-const RINK_POSITION = new THREE.Vector2(340, 640);
-/** Rink yaw: long axis parallel to the Forks Market road (heading ~15° south of east). */
-const RINK_YAW = -0.255;
 /** Rink scale: source 24 × 12 m → 30 × 15 m, a community-rink size. */
 const RINK_SCALE = 1.25;
 /** Reserved radius (m) around the rink for scatter props. */
@@ -331,17 +330,14 @@ const COTTAGE_NEAR_RADIUS = 45;
 const COTTAGE_MID_COUNT = 30;
 const COTTAGE_MID_RADIUS = 160;
 
-// ---- The Forks: Santa's stable corner + ice fishing on the river -----------
+// ---- Santa's stable corner + ice fishing on the river -----------------------
 
 /**
- * Stable search rings (m from the rink centre): the stable (12 × 6 m) plus
- * its hay bales and display sleigh need a ~10 m clear radius on the Forks
- * lawn, beside the rink but outside its reserved circle.
+ * Clear radius (m) a stable corner needs: the stable (12 × 6 m) plus its hay
+ * bales and display sleigh. A pack's `santa-stable` faces its heading, or the
+ * nearest road when it has none (Winnipeg's stands beside The Forks rink).
  */
-const STABLE_RINGS = [32, 38, 45, 53, 62];
 const STABLE_CLEAR_RADIUS = 10;
-/** The stable faces the nearest road but keeps this much lawn (m) in front of it. */
-const STABLE_ROAD_GAP = 4;
 /** Hay bales and the display sleigh, in the stable's frame (m; +Z = stable front). */
 const STABLE_DRESSING: readonly { id: 'hay-bale' | 'display-sleigh'; x: number; z: number; yaw: number; scale: number }[] = [
   { id: 'hay-bale', x: -7.6, z: 2.4, yaw: 0.4, scale: 1 },
@@ -354,11 +350,11 @@ const STABLE_DRESSING: readonly { id: 'hay-bale' | 'display-sleigh'; x: number; 
 /** River ice sits on the water flats WorldBuilder draws at y = 0.03 (its WATER_Y). */
 const RIVER_ICE_Y = 0.03;
 /**
- * Ice-fishing camps spread along both rivers within this distance (m) of The
- * Forks (the Red–Assiniboine confluence); count cap, spacing (m) and
- * clearance from the riverbank and bridges (m).
+ * Ice-fishing camps spread over the river ice within this distance (m) of a
+ * pack's `ice-fishing` anchor (Winnipeg's is The Forks, the Red–Assiniboine
+ * confluence); count cap per anchor, spacing (m) and clearance from the
+ * riverbank and bridges (m).
  */
-const FISHING_CENTRE = new THREE.Vector2(330, 890);
 const FISHING_RADIUS = 2600;
 const FISHING_COUNT = 30;
 const FISHING_SPACING = 60;
@@ -370,12 +366,14 @@ const FISHING_BRIDGE_GAP = 10;
 const FISHING_SCALE = 1.5;
 /**
  * Snow-crusted ice patches (the flattened hex tile, 2 m across at scale 1)
- * on the river below The Forks (the map's Assiniboine starts at z ≈ 850,
- * south of the rink), so it reads as ice and not a flat blue: centre and reach (m),
+ * on the river near each ice-fishing anchor, so it reads as ice and not a
+ * flat blue: the field's centre in the anchor's frame (m; +Z its heading,
+ * +X to its left: with the default heading north, 150 m west and 70 m south,
+ * which puts Winnipeg's on the Assiniboine below The Forks) and reach (m),
  * count cap, spacing (m), scale range (3.2–5.6 m across), gaps (m) from the
  * bank, from bridges (roads over the river) and from the camps' ice blocks.
  */
-const ICE_PATCH_CENTRE = new THREE.Vector2(180, 960);
+const ICE_PATCH_OFFSET = new THREE.Vector2(150, -70);
 const ICE_PATCH_RADIUS = 480;
 const ICE_PATCH_CAP = 140;
 const ICE_PATCH_SPACING = 9;
@@ -548,27 +546,12 @@ const YARD_FIGURE_CAP = 700;
 // ---- Festive grounds round the floodlit landmarks -----------------------------
 
 /**
- * Open land round two landmarks is dressed as a winter festival (playtest:
- * "the empty area around it should have a lot of our props"): Christmas
- * market clusters, rinks, a few cottages, then trees, nutcrackers, snowmen,
- * sacks, ice stars and igloos scattered over what is left. `core` (m) keeps
- * clear of the landmark model itself (it overhangs its OSM footprint), and
- * `radius` (m) bounds the grounds (Fort Garry: its block plus the empty lot
- * across Broadway; the Legislature: its whole lawn).
+ * Festive grounds: open land round some landmarks is dressed as a winter
+ * festival (playtest: "the empty area around it should have a lot of our
+ * props"). Which landmarks, and how big, comes with the landmark model
+ * (`festiveGrounds` in city/ModelRegistry.ts; Winnipeg's Hotel Fort Garry
+ * and Legislature have them).
  */
-interface FestiveGrounds {
-  id: LandmarkId;
-  radius: number;
-  core: number;
-  markets: number;
-  rinks: number;
-  homes: number;
-  fill: number;
-}
-const FESTIVE_GROUNDS: readonly FestiveGrounds[] = [
-  { id: 'hotel-fort-garry', radius: 150, core: 36, markets: 2, rinks: 0, homes: 0, fill: 110 },
-  { id: 'manitoba-legislature', radius: 270, core: 78, markets: 3, rinks: 2, homes: 10, fill: 220 },
-];
 /** Ordering jitter (fraction of the radius): 0 fills strictly inside-out, 1 is nearly uniform. */
 const GROUNDS_JITTER = 0.45;
 /** Candidate grid spacing (m) over the grounds. */
@@ -829,8 +812,8 @@ export class StreetDressing {
   private readonly strolls: readonly YetiStroll[];
   private wanderCheck = 0;
   private wanderPick = 0;
-  /** The workshop Santa strolling round the Old Market Square tree (scenery: not solid, not breakable). */
-  private readonly mallSanta: Yeti;
+  /** The workshop Santa strolling round the first market's tree (scenery: not solid, not breakable); null with no market. */
+  private readonly mallSanta: Yeti | null;
   /** Yetis riding snowmobiles round the streets. */
   private readonly riders: YetiRiders;
   /** Knock-over / burst-into-snow props. */
@@ -859,7 +842,8 @@ export class StreetDressing {
   };
 
   /**
-   * @param map - Processed OSM slice.
+   * @param city - The city pack laid out on its map: the map, the set
+   *   pieces, the kit props and the landmarks (scatter keeps clear of them).
    * @param kit - Loaded prop kit; ownership of its GPU resources (and the
    *   yeti's scene) passes to the dressing.
    * @param viewScale - Multiplier on all chunk view distances and LOD rings
@@ -869,9 +853,10 @@ export class StreetDressing {
    *   left out of the extruded buildings, plus infill homes); a cottage is
    *   instanced on each.
    */
-  constructor(map: GameMap, kit: PropKit, private readonly viewScale = 1, houseSites: readonly HouseSite[] = []) {
+  constructor(city: CityLayout, kit: PropKit, private readonly viewScale = 1, houseSites: readonly HouseSite[] = []) {
     this.group.name = 'StreetDressing';
-    const plan = planDressing(map, kit, houseSites);
+    const { map } = city;
+    const plan = planDressing(city, kit, houseSites);
     const excluded: THREE.Object3D[] = [];
     const models = kit.models;
 
@@ -931,7 +916,7 @@ export class StreetDressing {
     const drifts = addLayer(models['snow-drift'], plan.drifts, { castShadow: false, nearCount: near(6), nearRadius: 30 * this.viewScale, detail: true });
     const snowmen = addLayer(models.snowman, plan.snowmen, { castShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS });
     const mailboxes = addLayer(models.mailbox, plan.mailboxes, { castShadow: false, nearCount: near(4), nearRadius: 35 * this.viewScale, midCount: near(12), midRadius: 120 * this.viewScale, midCastShadow: false, detail: true });
-    addLayer(models['xmas-tree'], [plan.marketTree], { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
+    addLayer(models['xmas-tree'], plan.marketTrees, { castShadow: true, nearCount: 0, nearRadius: 0, detail: false });
     // Stalls (7.6k tris each) skip the shadow pass: at night their moon
     // shadow is invisible under the warm market light anyway. With the
     // market clusters there are ~25, so beyond a block they draw as boxes.
@@ -991,6 +976,10 @@ export class StreetDressing {
     const realSnowmen = addLayer(models['realistic-snowman'], plan.realSnowmen, { castShadow: false, nearCount: near(FIGURE_NEAR_COUNT), nearRadius: FIGURE_NEAR_RADIUS * this.viewScale, midCount: near(FIGURE_MID_COUNT), midRadius: FIGURE_MID_RADIUS * this.viewScale, midCastShadow: false, detail: true, pooled: true, poolRadius: FIGURE_POOL_RADIUS, farGlowInk: false });
     const snowmobiles = addLayer(models.snowmobile, plan.snowmobiles, { castShadow: false, nearCount: near(4), nearRadius: 40 * this.viewScale, midCount: near(12), midRadius: 120 * this.viewScale, midCastShadow: false, detail: true, pooled: true, farGlowInk: false });
     addLayer(models['snow-plow'], plan.plows, { castShadow: false, nearCount: near(2), nearRadius: 50 * this.viewScale, detail: true, pooled: true, farGlowInk: false });
+    // The pack's own kit props: solid scenery (not breakable), full detail near the sleigh.
+    for (const [id, placements] of plan.packProps) {
+      addLayer(models[id], placements, { castShadow: true, farCastShadow: false, nearCount: near(4), nearRadius: 60 * this.viewScale, detail: false, pooled: true });
+    }
 
     // --- Breakable props (see BreakableProps): radius/height in each model's own units ---
     const kind = (model: PropModel, worldRadius: number, typicalScale: number, speedLoss: number, style: BreakStyle): BreakableKind =>
@@ -1023,14 +1012,19 @@ export class StreetDressing {
       this.yetis.push(yeti);
       this.group.add(yeti.object);
     });
-    // Mall Santa: the walking-yeti entity on a loop round the market tree.
-    this.mallSanta = new Yeti(
-      kit.workshopSanta,
-      { x: plan.marketTree.x, z: plan.marketTree.z, radius: MALL_SANTA_LOOP, phase: 0 },
-      { scale: MALL_SANTA_SCALE, viewDistance: MALL_SANTA_VIEW * this.viewScale, stride: MALL_SANTA_STRIDE },
-    );
-    this.mallSanta.object.name = 'MallSanta';
-    this.group.add(this.mallSanta.object);
+    // Mall Santa: the walking-yeti entity on a loop round the first market's tree.
+    const marketTree = plan.marketTrees[0];
+    this.mallSanta = marketTree
+      ? new Yeti(
+          kit.workshopSanta,
+          { x: marketTree.x, z: marketTree.z, radius: MALL_SANTA_LOOP, phase: 0 },
+          { scale: MALL_SANTA_SCALE, viewDistance: MALL_SANTA_VIEW * this.viewScale, stride: MALL_SANTA_STRIDE },
+        )
+      : null;
+    if (this.mallSanta) {
+      this.mallSanta.object.name = 'MallSanta';
+      this.group.add(this.mallSanta.object);
+    }
     // Street wanderers: placed on sidewalks near the sleigh by updateWanderers().
     this.strolls = plan.strolls;
     const wandererCount = plan.strolls.length > 0 ? Math.max(1, Math.round(WANDERER_COUNT * Math.min(1, this.viewScale))) : 0;
@@ -1147,7 +1141,7 @@ export class StreetDressing {
       placement ? { x: placement.x, z: placement.z, yaw: placement.yaw } : null;
     const infill = houseSites.find((site) => site.infill);
     this.landmarks = {
-      stable: spot(plan.stable),
+      stable: spot(plan.packStableCount > 0 ? plan.stables[0] : null),
       signpost: spot(plan.signposts[0]),
       yeti: plan.yetiPaths[0] ? { x: plan.yetiPaths[0].x, z: plan.yetiPaths[0].z, yaw: 0 } : null,
       nutcracker: spot(plan.nutcrackers[0]),
@@ -1159,11 +1153,11 @@ export class StreetDressing {
       snowmobile: spot(plan.snowmobiles[0]),
       plow: spot(plan.plows[0]),
       market: spot(plan.markets[0]),
-      extraStable: spot(plan.stables[plan.stable ? 1 : 0]),
+      extraStable: spot(plan.stables[plan.packStableCount]),
       cornerSignpost: spot(plan.signposts[1]),
       yardTree: spot(plan.xmasTrees[plan.solidTrees]),
       infillHome: infill ? { x: infill.x, z: infill.z, yaw: infill.yaw } : null,
-      mallSanta: spot(plan.marketTree),
+      mallSanta: spot(plan.marketTrees[0]),
       icePatch: spot(plan.icePatches[0]),
       stars: plan.stars.map((star) => ({ x: star.x, z: star.z, yaw: star.yaw })),
       riders: Array.from({ length: RIDER_COUNT }, () => ({ x: 0, z: 0, yaw: 0 })),
@@ -1242,7 +1236,7 @@ export class StreetDressing {
     this.updateLampLights(x, z);
     this.updateWanderers(delta, x, z);
     for (let i = 0; i < this.yetis.length; i++) this.yetis[i].update(delta, x, z);
-    this.mallSanta.update(delta, x, z);
+    this.mallSanta?.update(delta, x, z);
     this.riders.update(delta, x, z);
     const riders = this.landmarks.riders;
     for (let i = 0; i < riders.length; i++) {
@@ -1314,9 +1308,9 @@ export class StreetDressing {
     return null;
   }
 
-  /** Where the mall Santa is now (x, z), for QA captures. */
+  /** Where the mall Santa is now (x, z), for QA captures; NaN when the city has no market. */
   mallSantaAt(): [number, number] {
-    return [this.mallSanta.x, this.mallSanta.z];
+    return this.mallSanta ? [this.mallSanta.x, this.mallSanta.z] : [NaN, NaN];
   }
 
   /** New shift: every knocked-over prop stands again, the yetis and the mall Santa start their rounds afresh. */
@@ -1324,13 +1318,13 @@ export class StreetDressing {
     this.breakables.reset();
     this.riders.reset();
     for (const yeti of this.yetis) yeti.reset();
-    this.mallSanta.reset();
+    this.mallSanta?.reset();
   }
 
   /** Frees every geometry, material, texture and instance buffer the dressing owns. */
   dispose(): void {
     for (const yeti of this.yetis) yeti.dispose();
-    this.mallSanta.dispose();
+    this.mallSanta?.dispose();
     this.riders.dispose();
     this.breakables.dispose();
     this.group.traverse((object) => {
@@ -2224,7 +2218,8 @@ interface DressingPlan {
   pines: Placement[];
   snowmen: Placement[];
   mailboxes: Placement[];
-  marketTree: Placement;
+  /** Centrepiece trees of the pack's Christmas markets (the mall Santa strolls round the first). */
+  marketTrees: Placement[];
   stalls: Placement[];
   /** Ice-star sculptures: the market star (if it fits) first, then the park and corner stars. */
   stars: Placement[];
@@ -2232,9 +2227,9 @@ interface DressingPlan {
   rinks: Placement[];
   /** Cottages on converted house lots and infill homes (HouseSites). */
   cottages: Placement[];
-  /** Santa's stable corner at The Forks (stable, hay bales, display sleigh). */
-  stable: Placement | null;
-  /** Every stable: The Forks one first, then the extra stable corners. */
+  /** How many of {@link stables} are the pack's own stable corners (they come first). */
+  packStableCount: number;
+  /** Every stable: the pack's stable corners first, then the extra stable corners. */
   stables: Placement[];
   hayBales: Placement[];
   displaySleighs: Placement[];
@@ -2266,8 +2261,10 @@ interface DressingPlan {
   yetiPaths: YetiPath[];
   /** Lamp indices whose lamp top anchors a festoon: bolted down (solid), never knocked over. */
   anchorLamps: Set<number>;
-  /** Solid set-piece colliders (stalls, stables, display sleighs, plows, market trees; the constructor adds anchor lamps). */
+  /** Solid set-piece colliders (stalls, stables, display sleighs, plows, market trees, pack props; the constructor adds anchor lamps). */
   colliders: HouseCollider[];
+  /** The pack's kit props (and kit-model landmarks), by kit id. */
+  packProps: Map<PropId, PackPropPlacement[]>;
 }
 
 /** A circle that scatter props keep out of (set pieces). */
@@ -2278,17 +2275,22 @@ interface Reserved {
 }
 
 /**
- * Plans every placement from the map (see the tuning constants for the rules).
+ * Plans every placement: the pack's set pieces and kit props where the pack
+ * put them, everything else from the map (see the tuning constants for the rules).
  */
-function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite[]): DressingPlan {
+function planDressing(city: CityLayout, kit: PropKit, houseSites: readonly HouseSite[]): DressingPlan {
+  const { map } = city;
   const [spawnX, spawnZ] = map.meta.spawn;
   const roadIndex = new RoadSurfaceIndex(map.roads);
   const buildings = new PolygonIndex(map.buildings.map((building) => building.footprint), 20, 3);
   const water = new PolygonIndex(map.water.map((area) => area.points), 50, 1);
   const intersections = findIntersections(map.roads);
+  const piecesOf = (kind: PlacedSetPiece['kind']): PlacedSetPiece[] => city.setPieces.filter((piece) => piece.kind === kind);
+  const squareMarkets = piecesOf('christmas-market');
+  const packRinks = piecesOf('rink');
   const reserved: Reserved[] = [
-    { x: MARKET_CENTRE.x, z: MARKET_CENTRE.y, radius: MARKET_RESERVED_RADIUS },
-    { x: RINK_POSITION.x, z: RINK_POSITION.y, radius: RINK_RESERVED_RADIUS },
+    ...squareMarkets.map((market) => ({ x: market.x, z: market.z, radius: MARKET_RESERVED_RADIUS })),
+    ...packRinks.map((rink) => ({ x: rink.x, z: rink.z, radius: RINK_RESERVED_RADIUS })),
   ];
   const inReserved = (x: number, z: number, pad: number): boolean =>
     reserved.some((zone) => Math.hypot(x - zone.x, z - zone.z) < zone.radius + pad);
@@ -2310,20 +2312,33 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     return true;
   };
   const nearestRoad: [number, number] = [0, 0];
-  const stable = planStable(roadIndex, discClear, nearestRoad);
-  if (stable) reserved.push({ x: stable.x, z: stable.z, radius: STABLE_CLEAR_RADIUS });
+  /** Yaw that turns a prop's front (+Z) toward the nearest road, else the fallback. */
+  const faceRoad = (x: number, z: number, fallback: number): number => {
+    const road = roadIndex.nearest(x, z, nearestRoad);
+    return Number.isFinite(road.distance) ? Math.atan2(nearestRoad[0] - x, nearestRoad[1] - z) : fallback;
+  };
+  // The pack's stable corners face their heading, else the nearest road.
+  const packStables: Placement[] = piecesOf('santa-stable').map((piece) => ({
+    x: piece.x, y: 0, z: piece.z, yaw: piece.yaw ?? faceRoad(piece.x, piece.z, 0), scale: 1,
+  }));
+  for (const stable of packStables) reserved.push({ x: stable.x, z: stable.z, radius: STABLE_CLEAR_RADIUS });
+  // The pack's kit props: scatter keeps out of their footprint.
+  const packProps = planPackProps(city, kit);
+  for (const placements of packProps.values()) {
+    for (const placement of placements) reserved.push({ x: placement.x, z: placement.z, radius: placement.radius });
+  }
   const yetiPaths = planYetiPaths(parks, roadIndex, discClear, fromSpawn);
   for (const path of yetiPaths) reserved.push({ x: path.x, z: path.z, radius: YETI_CLEAR_RADIUS });
 
   // ---- Extra set pieces in open land: market clusters and stable corners -----
   const homes = new PointIndex(SETPIECE_HOME_GAP + MARKET_CLEAR_RADIUS);
   for (const site of houseSites) homes.add(site.x, site.z);
-  const landmarkSpots = landmarkPlacements(map).filter((spot) => spot.insideBounds);
+  const landmarkSpots: readonly PlacedLandmark[] = city.landmarks;
   const nearLandmark = (x: number, z: number, radius: number): boolean =>
     landmarkSpots.some((spot) => Math.hypot(x - spot.x, z - spot.z) < radius);
   const setPieceSpots: { x: number; z: number }[] = [
-    { x: MARKET_CENTRE.x, z: MARKET_CENTRE.y },
-    { x: RINK_POSITION.x, z: RINK_POSITION.y },
+    ...squareMarkets.map((market) => ({ x: market.x, z: market.z })),
+    ...packRinks.map((rink) => ({ x: rink.x, z: rink.z })),
   ];
   const findClearings = (radius: number, cap: number, salt: number): Placement[] => {
     const candidates: { x: number; z: number; yaw: number; key: number }[] = [];
@@ -2358,20 +2373,14 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     }
     return chosen;
   };
-  if (stable) setPieceSpots.push(stable);
+  setPieceSpots.push(...packStables);
   const markets = findClearings(MARKET_CLEAR_RADIUS, MARKET_CLUSTER_CAP, 161);
   const extraStables = findClearings(STABLE_CLEAR_RADIUS + 1, EXTRA_STABLE_CAP, 162);
 
-  /** Yaw that turns a park prop's front (+Z) toward the nearest road, else a hashed angle. */
-  const faceRoad = (x: number, z: number, fallback: number): number => {
-    const road = roadIndex.nearest(x, z, nearestRoad);
-    return Number.isFinite(road.distance) ? Math.atan2(nearestRoad[0] - x, nearestRoad[1] - z) : fallback;
-  };
-
-  // ---- Festive grounds (see FESTIVE_GROUNDS): sites + candidate grids --------
-  const grounds = FESTIVE_GROUNDS.flatMap((ground) => {
-    const spot = landmarkSpots.find((candidate) => candidate.id === ground.id);
-    if (!spot) return [];
+  // ---- Festive grounds (landmarks whose model brings them): sites + candidate grids
+  const grounds = landmarkSpots.flatMap((spot) => {
+    const ground: FestiveGroundsSpec | undefined = spot.ref.kind === 'code' ? codeLandmark(spot.ref)?.festiveGrounds : undefined;
+    if (!ground) return [];
     // Open points on a grid over the grounds, nearest the landmark first
     // (with hashed jitter), so the festival crowds round it rather than thinning out.
     const points: [number, number, number][] = [];
@@ -2444,7 +2453,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     }
     return points;
   };
-  const rinks: Placement[] = [{ x: RINK_POSITION.x, y: 0, z: RINK_POSITION.y, yaw: RINK_YAW, scale: RINK_SCALE }];
+  const rinks: Placement[] = packRinks.map((rink) => ({ x: rink.x, y: 0, z: rink.z, yaw: rink.yaw ?? NORTH_YAW, scale: RINK_SCALE }));
   const rinkClear = (x: number, z: number): boolean =>
     rinks.every((other) => Math.hypot(other.x - x, other.z - z) >= RINK_SPACING);
 
@@ -2871,54 +2880,57 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     }
   });
 
-  // ---- Old Market Square set piece -----------------------------------------
+  // ---- The pack's Christmas markets (Winnipeg's: Old Market Square) -----------
   const treeModel = kit.models['xmas-tree'];
-  const marketTree: Placement = {
-    x: MARKET_CENTRE.x, y: 0, z: MARKET_CENTRE.y, yaw: 0.4, scale: MARKET_TREE_HEIGHT / treeModel.size.y,
-  };
   const stallModel = kit.models['market-stall'];
   const stalls: Placement[] = [];
   const stallHalfDiagonal = Math.hypot(stallModel.size.x, stallModel.size.z) / 2;
-  // Ring orientation: the first stall faces away from spawn so the open side
-  // of the ring (and the star) faces the arriving player.
-  const towardSpawn = Math.atan2(spawnZ - MARKET_CENTRE.y, spawnX - MARKET_CENTRE.x);
-  const stallAngles: number[] = [];
-  for (let k = 0; k < MARKET_STALL_COUNT; k++) {
-    const angle = towardSpawn + ((k + 0.5) * Math.PI * 2) / MARKET_STALL_COUNT;
-    const x = MARKET_CENTRE.x + Math.cos(angle) * MARKET_STALL_RING;
-    const z = MARKET_CENTRE.y + Math.sin(angle) * MARKET_STALL_RING;
-    // Validate the stall footprint against the real map before committing.
-    if (roadIndex.surfaceDistance(x, z) < stallHalfDiagonal + 0.5) continue;
-    if (buildings.blocked(x, z, stallHalfDiagonal + 0.3)) continue;
-    stalls.push({ x, y: 0, z, yaw: Math.atan2(MARKET_CENTRE.x - x, MARKET_CENTRE.y - z), scale: 1 });
-    stallAngles.push(angle);
-  }
-  // Star between the tree and spawn, in the gap the ring leaves open there.
-  const starX = MARKET_CENTRE.x + Math.cos(towardSpawn) * MARKET_STAR_RING;
-  const starZ = MARKET_CENTRE.y + Math.sin(towardSpawn) * MARKET_STAR_RING;
-  const star: Placement | null =
-    roadIndex.surfaceDistance(starX, starZ) > 1.5 && !buildings.blocked(starX, starZ, 1)
-      ? { x: starX, y: 0, z: starZ, yaw: Math.atan2(spawnX - starX, spawnZ - starZ), scale: MARKET_STAR_SCALE }
-      : null;
-  // Festive strings radiating from the tree top to each stall roof.
   const treeTop = MARKET_TREE_HEIGHT * 0.86;
   const roofHeight = stallModel.size.y * 0.92;
-  stalls.forEach((stall, k) => {
-    spans.push({
-      ax: MARKET_CENTRE.x, ay: treeTop, az: MARKET_CENTRE.y,
-      bx: stall.x, by: roofHeight, bz: stall.z,
-      sag: 0.5, colorPhase: k % BULB_COLORS.length,
-    });
-  });
-
-  // Nutcracker guards either side of the tree, facing the arriving player.
+  const marketTrees: Placement[] = [];
+  const marketStars: Placement[] = [];
   const nutcrackers: Placement[] = [];
-  for (const side of [-1, 1]) {
-    const angle = towardSpawn + side * NUTCRACKER_ANGLE;
-    const x = MARKET_CENTRE.x + Math.cos(angle) * NUTCRACKER_RING;
-    const z = MARKET_CENTRE.y + Math.sin(angle) * NUTCRACKER_RING;
-    if (roadIndex.surfaceDistance(x, z) < 1.5 || buildings.blocked(x, z, 1)) continue;
-    nutcrackers.push({ x, y: 0, z, yaw: Math.atan2(spawnX - x, spawnZ - z), scale: NUTCRACKER_SCALE });
+  for (const market of squareMarkets) {
+    const { x: cx, z: cz } = market;
+    marketTrees.push({ x: cx, y: 0, z: cz, yaw: MARKET_TREE_YAW, scale: MARKET_TREE_HEIGHT / treeModel.size.y });
+    // Ring orientation: the first stall faces away from the front so the
+    // open side of the ring (and the star) faces the arriving player, or
+    // the pack's heading when it gives one.
+    const front = market.yaw === null ? Math.atan2(spawnZ - cz, spawnX - cx) : Math.atan2(Math.cos(market.yaw), Math.sin(market.yaw));
+    /** Yaw that turns a figure at (x, z) toward the arriving player (or along the heading). */
+    const faceFront = (x: number, z: number): number => market.yaw ?? Math.atan2(spawnX - x, spawnZ - z);
+    const ringStart = stalls.length;
+    for (let k = 0; k < MARKET_STALL_COUNT; k++) {
+      const angle = front + ((k + 0.5) * Math.PI * 2) / MARKET_STALL_COUNT;
+      const x = cx + Math.cos(angle) * MARKET_STALL_RING;
+      const z = cz + Math.sin(angle) * MARKET_STALL_RING;
+      // Validate the stall footprint against the real map before committing.
+      if (roadIndex.surfaceDistance(x, z) < stallHalfDiagonal + 0.5) continue;
+      if (buildings.blocked(x, z, stallHalfDiagonal + 0.3)) continue;
+      stalls.push({ x, y: 0, z, yaw: Math.atan2(cx - x, cz - z), scale: 1 });
+    }
+    // Star between the tree and the front, in the gap the ring leaves open there.
+    const starX = cx + Math.cos(front) * MARKET_STAR_RING;
+    const starZ = cz + Math.sin(front) * MARKET_STAR_RING;
+    if (roadIndex.surfaceDistance(starX, starZ) > 1.5 && !buildings.blocked(starX, starZ, 1)) {
+      marketStars.push({ x: starX, y: 0, z: starZ, yaw: faceFront(starX, starZ), scale: MARKET_STAR_SCALE });
+    }
+    // Festive strings radiating from the tree top to each stall roof.
+    stalls.slice(ringStart).forEach((stall, k) => {
+      spans.push({
+        ax: cx, ay: treeTop, az: cz,
+        bx: stall.x, by: roofHeight, bz: stall.z,
+        sag: 0.5, colorPhase: k % BULB_COLORS.length,
+      });
+    });
+    // Nutcracker guards either side of the tree, facing the front.
+    for (const side of [-1, 1]) {
+      const angle = front + side * NUTCRACKER_ANGLE;
+      const x = cx + Math.cos(angle) * NUTCRACKER_RING;
+      const z = cz + Math.sin(angle) * NUTCRACKER_RING;
+      if (roadIndex.surfaceDistance(x, z) < 1.5 || buildings.blocked(x, z, 1)) continue;
+      nutcrackers.push({ x, y: 0, z, yaw: faceFront(x, z), scale: NUTCRACKER_SCALE });
+    }
   }
 
   // ---- North Pole signpost on the spawn street's kerb ------------------------
@@ -2967,7 +2979,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     const sin = Math.sin(origin.yaw);
     return [origin.x + x * cos + z * sin, origin.z - x * sin + z * cos];
   };
-  const stables: Placement[] = stable ? [stable, ...extraStables] : [...extraStables];
+  const stables: Placement[] = [...packStables, ...extraStables];
   stables.forEach((stablePlacement, stableIndex) => {
     for (const item of STABLE_DRESSING) {
       const [x, z] = local(stablePlacement, item.x, item.z);
@@ -2983,6 +2995,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   });
   for (const placement of stables) solid(placement, kit.models['reindeer-stable'].size, 0.92);
   for (const placement of displaySleighs) solid(placement, kit.models['display-sleigh'].size, 0.8);
+  for (const [id, placements] of packProps) for (const placement of placements) solid(placement, kit.models[id].size, 0.9);
 
   // ---- Christmas market clusters: tree, stalls, festoons, nutcrackers, sacks ---
   const xmasTrees: Placement[] = [];
@@ -3009,7 +3022,7 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   });
   for (const stall of stalls) solid(stall, stallModel.size, 0.85);
   // Park ice stars (the market star goes first; see ICE_STAR_EXTRA).
-  const stars: Placement[] = star ? [star] : [];
+  const stars: Placement[] = [...marketStars];
   const starModel = kit.models['ice-star'];
   const parkStarStart = stars.length;
   for (const park of parks) {
@@ -3056,61 +3069,69 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
   });
   const solidTrees = xmasTrees.length;
 
-  // ---- Ice fishing on the frozen river by The Forks ----------------------------
+  // ---- Ice fishing on the frozen river round each ice-fishing anchor -----------
+  const fishingAnchors = piecesOf('ice-fishing');
   const fishingKits: Placement[] = [];
   const iceBlocks: Placement[] = [];
   const fishingPoints = new PointIndex(FISHING_SPACING);
   const campSnowmobiles: Placement[] = [];
-  // Dart throwing over the disc: most darts land on land (the rivers are ~100 m bands), hence the many attempts.
-  for (let attempt = 0; attempt < 8000 && fishingKits.length < FISHING_COUNT; attempt++) {
-    const angle = hash01(attempt, 0, 101) * Math.PI * 2;
-    const reach = Math.sqrt(hash01(attempt, 0, 102)) * FISHING_RADIUS;
-    const x = FISHING_CENTRE.x + Math.cos(angle) * reach;
-    const z = FISHING_CENTRE.y + Math.sin(angle) * reach;
-    if (onRiver(x, z) < FISHING_SHORE_GAP) continue;
-    // Bridges are roads over the river: keep the camps out from under them.
-    if (roadIndex.surfaceDistance(x, z) < FISHING_BRIDGE_GAP || fishingPoints.hasWithin(x, z, FISHING_SPACING)) continue;
-    if (inReserved(x, z, 6)) continue; // the river rinks
-    fishingPoints.add(x, z);
-    fishingKits.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 103) * Math.PI * 2, scale: FISHING_SCALE });
-    for (let b = 0; b < ICE_BLOCKS_PER_SPOT; b++) {
-      const around = hash01(attempt, b, 104) * Math.PI * 2;
-      const distance = 2.5 + hash01(attempt, b, 105) * 2;
-      const bx = x + Math.cos(around) * distance;
-      const bz = z + Math.sin(around) * distance;
-      if (onRiver(bx, bz) < 2 || roadIndex.surfaceDistance(bx, bz) < FISHING_BRIDGE_GAP) continue;
-      iceBlocks.push({ x: bx, y: RIVER_ICE_Y, z: bz, yaw: hash01(attempt, b, 106) * Math.PI, scale: 0.8 + hash01(attempt, b, 107) * 0.35 });
-    }
-    if (hash01(attempt, 0, 108) < FISHING_SNOWMOBILE_CHANCE) {
-      // Parked on the far side of the hole from the blocks' first spot, nose out.
-      const around = hash01(attempt, 0, 104) * Math.PI * 2 + Math.PI;
-      const sx = x + Math.cos(around) * 4;
-      const sz = z + Math.sin(around) * 4;
-      if (onRiver(sx, sz) >= 2.5 && roadIndex.surfaceDistance(sx, sz) >= FISHING_BRIDGE_GAP) {
-        campSnowmobiles.push({ x: sx, y: RIVER_ICE_Y, z: sz, yaw: around + Math.PI / 2, scale: 1 });
+  for (const anchor of fishingAnchors) {
+    const camps = fishingKits.length;
+    // Dart throwing over the disc: most darts land on land (the rivers are ~100 m bands), hence the many attempts.
+    for (let attempt = 0; attempt < 8000 && fishingKits.length - camps < FISHING_COUNT; attempt++) {
+      const angle = hash01(attempt, 0, 101) * Math.PI * 2;
+      const reach = Math.sqrt(hash01(attempt, 0, 102)) * FISHING_RADIUS;
+      const x = anchor.x + Math.cos(angle) * reach;
+      const z = anchor.z + Math.sin(angle) * reach;
+      if (onRiver(x, z) < FISHING_SHORE_GAP) continue;
+      // Bridges are roads over the river: keep the camps out from under them.
+      if (roadIndex.surfaceDistance(x, z) < FISHING_BRIDGE_GAP || fishingPoints.hasWithin(x, z, FISHING_SPACING)) continue;
+      if (inReserved(x, z, 6)) continue; // the river rinks
+      fishingPoints.add(x, z);
+      fishingKits.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 103) * Math.PI * 2, scale: FISHING_SCALE });
+      for (let b = 0; b < ICE_BLOCKS_PER_SPOT; b++) {
+        const around = hash01(attempt, b, 104) * Math.PI * 2;
+        const distance = 2.5 + hash01(attempt, b, 105) * 2;
+        const bx = x + Math.cos(around) * distance;
+        const bz = z + Math.sin(around) * distance;
+        if (onRiver(bx, bz) < 2 || roadIndex.surfaceDistance(bx, bz) < FISHING_BRIDGE_GAP) continue;
+        iceBlocks.push({ x: bx, y: RIVER_ICE_Y, z: bz, yaw: hash01(attempt, b, 106) * Math.PI, scale: 0.8 + hash01(attempt, b, 107) * 0.35 });
+      }
+      if (hash01(attempt, 0, 108) < FISHING_SNOWMOBILE_CHANCE) {
+        // Parked on the far side of the hole from the blocks' first spot, nose out.
+        const around = hash01(attempt, 0, 104) * Math.PI * 2 + Math.PI;
+        const sx = x + Math.cos(around) * 4;
+        const sz = z + Math.sin(around) * 4;
+        if (onRiver(sx, sz) >= 2.5 && roadIndex.surfaceDistance(sx, sz) >= FISHING_BRIDGE_GAP) {
+          campSnowmobiles.push({ x: sx, y: RIVER_ICE_Y, z: sz, yaw: around + Math.PI / 2, scale: 1 });
+        }
       }
     }
   }
 
-  // ---- Snow-crusted ice patches on the rivers round The Forks -------------------
+  // ---- Snow-crusted ice patches on the rivers near each ice-fishing anchor -------
   const icePatches: Placement[] = [];
   const patchPoints = new PointIndex(ICE_PATCH_SPACING);
   const campPoints = new PointIndex(ICE_PATCH_CAMP_GAP);
   for (const block of [...fishingKits, ...iceBlocks]) campPoints.add(block.x, block.z);
-  // Dart throwing over the disc; most darts land on land (the river is a ~100 m band), hence the many attempts.
-  for (let attempt = 0; attempt < ICE_PATCH_CAP * 40 && icePatches.length < ICE_PATCH_CAP; attempt++) {
-    const angle = hash01(attempt, 0, 111) * Math.PI * 2;
-    const reach = Math.sqrt(hash01(attempt, 0, 112)) * ICE_PATCH_RADIUS;
-    const x = ICE_PATCH_CENTRE.x + Math.cos(angle) * reach;
-    const z = ICE_PATCH_CENTRE.y + Math.sin(angle) * reach;
-    const scale = ICE_PATCH_SCALE_MIN + hash01(attempt, 0, 113) * (ICE_PATCH_SCALE_MAX - ICE_PATCH_SCALE_MIN);
-    // The whole tile on the ice (hex circumradius 1.15 m at scale 1).
-    if (onRiver(x, z) < ICE_PATCH_SHORE_GAP + 1.15 * scale) continue;
-    if (roadIndex.surfaceDistance(x, z) < ICE_PATCH_BRIDGE_GAP + 1.15 * scale) continue;
-    if (inReserved(x, z, 4)) continue;
-    if (patchPoints.hasWithin(x, z, ICE_PATCH_SPACING) || campPoints.hasWithin(x, z, ICE_PATCH_CAMP_GAP)) continue;
-    patchPoints.add(x, z);
-    icePatches.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 114) * Math.PI * 2, scale });
+  for (const anchor of fishingAnchors) {
+    const patches = icePatches.length;
+    const [centreX, centreZ] = local({ x: anchor.x, z: anchor.z, yaw: anchor.yaw ?? NORTH_YAW }, ICE_PATCH_OFFSET.x, ICE_PATCH_OFFSET.y);
+    // Dart throwing over the disc; most darts land on land (the river is a ~100 m band), hence the many attempts.
+    for (let attempt = 0; attempt < ICE_PATCH_CAP * 40 && icePatches.length - patches < ICE_PATCH_CAP; attempt++) {
+      const angle = hash01(attempt, 0, 111) * Math.PI * 2;
+      const reach = Math.sqrt(hash01(attempt, 0, 112)) * ICE_PATCH_RADIUS;
+      const x = centreX + Math.cos(angle) * reach;
+      const z = centreZ + Math.sin(angle) * reach;
+      const scale = ICE_PATCH_SCALE_MIN + hash01(attempt, 0, 113) * (ICE_PATCH_SCALE_MAX - ICE_PATCH_SCALE_MIN);
+      // The whole tile on the ice (hex circumradius 1.15 m at scale 1).
+      if (onRiver(x, z) < ICE_PATCH_SHORE_GAP + 1.15 * scale) continue;
+      if (roadIndex.surfaceDistance(x, z) < ICE_PATCH_BRIDGE_GAP + 1.15 * scale) continue;
+      if (inReserved(x, z, 4)) continue;
+      if (patchPoints.hasWithin(x, z, ICE_PATCH_SPACING) || campPoints.hasWithin(x, z, ICE_PATCH_CAMP_GAP)) continue;
+      patchPoints.add(x, z);
+      icePatches.push({ x, y: RIVER_ICE_Y, z, yaw: hash01(attempt, 0, 114) * Math.PI * 2, scale });
+    }
   }
 
   // ---- Parked snowmobiles and plows on residential kerbs -----------------------
@@ -3381,12 +3402,12 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     pines,
     snowmen,
     mailboxes,
-    marketTree,
+    marketTrees,
     stalls,
     stars,
     rinks,
     cottages,
-    stable,
+    packStableCount: packStables.length,
     stables,
     hayBales,
     displaySleighs,
@@ -3408,44 +3429,55 @@ function planDressing(map: GameMap, kit: PropKit, houseSites: readonly HouseSite
     strolls,
     anchorLamps,
     colliders,
+    packProps,
   };
 }
 
+/** A kit prop the pack placed, with the clear radius (m) scatter props keep from it. */
+interface PackPropPlacement extends Placement {
+  radius: number;
+}
+
 /**
- * Finds Santa's stable spot beside The Forks rink: the first point on
- * {@link STABLE_RINGS} (searched inner ring first, 32 bearings each) with a
- * {@link STABLE_CLEAR_RADIUS} disc clear of buildings, water and the rink,
- * and its front lawn clear of the road; among a ring's valid spots the one
- * closest to a road wins, so the stable is seen on the drive in.
- *
- * @returns The stable placement (front toward the road), or null.
+ * Size multiplier per kit prop, so a pack's `scale: 1` draws it at the size
+ * the game itself uses (a few sources are not life-size: the nutcracker is
+ * a 0.4 m figurine, the lamp post 3 m).
  */
-function planStable(
-  roadIndex: RoadSurfaceIndex,
-  discClear: (x: number, z: number, radius: number) => boolean,
-  nearest: [number, number],
-): Placement | null {
-  for (const ring of STABLE_RINGS) {
-    let best: Placement | null = null;
-    let bestGap = Infinity;
-    for (let k = 0; k < 32; k++) {
-      const angle = (k / 32) * Math.PI * 2;
-      const x = RINK_POSITION.x + Math.cos(angle) * ring;
-      const z = RINK_POSITION.y + Math.sin(angle) * ring;
-      if (ring - STABLE_CLEAR_RADIUS < RINK_RESERVED_RADIUS - 6) continue; // rink boards ~15 × 7.5 m half-size
-      const road = roadIndex.nearest(x, z, nearest);
-      if (road.distance < STABLE_CLEAR_RADIUS + STABLE_ROAD_GAP || !discClear(x, z, STABLE_CLEAR_RADIUS)) continue;
-      if (road.distance >= bestGap) continue;
-      bestGap = road.distance;
-      // Front (+Z) toward the road if one is in range, else toward the rink.
-      const yaw = Number.isFinite(road.distance)
-        ? Math.atan2(nearest[0] - x, nearest[1] - z)
-        : Math.atan2(RINK_POSITION.x - x, RINK_POSITION.y - z);
-      best = { x, y: 0, z, yaw, scale: 1 };
-    }
-    if (best) return best;
+function kitBaseScale(id: PropId, kit: PropKit): number {
+  switch (id) {
+    case 'lamp-post':
+      return LAMP_HEIGHT / kit.models[id].size.y;
+    case 'nutcracker':
+      return YARD_NUTCRACKER_HEIGHT / kit.models[id].size.y;
+    case 'ice-star':
+      return ICE_STAR_SCALE;
+    case 'rink':
+      return RINK_SCALE;
+    case 'ice-fishing-hole-kit':
+      return FISHING_SCALE;
+    case 'sack':
+      return SACK_SCALE;
+    case 'north-pole-signpost':
+      return SIGNPOST_SCALE;
+    default:
+      return 1;
   }
-  return null;
+}
+
+/**
+ * The pack's kit props and kit-model landmarks, grouped by kit id (one
+ * instanced layer each). CityLayout has already checked the ids.
+ */
+function planPackProps(city: CityLayout, kit: PropKit): Map<PropId, PackPropPlacement[]> {
+  const byId = new Map<PropId, PackPropPlacement[]>();
+  for (const item of [...city.props, ...city.landmarks]) {
+    if (item.ref.kind !== 'kit') continue;
+    const id = item.ref.id as PropId;
+    const scale = item.scale * kitBaseScale(id, kit);
+    const size = kit.models[id].size;
+    appendTo(byId, id, { x: item.x, y: 0, z: item.z, yaw: item.yaw, scale, radius: (Math.hypot(size.x, size.z) / 2) * scale });
+  }
+  return byId;
 }
 
 /**

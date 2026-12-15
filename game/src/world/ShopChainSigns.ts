@@ -1,27 +1,31 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { OpticalClinic } from './OpticalClinicsPlan';
+import type { ShopChainLayout } from '../city/CityLayout';
+import type { ChainShop } from './ShopChainsPlan';
 
 /**
- * The Academy Optical clinics' signs (placement: OpticalClinicsPlan.ts; the
- * optical interiors behind their glass: ShopWindows).
+ * The city pack's shop chain signs (placement: ShopChainsPlan.ts; the
+ * optical interiors behind a spectacles chain's glass: ShopWindows).
+ * Winnipeg's chain is Academy Optical.
  *
- * Each clinic gets a period shopfront:
- * - a painted fascia board over the windows, "ACADEMY OPTICAL" in gilt deco
- *   capitals on bottle green, framed by a red neon tube and lit by gooseneck
- *   lamps;
- * - the optician's classic projecting sign on a wrought-iron bracket: a
- *   double-sided "ACADEMY / OPTICAL" board with a giant pair of spectacles
- *   hanging under it, neon-rimmed lenses painted with cartoon eyes.
+ * Each shop gets a period shopfront:
+ * - a painted fascia board over the windows, the chain's name (e.g.
+ *   "ACADEMY OPTICAL") in gilt deco capitals on bottle green over its
+ *   tagline, framed by a red neon tube and lit by gooseneck lamps;
+ * - a projecting sign on a wrought-iron bracket: a double-sided board with
+ *   the name split over two lines ("ACADEMY / OPTICAL"). A `spectacles`
+ *   chain hangs the optician's classic giant pair of spectacles under it,
+ *   neon-rimmed lenses painted with cartoon eyes, and puts spectacles
+ *   glyphs at the fascia's ends.
  *
- * Draw cost: two draw calls for every clinic in the city. All signs merge
+ * Draw cost: two draw calls for all the chain shops in the city. All signs merge
  * into one cel-shaded, inked mesh (boards, mouldings, ironwork, lamp shades;
  * vertex colours) and one unlit mesh (the lettered faces, lenses, lamp bulbs
  * and neon) that takes no ink, so the pass never draws lines through the
  * lettering or swallows the thin tubes. The unlit faces stay under the 1.05
  * bloom threshold; only the neon cores and bulbs are deliberately over it.
  *
- * Usage (Game): construct with the planned clinics, add {@link group} to the
+ * Usage (Game): construct with the planned shops and the pack's chains, add {@link group} to the
  * scene before `toonifyScene`, and keep {@link inkExcluded} out of the ink pass.
  */
 
@@ -79,13 +83,21 @@ interface UvRect {
 const ATLAS_WIDTH = 2048;
 const ATLAS_HEIGHT = 1536;
 /**
- * Left half: one fascia per clinic, stacked. Right half: the blade board,
- * the lens and a white swatch (neon, bulbs).
+ * Left half: one fascia per shop, stacked. Right half: the first chain's
+ * blade board, the lens, a white swatch (neon, bulbs), then smaller blade
+ * boards for any further chains (one region per chain, for up to
+ * CITY_PACK_LIMITS.chains).
  */
 const FASCIA_STACK = { x: 0, y: 0, w: 1024, h: 1536 };
-const BLADE_REGION = { x: 1024, y: 0, w: 1024, h: 464 };
 const LENS_REGION = { x: 1024, y: 480, w: 512, h: 512 };
 const WHITE_REGION = { x: 1600, y: 600, w: 64, h: 64 };
+const BLADE_REGIONS: readonly PixelRect[] = [
+  { x: 1024, y: 0, w: 1024, h: 464 },
+  { x: 1024, y: 1008, w: 512, h: 232 },
+  { x: 1536, y: 1008, w: 512, h: 232 },
+  { x: 1024, y: 1256, w: 512, h: 232 },
+  { x: 1536, y: 1256, w: 512, h: 232 },
+];
 
 function uvRect(r: PixelRect): UvRect {
   // Canvas y runs down; texture v runs up (flipY).
@@ -163,27 +175,58 @@ function boardGround(g: CanvasRenderingContext2D, x: number, y: number, w: numbe
   g.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset);
 }
 
-/** One clinic's fascia: name in big gilt capitals, a tagline, spectacles glyphs at the ends. */
-function drawFascia(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+/** One shop's fascia: the name in big gilt capitals, the tagline under it, spectacles glyphs at the ends for an optician. */
+function drawFascia(g: CanvasRenderingContext2D, r: PixelRect, chain: ShopChainLayout): void {
+  const { x, y, w, h } = r;
   boardGround(g, x, y, w, h);
   const glyph = h * 0.14;
-  const textWidth = w - h * 0.4 - glyph * 6;
-  const size = fit(g, 'ACADEMY OPTICAL', '800', h * 0.5, textWidth, 0.08);
-  gilt(g, 'ACADEMY OPTICAL', x + w / 2, y + h * 0.43, size, 0.08);
-  const small = fit(g, 'EYES EXAMINED  ·  GLASSES FITTED', '600', h * 0.13, textWidth * 0.7, 0.12);
-  g.fillStyle = '#efe2c2';
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  spaced(g, 'EYES EXAMINED  ·  GLASSES FITTED', x + w / 2, small, 0.12, (char, cx) => g.fillText(char, cx, y + h * 0.78));
-  for (const side of [-1, 1]) spectaclesGlyph(g, x + w / 2 + side * (w / 2 - h * 0.2 - glyph * 1.6), y + h * 0.45, glyph);
+  const spectacles = chain.motif === 'spectacles';
+  const textWidth = w - h * 0.4 - (spectacles ? glyph * 6 : 0);
+  const size = fit(g, chain.name, '800', h * 0.5, textWidth, 0.08);
+  gilt(g, chain.name, x + w / 2, y + h * 0.43, size, 0.08);
+  if (chain.tagline) {
+    const small = fit(g, chain.tagline, '600', h * 0.13, textWidth * 0.7, 0.12);
+    g.fillStyle = '#efe2c2';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    spaced(g, chain.tagline, x + w / 2, small, 0.12, (char, cx) => g.fillText(char, cx, y + h * 0.78));
+  }
+  if (spectacles) for (const side of [-1, 1]) spectaclesGlyph(g, x + w / 2 + side * (w / 2 - h * 0.2 - glyph * 1.6), y + h * 0.45, glyph);
 }
 
-/** The blade board: "ACADEMY" over "OPTICAL", same board and gilt. */
-function drawBlade(g: CanvasRenderingContext2D, r: PixelRect): void {
+/**
+ * The name split over (at most) two lines at the word break that best
+ * balances them: a hanging board is too short for a long name on one line.
+ */
+export function bladeLines(name: string): string[] {
+  const words = name.trim().split(/\s+/);
+  if (words.length < 2) return words;
+  let best: string[] = [name];
+  let bestLongest = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const lines = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const longest = Math.max(lines[0].length, lines[1].length);
+    if (longest < bestLongest) {
+      best = lines;
+      bestLongest = longest;
+    }
+  }
+  return best;
+}
+
+/** The blade board: the name over two lines ("ACADEMY" over "OPTICAL"), same board and gilt, both lines one size. */
+function drawBlade(g: CanvasRenderingContext2D, r: PixelRect, name: string): void {
   boardGround(g, r.x, r.y, r.w, r.h);
-  const size = fit(g, 'ACADEMY', '800', r.h * 0.36, r.w * 0.82, 0.1);
-  gilt(g, 'ACADEMY', r.x + r.w / 2, r.y + r.h * 0.33, size, 0.1);
-  gilt(g, 'OPTICAL', r.x + r.w / 2, r.y + r.h * 0.71, size, 0.1);
+  const lines = bladeLines(name);
+  if (lines.length === 1) {
+    gilt(g, lines[0], r.x + r.w / 2, r.y + r.h * 0.52, fit(g, lines[0], '800', r.h * 0.5, r.w * 0.82, 0.1), 0.1);
+    return;
+  }
+  const size = Math.min(...lines.map((line) => fit(g, line, '800', r.h * 0.36, r.w * 0.82, 0.1)));
+  // fit() leaves the last line's size set, and gilt() paints with the current font.
+  g.font = `800 ${size}px ${DECO}`;
+  gilt(g, lines[0], r.x + r.w / 2, r.y + r.h * 0.33, size, 0.1);
+  gilt(g, lines[1], r.x + r.w / 2, r.y + r.h * 0.71, size, 0.1);
 }
 
 /**
@@ -254,7 +297,7 @@ function stack(area: PixelRect, aspects: readonly number[]): PixelRect[] {
 }
 
 /** Paints the sign atlas, or returns null where there is no DOM (unit tests). */
-function createSignAtlas(fascias: readonly PixelRect[]): THREE.CanvasTexture | null {
+function createSignAtlas(fascias: readonly { region: PixelRect; chain: ShopChainLayout }[], chains: readonly ShopChainLayout[]): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_WIDTH;
@@ -263,9 +306,9 @@ function createSignAtlas(fascias: readonly PixelRect[]): THREE.CanvasTexture | n
   if (!g) return null;
   g.fillStyle = '#152a23';
   g.fillRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
-  for (const r of fascias) drawFascia(g, r.x, r.y, r.w, r.h);
-  drawBlade(g, BLADE_REGION);
-  drawLens(g, LENS_REGION);
+  for (const { region, chain } of fascias) drawFascia(g, region, chain);
+  chains.forEach((chain, i) => drawBlade(g, BLADE_REGIONS[i], chain.name));
+  if (chains.some((chain) => chain.motif === 'spectacles')) drawLens(g, LENS_REGION);
   g.fillStyle = '#ffffff';
   g.fillRect(WHITE_REGION.x, WHITE_REGION.y, WHITE_REGION.w, WHITE_REGION.h);
   const texture = new THREE.CanvasTexture(canvas);
@@ -327,7 +370,7 @@ function rodMatrix(frame: THREE.Matrix4, a: THREE.Vector3, b: THREE.Vector3): { 
 }
 
 /**
- * Wall frame of a clinic: origin on the wall face at (x, 0, z), +y up, +z
+ * Wall frame of a shop: origin on the wall face at (x, 0, z), +y up, +z
  * the outward normal and +x to a passer-by's right as they face the shop,
  * so text laid out along +x reads correctly.
  */
@@ -364,9 +407,9 @@ function roundedRectCurve(w: number, h: number, r: number): THREE.CurvePath<THRE
 }
 
 /** The fascia board, its mouldings, neon border and gooseneck lamps. */
-function addFascia(clinic: OpticalClinic, fasciaUv: UvRect, toon: Batch, glow: Batch): void {
-  const { width: W, height: H, y } = clinic.fascia;
-  const frame = wallFrame(clinic.fascia.x, clinic.fascia.z, clinic.normal);
+function addFascia(shop: ChainShop, fasciaUv: UvRect, toon: Batch, glow: Batch): void {
+  const { width: W, height: H, y } = shop.fascia;
+  const frame = wallFrame(shop.fascia.x, shop.fascia.z, shop.normal);
   const zFront = 0.03 + BOARD_DEPTH;
   // Board body, a cream cap moulding over it and a brass sill bead under it.
   toon.add(new THREE.BoxGeometry(W, H, BOARD_DEPTH), at(frame, 0, y, 0.03 + BOARD_DEPTH / 2), linear(COLOR.boardEdge));
@@ -401,10 +444,10 @@ function addFascia(clinic: OpticalClinic, fasciaUv: UvRect, toon: Batch, glow: B
   }
 }
 
-/** The projecting bracket, the double-sided name board and the giant spectacles. */
-function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
-  const s = clinic.blade.scale * BLADE_SIZE;
-  const frame = wallFrame(clinic.blade.x, clinic.blade.z, clinic.normal).multiply(new THREE.Matrix4().makeTranslation(0, clinic.blade.y, 0)).multiply(new THREE.Matrix4().makeScale(s, s, s));
+/** The projecting bracket, the double-sided name board and (for an optician) the giant spectacles. */
+function addBlade(shop: ChainShop, bladeUv: UvRect, spectacles: boolean, toon: Batch, glow: Batch): void {
+  const s = shop.blade.scale * BLADE_SIZE;
+  const frame = wallFrame(shop.blade.x, shop.blade.z, shop.normal).multiply(new THREE.Matrix4().makeTranslation(0, shop.blade.y, 0)).multiply(new THREE.Matrix4().makeScale(s, s, s));
   const iron = linear(COLOR.iron);
   const brass = linear(COLOR.brass);
   const v = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
@@ -425,11 +468,11 @@ function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
   // Name board: body, cream frame bead, lettered faces both sides.
   const by = boardTop - BOARD.height / 2;
   toon.add(new THREE.BoxGeometry(BOARD.thickness, BOARD.height + 0.06, BOARD.width + 0.06), at(frame, 0, by, BOARD.z), linear(COLOR.cream));
-  const bladeUv = uvRect(BLADE_REGION);
   for (const side of [-1, 1]) {
     // PlaneGeometry faces +z; turn it to face ±x (its +x then runs toward the reader's right).
     glow.add(new THREE.PlaneGeometry(BOARD.width, BOARD.height), at(frame, side * (BOARD.thickness / 2 + 0.004), by, BOARD.z, new THREE.Euler(0, (side * Math.PI) / 2, 0)), FACE_LIGHT, bladeUv);
   }
+  if (!spectacles) return;
   // Spectacles under the board: two short hangers, neon rims, painted lenses, brass bridge and temples.
   const lensY = boardTop - BOARD.height - 0.1 - LENS_RADIUS;
   const lensUv = uvRect(LENS_REGION);
@@ -454,36 +497,40 @@ function addBlade(clinic: OpticalClinic, toon: Batch, glow: Batch): void {
 // =============================================================================
 
 /** See the module comment. */
-export class OpticalClinics {
+export class ShopChainSigns {
   /** Both sign meshes; add to the scene (before toonifyScene). */
   readonly group = new THREE.Group();
   /** Objects the ink pass must skip (the unlit lettering, lenses and neon). */
   readonly inkExcluded: THREE.Object3D[];
-  readonly clinics: readonly OpticalClinic[];
+  readonly shops: readonly ChainShop[];
   private readonly atlas: THREE.CanvasTexture | null;
 
-  constructor(clinics: readonly OpticalClinic[]) {
-    this.clinics = clinics;
-    const fascias = stack(FASCIA_STACK, clinics.map((clinic) => clinic.fascia.height / clinic.fascia.width));
-    this.atlas = createSignAtlas(fascias);
+  /**
+   * @param shops - ShopChainsPlan's shops.
+   * @param chains - The chains they belong to (each shop's `chain` indexes this; at most CITY_PACK_LIMITS.chains).
+   */
+  constructor(shops: readonly ChainShop[], chains: readonly ShopChainLayout[]) {
+    this.shops = shops;
+    const regions = stack(FASCIA_STACK, shops.map((shop) => shop.fascia.height / shop.fascia.width));
+    this.atlas = createSignAtlas(shops.map((shop, i) => ({ region: regions[i], chain: chains[shop.chain] })), chains);
     const toon = new Batch();
     const glow = new Batch();
-    clinics.forEach((clinic, i) => {
-      addFascia(clinic, uvRect(fascias[i]), toon, glow);
-      addBlade(clinic, toon, glow);
+    shops.forEach((shop, i) => {
+      addFascia(shop, uvRect(regions[i]), toon, glow);
+      addBlade(shop, uvRect(BLADE_REGIONS[shop.chain]), chains[shop.chain].motif === 'spectacles', toon, glow);
     });
 
     const boards = new THREE.Mesh(toon.build(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }));
-    boards.name = 'OpticalClinicSigns';
+    boards.name = 'ChainShopSigns';
     const lit = new THREE.Mesh(glow.build(), new THREE.MeshBasicMaterial({ vertexColors: true, map: this.atlas }));
-    lit.name = 'OpticalClinicGlow';
+    lit.name = 'ChainShopGlow';
     for (const m of [boards, lit]) {
       // One mesh spans the city; per-object culling would never cull it, so skip the test.
       m.frustumCulled = false;
       m.matrixAutoUpdate = false;
       m.updateMatrix();
     }
-    this.group.name = 'OpticalClinics';
+    this.group.name = 'ShopChainSigns';
     this.group.add(boards, lit);
     this.inkExcluded = [lit];
   }

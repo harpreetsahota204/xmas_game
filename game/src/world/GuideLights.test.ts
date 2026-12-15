@@ -6,7 +6,7 @@ import { DeliveryRoute } from './DeliveryRoute';
 import type { GameMap } from './MapData';
 import { createRoadSnap, RoadGraph } from './RoadGraph';
 
-const map = JSON.parse(readFileSync(new URL('../../public/data/map.json', import.meta.url), 'utf8')) as GameMap;
+const map = JSON.parse(readFileSync(new URL('../../public/cities/winnipeg/map.json', import.meta.url), 'utf8')) as GameMap;
 const [sx, sz] = map.meta.spawn;
 
 function rider(x: number, z: number): GuideLightsRider & { position: THREE.Vector3 } {

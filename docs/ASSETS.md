@@ -3,6 +3,20 @@
 Every third-party asset in the game, where it came from, and its license. Keep
 this file in sync with `game/assets/models.manifest.json`.
 
+These assets are **not** covered by the project's [LICENSE](../LICENSE) (BSL 1.1);
+each keeps its own license below.
+
+## What a fork can reuse
+
+| Asset group | License | In your own city version |
+| --- | --- | --- |
+| Code, game design, hand-built landmarks, shop-interior atlas | BSL 1.1 → Apache 2.0 on 2029-12-14 ([LICENSE](../LICENSE)) | Reuse and change freely; don't sell it or charge to play. |
+| 3D models (`game/public/models/`) | CC0 1.0 | Reuse freely. Crediting is kind, not required. |
+| Bell sound effects (`game/public/sfx/`) | CC0 1.0 | Reuse freely. |
+| Font, Mountains of Christmas (`game/public/fonts/`) | Apache-2.0 | Reuse; keep its license file next to it. |
+| Music (`game/public/music/`) | CC0 | Reuse freely. |
+| Map data (every `map.json`) | ODbL, © OpenStreetMap contributors | Keep the in-game "© OpenStreetMap contributors" credit. Map data built from your own OSM slice is under ODbL too. |
+
 ## 3D models
 
 All models are **CC0 1.0** (public domain): free to use, modify, and
