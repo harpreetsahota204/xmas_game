@@ -36,8 +36,6 @@ interviewing you about your city and building it with you. The details are in
 ```
 game/       The Three.js game (Vite + TypeScript)
 map/        Raw OpenStreetMap downloads (map/data/) and the original Python map scripts
-lookdev/    Art-direction comparison page (Three.js style presets)
-artifacts/  Build progress notes and QA evidence
 DESIGN.md   Game design document
 TECH.md     Technical plan
 ```
