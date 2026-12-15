@@ -1,6 +1,6 @@
 # Santa Sleigh Delivery
 
-*Working title — a browser game, no install, one click to play.*
+**[▶ Play it in your browser](https://harpreetsahota204.github.io/xmas_game/)**: no install, works on desktop and touch screens.
 
 You're Santa — one reindeer, one sleigh, one list, one clock. Drift through a snowy
 Winnipeg at night, delivering gifts to the nice kids and coal to the naughty before
@@ -16,9 +16,9 @@ the shift ends.
 
 ## Status
 
-**M1 in progress — "it drives":** a playable drivable slice on real Winnipeg streets
-(accelerate / steer / drift / jump, chase cam). Delivery gameplay (beacons, gift/coal
-throws, scoring, Christmas Spirit) arrives in M2. See `TECH.md` for the milestone plan.
+Playable: the full delivery loop (gift and coal throws, combos, the Christmas Spirit
+meter, the shift clock and an end-of-shift grade) on real Winnipeg streets. See `TECH.md`
+for the milestone plan.
 
 ## Make it your city
 
@@ -26,6 +26,10 @@ Santa Sleigh Delivery is meant to be remixed. Fork it, point your coding agent a
 swap in your own streets, landmarks and the little things only locals know. Then add your
 city to **[Santa's Other Stops](https://harpreetsahota204.github.io/xmas_game/gallery.html)**,
 the gallery of hometown versions. [docs/GALLERY.md](docs/GALLERY.md) explains how.
+
+Using a coding agent? Point it at this repo: [AGENTS.md](AGENTS.md) walks it through
+interviewing you about your city and building it with you. The details are in
+[docs/CITY_PACKS.md](docs/CITY_PACKS.md).
 
 ## Repository layout
 
@@ -47,7 +51,7 @@ npm run dev        # local dev server
 npm run build      # production build
 ```
 
-Requires Node.js 18+.
+Requires Node.js 22+.
 
 ## Data attribution
 
