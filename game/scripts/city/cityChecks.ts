@@ -290,7 +290,10 @@ function boundsItems(pack: CityPack, map: GameMap, slug: string): CheckItem[] {
   const all = placements(pack);
   const outside = all.filter((point) => !insideMapBounds(meta, point));
   const covers = `${meta.south}..${meta.north} N, ${meta.west}..${meta.east} E`;
-  if (outside.length === 0) return [pass('bounds', `All ${all.length} placed things are inside the map (${covers}).`)];
+  if (outside.length === 0) {
+    const what = all.length === 1 ? 'The one placed thing is' : `All ${all.length} placed things are`;
+    return [pass('bounds', all.length === 0 ? `Nothing is placed yet; the map covers ${covers}.` : `${what} inside the map (${covers}).`)];
+  }
   return outside.map((point) =>
     fail(
       'bounds',
