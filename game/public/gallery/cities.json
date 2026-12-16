@@ -13,5 +13,19 @@
     ],
     "image": "winnipeg.jpg",
     "original": true
+  },
+  {
+    "slug": "princeton",
+    "city": "Princeton",
+    "region": "New Jersey, USA",
+    "madeBy": "Sinan Ozdemir",
+    "playUrl": "https://sinanuozdemir.github.io/xmas_game/",
+    "repoUrl": "https://github.com/sinanuozdemir/xmas_game",
+    "lookFor": [
+      "Hoagie Haven's Nassau Street storefront",
+      "Nassau Hall and FitzRandolph Gate",
+      "The Palmer Square Christmas tree and market"
+    ],
+    "image": "princeton.jpg"
   }
 ]
